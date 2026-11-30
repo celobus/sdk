@@ -17,7 +17,7 @@ namespace Celobus.Sdk.Tests;
 public sealed class RemindUnpaidJob : Job<RemindUnpaid>
 {
     public override void Configure(JobOptions j) => j.Describe("Remind unpaid orders").Cron("0 9 * * 1-5").AsSystem()
-        .Retry(Retry.Exponential(3, TimeSpan.FromMinutes(1))).Timeout(TimeSpan.FromMinutes(2));
+        .Roles(Role.WorkspaceAdmin).Retry(Retry.Exponential(3, TimeSpan.FromMinutes(1))).Timeout(TimeSpan.FromMinutes(2));
 
     public override async Task Run(Ctx ctx, RemindUnpaid p)
     {
@@ -109,7 +109,7 @@ public class JobsTests
         var jobs = d["jobs"]!.AsArray();
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""
             {"name":"remind_unpaid","payload":"RemindUnpaid","description":"Remind unpaid orders","cron":"0 9 * * 1-5",
-             "as_system":true,"retry":{"retries":3,"delay_ms":60000,"backoff":"exponential"},"timeout_ms":120000}
+             "as_system":true,"roles":["workspace.admin"],"retry":{"retries":3,"delay_ms":60000,"backoff":"exponential"},"timeout_ms":120000}
             """), jobs[0]), jobs[0]!.ToJsonString());
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"name":"reindex_all","payload":"Reindex"}"""), jobs[1]));
         // the payloads come after the extra messages, kind job
@@ -138,6 +138,11 @@ public class JobsTests
         Assert.Empty(Codes(Plugin.Create("orders").Version("1.0.0").Job<PostReportJob>())); // enqueued only: fine
         Assert.Equal(["E_JOB_RETRY", "E_JOB_RETRY", "E_JOB_TIMEOUT", "E_JOB_CONCURRENCY"],
             Codes(Plugin.Create("orders").Version("1.0.0").Job<OutOfBounds>()));
+        // who may enqueue it: roles of the plugin or base roles, each once
+        var clerk = new Role("clerk");
+        Assert.Equal(["E_JOB_ROLES"], Codes(Plugin.Create("orders").Version("1.0.0").Job<ClerkReindex>()));
+        Assert.Equal(["E_JOB_ROLES"], Codes(Plugin.Create("orders").Version("1.0.0").Role(clerk).Job<ClerkTwiceReindex>()));
+        Assert.Empty(Codes(Plugin.Create("orders").Version("1.0.0").Role(clerk).Job<ClerkReindex>()));
         Assert.Equal(["E_JOB_SLOTS"], Codes(Orders().JobSlots(65)));
         Assert.Equal(["E_JOB_SLOTS"], Codes(Orders().JobSlots(0)));
         Assert.Empty(Codes(Orders().JobSlots(64)));
@@ -145,6 +150,18 @@ public class JobsTests
         var cron = Plugin.Create("orders").Version("1.0.0").Job<CronOf61>().Check().Single();
         Assert.Equal("jobs[reindex].cron", cron.Path);
         Assert.Contains("61 is out of 0..=59 for the minute", cron.Message);
+    }
+
+    private sealed class ClerkReindex : Job<Reindex>
+    {
+        public override void Configure(JobOptions j) => j.Roles(new Role("clerk"), Role.WorkspaceMember);
+        public override Task Run(Ctx ctx, Reindex p) => Task.CompletedTask;
+    }
+
+    private sealed class ClerkTwiceReindex : Job<Reindex>
+    {
+        public override void Configure(JobOptions j) => j.Roles(new Role("clerk"), new Role("clerk"));
+        public override Task Run(Ctx ctx, Reindex p) => Task.CompletedTask;
     }
 
     private sealed class CronOf61 : Job<Reindex>
@@ -259,6 +276,23 @@ public class JobsTests
             (enqueues[1].WhenCase, enqueues[1].AtUnixMs, enqueues[1].Singleton));
         Assert.Equal(("reindex_all", 5ul, JobEnqueue.WhenOneofCase.None), (enqueues[2].Job, enqueues[2].Tx, enqueues[2].WhenCase));
         Assert.Contains(syscalls.Calls, c => c.JobCancel is { RunId: "run-remind_unpaid", RequestId: 77 });
+    }
+
+    [Fact]
+    public async Task ASystemContextsEnqueueAndCancelCarryItsReason()
+    {
+        var syscalls = Platform();
+        var ctx = Context(syscalls, Orders());
+        await ctx.Jobs.Enqueue(new Reindex());
+        var hook = ctx.AsSystem("payment webhook");
+        var run = await hook.Jobs.Enqueue(new Reindex());
+        await hook.Transaction(async tx => { await tx.Jobs.Enqueue(new Reindex()); });
+        Assert.True(await hook.Jobs.Cancel(run));
+        Assert.Equal(
+            [("enqueue", 0ul, ""), ("enqueue", 0ul, "payment webhook"), ("enqueue", 5ul, "payment webhook"), ("cancel", 0ul, "payment webhook")],
+            syscalls.Calls
+                .Where(c => c.JobEnqueue is not null || c.JobCancel is not null)
+                .Select(c => c.JobEnqueue is { } e ? ("enqueue", e.Tx, e.AsSystem) : ("cancel", 0ul, c.JobCancel.AsSystem)));
     }
 
     [Fact]

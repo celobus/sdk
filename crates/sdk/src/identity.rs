@@ -229,6 +229,65 @@ impl AgentEngine {
     }
 }
 
+/// How an agent's run acts (`Agent::modes`, `RunOptions::mode`). In both modes the run holds only the scopes both its
+/// agent ([`Agent::scopes`]) and whoever wrote into the turn it serves hold: a person holds every scope, another
+/// agent's run its own. A scope never grants anything by itself; it narrows what passes.
+///
+/// - `Service`: as the agent's own account, with the agent's roles, whoever asked: the rows it reads and writes are
+///   what its roles allow.
+/// - `Delegated`: for one person at a time, the speaker: whoever wrote the turn it serves (`AgentRun::speaker`). Each
+///   turn serves the inputs of one person, in the order they came, and the speaker changes only between turns. Every
+///   call acts as the speaker, with all of their roles and the run's scopes, checked on every call, so a change of
+///   the person's rights applies to the next one; a speaker who left the workspace has that call refused (403
+///   `speaker_left`), and a call of a turn that has ended is 409 `turn_ended`. A run started from it acts for the same
+///   person. What it writes is the person's, made via the agent: history entries name the person and the agent
+///   (`HistoryRow::via`), and the plugin's handlers see the person as the caller (kind
+///   [`crate::CallerKind::Delegated`]) with the agents it came through as [`crate::Caller::actors`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum AgentMode {
+    #[default]
+    Service,
+    Delegated,
+}
+
+impl AgentMode {
+    /// The mode's name: `service`, `delegated`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            AgentMode::Service => "service",
+            AgentMode::Delegated => "delegated",
+        }
+    }
+
+    /// The mode by its name; any other name (a newer platform's) is `Service`.
+    pub(crate) fn parse(name: &str) -> Self {
+        match name {
+            "delegated" => AgentMode::Delegated,
+            _ => AgentMode::Service,
+        }
+    }
+
+    pub(crate) fn from_pb(mode: i32) -> Self {
+        match celobus_proto::AgentMode::try_from(mode) {
+            Ok(celobus_proto::AgentMode::Delegated) => AgentMode::Delegated,
+            _ => AgentMode::Service,
+        }
+    }
+
+    pub(crate) fn to_pb(self) -> i32 {
+        match self {
+            AgentMode::Service => celobus_proto::AgentMode::Service as i32,
+            AgentMode::Delegated => celobus_proto::AgentMode::Delegated as i32,
+        }
+    }
+}
+
+impl std::fmt::Display for AgentMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
 /// What a connection connects to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionKind {
@@ -238,6 +297,9 @@ pub enum ConnectionKind {
     Stt,
     /// A basemap provider, for the plugin's maps (and its dependents').
     Maps,
+    /// An outside API the plugin's code (`ctx.connection(..)`) and its agents call, for the roles it names
+    /// (`Connection::roles`).
+    Api,
 }
 
 impl ConnectionKind {
@@ -246,19 +308,28 @@ impl ConnectionKind {
             ConnectionKind::Llm => "llm",
             ConnectionKind::Stt => "stt",
             ConnectionKind::Maps => "maps",
+            ConnectionKind::Api => "api",
         }
     }
 }
 
 /// A connection the plugin declares: installing the plugin creates it, not set up, in the
-/// workspace, and an owner or admin fills it in (provider, key, models). An agent names an `llm` one
-/// (`Agent::connection`); the plugin's code never sees it.
+/// workspace, and an owner or admin fills it in (provider, key, models; for an `api` one its URL, token, secret
+/// headers or OAuth 2.0 sign-in). An agent names an `llm` one (`Agent::connection`), an `stt` one serves the
+/// workspace's dictation, a map names a `maps` one (`viz::geo::map().connection(..)`), and the plugin's code and its
+/// agents read an `api` one's credentials (`ctx.connection(name)`) when they hold one of its roles.
 ///
 /// ```
 /// use celobus_sdk::prelude::*;
 /// let anthropic = Connection::llm("anthropic")
 ///     .title("Shared Anthropic")
 ///     .describe("The Anthropic account the workspace's agents run on.");
+/// pub const RELEASE: Role = Role::new("release");
+/// let github = Connection::api("github")
+///     .title("GitHub")
+///     .base_url("https://api.github.com")
+///     .oauth(OAuth::device_code().scopes(["repo"]))
+///     .roles([RELEASE, Role::WORKSPACE_ADMIN]);
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connection {
@@ -266,6 +337,9 @@ pub struct Connection {
     pub(crate) kind: ConnectionKind,
     pub(crate) title: String,
     pub(crate) description: String,
+    pub(crate) base_url: String,
+    pub(crate) oauth: Option<OAuth>,
+    pub(crate) roles: Vec<String>,
 }
 
 impl Connection {
@@ -276,6 +350,9 @@ impl Connection {
             kind,
             title: String::new(),
             description: String::new(),
+            base_url: String::new(),
+            oauth: None,
+            roles: Vec::new(),
         }
     }
 
@@ -295,6 +372,39 @@ impl Connection {
         Self::new(name, ConnectionKind::Maps)
     }
 
+    /// An outside API the plugin's code and its agents call with the credentials an owner or admin sets up. It
+    /// names the roles that may use it ([`roles`](Self::roles)).
+    pub fn api(name: impl Into<String>) -> Self {
+        Self::new(name, ConnectionKind::Api)
+    }
+
+    /// `api` (required): who may read its credentials, a role of this plugin or a workspace role
+    /// (`Role::WORKSPACE_ADMIN`; at most 32, each once). `ctx.connection(..)` answers a caller holding one of them
+    /// (code with no caller always) and refuses anyone else with `missing_role`; an agent reaches it when its own
+    /// roles include one. Only a new version of the plugin changes the list; whoever installs it sees the list.
+    /// Other kinds take no roles: the platform itself uses them.
+    pub fn roles(mut self, roles: impl IntoIterator<Item = Role>) -> Self {
+        self.roles
+            .extend(roles.into_iter().map(|r| r.name().to_string()));
+        self
+    }
+
+    /// `api`: the API's URL (`https://api.github.com`), when the plugin knows it: an http(s) URL without a query. An
+    /// owner or admin may change it; `ctx.connection(..)` gives the one in effect.
+    pub fn base_url(mut self, url: impl Into<String>) -> Self {
+        self.base_url = url.into();
+        self
+    }
+
+    /// `api`: the API signs in with OAuth 2.0 (an OpenID Connect provider or any OAuth 2.0 server): what the plugin's
+    /// calls need, the grant, the scopes and the audience, defaults an owner or admin may change. The provider (where
+    /// it is: a discovery URL, an issuer or the endpoints) and the client (its id and secret) are set up by the
+    /// workspace's owner or admin; the platform signs in, keeps the tokens and refreshes them.
+    pub fn oauth(mut self, oauth: OAuth) -> Self {
+        self.oauth = Some(oauth);
+        self
+    }
+
     /// Its display name (at most 80 characters).
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.title = title.into();
@@ -308,28 +418,93 @@ impl Connection {
     }
 }
 
-/// An agent of the plugin: a service account with the roles it holds, and how its runs are made. Its system
-/// prompt, its skills and its extra MCP servers are files of the plugin: `agents/<name>/soul.md`,
-/// `agents/<name>/skills/<skill>/SKILL.md`, `agents/<name>/mcp.json`.
+/// The OAuth 2.0 an `api` connection signs in with (`Connection::oauth`): what the plugin's calls need, the grant,
+/// the scopes and the audience. The provider itself, where it is (a discovery URL, an issuer or the endpoints) and the
+/// client, is set up by the workspace's owner or admin on the connection.
+///
+/// ```
+/// use celobus_sdk::prelude::*;
+/// let jira = OAuth::authorization_code()
+///     .scopes(["read:jira-work", "offline_access"])
+///     .audience("api.atlassian.com");
+/// let internal = OAuth::client_credentials().audience("api");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OAuth {
+    pub(crate) grant: &'static str,
+    pub(crate) scopes: Vec<String>,
+    pub(crate) audience: String,
+}
+
+impl OAuth {
+    fn grant(grant: &'static str) -> Self {
+        Self {
+            grant,
+            scopes: Vec::new(),
+            audience: String::new(),
+        }
+    }
+
+    /// A person signs in in the browser (authorization code with PKCE).
+    pub fn authorization_code() -> Self {
+        Self::grant("authorization_code")
+    }
+
+    /// A person signs in on another device with a short code (the device authorization grant).
+    pub fn device_code() -> Self {
+        Self::grant("device_code")
+    }
+
+    /// No person signs in: the workspace's client gets its own tokens (client credentials).
+    pub fn client_credentials() -> Self {
+        Self::grant("client_credentials")
+    }
+
+    /// The scopes asked for, each once (at most 32).
+    pub fn scopes<S: Into<String>>(mut self, scopes: impl IntoIterator<Item = S>) -> Self {
+        self.scopes.extend(scopes.into_iter().map(Into::into));
+        self
+    }
+
+    /// The `audience` sent with the token requests, for providers that take one.
+    pub fn audience(mut self, audience: impl Into<String>) -> Self {
+        self.audience = audience.into();
+        self
+    }
+}
+
+/// An agent of the plugin: a service account with the roles it holds, how its runs act (service or delegated
+/// mode), the scopes that narrow them, who may call it, and how its runs are made. Its system prompt, its skills and
+/// its extra MCP servers are files of the plugin: `agents/<name>/soul.md`, `agents/<name>/skills/<skill>/SKILL.md`,
+/// `agents/<name>/mcp.json`.
 ///
 /// ```
 /// use celobus_sdk::prelude::*;
 /// pub const MANAGER: Role = Role::new("manager");
+/// pub const PROPOSE: Scope = Scope::new("propose").title("Propose changes");
 /// let assistant = Agent::new("assistant")
 ///     .roles([MANAGER])
 ///     .describe("Answers questions about products and prices.")
 ///     .engine(AgentEngine::Claude)
-///     .skills(["money"]);
+///     .skills(["money"])
+///     .modes([AgentMode::Service, AgentMode::Delegated])
+///     .scopes([Scope::READ, PROPOSE])
+///     .dependency_scopes("crm", ["read"])
+///     .call_scopes([PROPOSE])
+///     .callers([MANAGER, Role::WORKSPACE_ADMIN]);
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Agent {
     pub(crate) name: String,
     pub(crate) roles: Vec<String>,
     pub(crate) workspace: Vec<String>,
-    pub(crate) delegates: Vec<String>,
     pub(crate) connection: String,
     pub(crate) ssh_key: bool,
     pub(crate) admin: bool,
+    pub(crate) callers: Vec<String>,
+    pub(crate) modes: Vec<AgentMode>,
+    pub(crate) scopes: Vec<String>,
+    pub(crate) call_scopes: Vec<String>,
     pub(crate) title: String,
     pub(crate) description: String,
     pub(crate) icon: String,
@@ -347,10 +522,13 @@ impl Agent {
             name: name.into(),
             roles: Vec::new(),
             workspace: Vec::new(),
-            delegates: Vec::new(),
             connection: String::new(),
             ssh_key: false,
             admin: false,
+            callers: Vec::new(),
+            modes: Vec::new(),
+            scopes: Vec::new(),
+            call_scopes: Vec::new(),
             title: String::new(),
             description: String::new(),
             icon: String::new(),
@@ -364,19 +542,12 @@ impl Agent {
     }
 
     /// The workspace permissions the agent asks for (`"plugins.install"`, `"members.write"`, …): with one, the
-    /// agent does the workspace operations that take it as a workspace admin would. Whoever installs the plugin
-    /// sees the list; without any, the agent is an ordinary member.
+    /// agent does the workspace operations that take it as a workspace admin would, in service mode. In delegated
+    /// mode a workspace operation is the speaker's, by their own role and permissions, and this list adds nothing.
+    /// Whoever installs the plugin sees the list; without any, the agent is an ordinary member.
     pub fn workspace<S: Into<String>>(mut self, permissions: impl IntoIterator<Item = S>) -> Self {
         self.workspace
             .extend(permissions.into_iter().map(Into::into));
-        self
-    }
-
-    /// The agents this one may bring into its group when they are not there: an agent of this plugin by its
-    /// name (`"release"`), or `<dependency>.<agent>` (`"crm.scout"`). Messaging an agent that is in the group
-    /// already needs no entry. Whoever installs the plugin sees the list.
-    pub fn delegates<S: Into<String>>(mut self, agents: impl IntoIterator<Item = S>) -> Self {
-        self.delegates.extend(agents.into_iter().map(Into::into));
         self
     }
 
@@ -385,6 +556,78 @@ impl Agent {
     /// dependencies in the agent's settings. Whoever installs the plugin sees it.
     pub fn connection(mut self, connection: impl Into<String>) -> Self {
         self.connection = connection.into();
+        self
+    }
+
+    /// Who may start the agent and write to its runs, on every path (the web client, the CLI, `ctx.agents()`, A2A,
+    /// another agent bringing it into its group or writing to it): a role of this plugin or a workspace role
+    /// (`Role::WORKSPACE_MEMBER`; at most 32, each once). The caller is the person, or for a call of an agent's run
+    /// that run's principal now (in service mode the agent's account, in delegated mode the speaker). Without any,
+    /// nobody may (the plugin's own code with no caller still may). Owners and admins are not exempt: name
+    /// `Role::WORKSPACE_ADMIN` to let them in. The pickers show a person only the agents they may start. A caller
+    /// holding none is refused 403 `missing_role`.
+    pub fn callers(mut self, roles: impl IntoIterator<Item = Role>) -> Self {
+        self.callers
+            .extend(roles.into_iter().map(|r| r.name().to_string()));
+        self
+    }
+
+    /// The scopes of this plugin a caller must carry to start the agent or write to its runs, besides holding one of
+    /// its [`callers`](Self::callers): every one of them (a person carries every scope; another agent's run carries
+    /// only its own scopes, a service account's token its token's). Without any, none is needed. A caller short of
+    /// one is refused 403 `missing_scope`. Each once; only this plugin's scopes (`read`, `write` or declared ones).
+    pub fn call_scopes(mut self, scopes: impl IntoIterator<Item = Scope>) -> Self {
+        self.call_scopes
+            .extend(scopes.into_iter().map(|s| s.name().to_string()));
+        self
+    }
+
+    /// How its runs may act ([`AgentMode`]): `[AgentMode::Service]`, `[AgentMode::Delegated]` or both, each once
+    /// (none declared: service only). Whoever installs the plugin sees them ("acts as: the agent / the person").
+    ///
+    /// A run is started in one of the declared modes (`RunOptions::mode`; a start naming another is 400
+    /// `mode_not_declared`); a start that names none is service mode when the agent declares it, else delegated mode.
+    /// Only the plugin's code starts an agent declaring both in service mode: people starting it themselves (the web
+    /// client, the CLI, A2A) get delegated mode. A run started while serving a call of a delegated run acts for that
+    /// run's person: in delegated mode when the agent declares it, else as itself, when that person holds one of its
+    /// callers. Either way the new run holds only the scopes both its agent and the run that started it hold.
+    ///
+    /// An agent that declares `Delegated` declares its [`scopes`](Self::scopes), calls the workspace only from its
+    /// own live runs, and does workspace operations only through its plugin's code (`ctx.workspace()`), never
+    /// directly.
+    pub fn modes(mut self, modes: impl IntoIterator<Item = AgentMode>) -> Self {
+        self.modes.extend(modes);
+        self
+    }
+
+    /// The scopes of this plugin that narrow what its runs may do, in both modes (`[Scope::READ, PROPOSE]`): a run
+    /// holds only the scopes both the agent and its caller hold, so an endpoint, a column or a guarded change that
+    /// needs another scope is refused to it (403 `missing_scope`), whatever the roles. A scope never grants anything
+    /// by itself. Without any (service mode only): no narrowing beyond what the agent's account reaches; an agent
+    /// that declares [`AgentMode::Delegated`] declares them. A dependency's scopes are added with
+    /// [`dependency_scopes`](Self::dependency_scopes). At most 32 in all, each once.
+    pub fn scopes(mut self, scopes: impl IntoIterator<Item = Scope>) -> Self {
+        self.scopes
+            .extend(scopes.into_iter().map(|s| s.name().to_string()));
+        self
+    }
+
+    /// Scopes of a dependency the agent's runs may use when the plugin's code calls it while serving them
+    /// (`.dependency_scopes("crm", ["read"])`, `crm:read`): a call into a dependency carries the run's scopes, so an
+    /// endpoint of `crm` that needs `crm:write` refuses a run without it (403 `missing_scope`). The plugin declares
+    /// the dependency (`Plugin::depends_on`), and the dependency must declare the scope (`read` and `write` always
+    /// exist), checked against its contract in `celobus.lock`.
+    pub fn dependency_scopes<S: Into<String>>(
+        mut self,
+        dependency: impl Into<String>,
+        scopes: impl IntoIterator<Item = S>,
+    ) -> Self {
+        let dependency = dependency.into();
+        self.scopes.extend(
+            scopes
+                .into_iter()
+                .map(|s| format!("{dependency}:{}", s.into())),
+        );
         self
     }
 
@@ -404,6 +647,9 @@ impl Agent {
         self
     }
 
+    /// The roles of the agent's own account: what its runs read and write in service mode. In delegated mode the
+    /// speaker's roles apply instead; the account's roles still decide what the account itself is given (the `api`
+    /// connections whose roles name one of them).
     pub fn roles(mut self, roles: impl IntoIterator<Item = Role>) -> Self {
         self.roles
             .extend(roles.into_iter().map(|r| r.name().to_string()));

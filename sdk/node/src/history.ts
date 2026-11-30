@@ -28,8 +28,9 @@
 // before the column was kept has none), `validFrom` (when it was made), `validTo` (the row's next change; none for
 // the current version; equal to `validFrom` on a delete), `change` (`baseline`, `insert`, `update`, `delete`,
 // `restore`) and who made it: `changedBy` (the person or service account, none for a system context or a job without
-// one), `changedByKind` (`person`, `service`, `job`, `system`, `platform`, `anonymous`) and `changedByPlugin` (the
-// plugin whose call made it). Two changes are never merged; an update that changes no kept column is none; a soft
+// one), `changedByKind` (`person`, `service`, `job`, `system`, `platform`, `anonymous`), `changedByPlugin` (the
+// plugin whose call made it) and `via` (the agent's account when an agent's delegated run made it for the person of
+// `changedBy`). Two changes are never merged; an update that changes no kept column is none; a soft
 // delete is a `delete`, undoing it a `restore`. When the history begins (the install of a version that keeps it, or an
 // upgrade that keeps a new column) every row is written as it is then, as `baseline`; on a large table in the
 // background, and until it is whole a read of the history is refused (`unavailable`, with how far it is). Changes
@@ -65,6 +66,8 @@ export interface HistoryColumns<E> {
   changedBy?: string;
   changedByKind: ChangedByKind;
   changedByPlugin?: string;
+  /** the agent's account through whose delegated run a person made the change (a row's `via`) */
+  viaUserId?: string;
   /** read per day (`eachDay()`): the day */
   day: string;
 }
@@ -85,6 +88,11 @@ export type HistoryRow<E> = E extends EntityDef<any>
       changedByKind: ChangedByKind;
       /** The plugin whose call made it; none for the platform's own. */
       changedByPlugin?: string;
+      /**
+       * The agent's account when the change was made by an agent's run in delegated mode, for the person of `changedBy`
+       * ("Sarah, via the assistant"); none otherwise.
+       */
+      via?: string;
       /** Read per day (`eachDay()`): the day. */
       day?: string;
     } & { [K in Exclude<keyof Row<E>, "id">]?: Row<E>[K] }
@@ -97,12 +105,13 @@ const HISTORY_SHAPE = {
   changedBy: new Field<string, false>({ kind: "ref", ref: "platform.user" }).optional(),
   changedByKind: new Field<ChangedByKind, false>({ kind: "scalar", scalar: "string" }),
   changedByPlugin: new Field<string, false>({ kind: "scalar", scalar: "string" }).optional(),
+  viaUserId: new Field<string, false>({ kind: "ref", ref: "platform.user" }).optional(),
   day: new Field<string, false>({ kind: "scalar", scalar: "date" }),
 };
 
 /**
  * The history of an entity (`historyOf(ticket)`): the handles of the history's own columns (`h.f.validFrom`,
- * `h.f.validTo`, `h.f.change`, `h.f.changedBy`, `h.f.changedByKind`, `h.f.changedByPlugin`, `h.f.day`), which a
+ * `h.f.validTo`, `h.f.change`, `h.f.changedBy`, `h.f.changedByKind`, `h.f.changedByPlugin`, `h.f.viaUserId`, `h.f.day`), which a
  * history read or a model over it filters, groups, selects and orders by, beside the entity's kept columns
  * (`ticket.f.status`).
  */
@@ -143,6 +152,11 @@ export function decodeHistoryRow(entity: EntityDef<any>, raw: unknown): Record<s
   for (const [key, field] of Object.entries(HISTORY_SHAPE)) {
     const value = decodeFieldValue(field, json[key], key, errors);
     if (value !== undefined) out[key] = value;
+  }
+  // the agent a delegated change was made via: the row's `viaUserId`, read as `via`
+  if (out.viaUserId !== undefined) {
+    if (out.viaUserId !== "") out.via = out.viaUserId;
+    delete out.viaUserId;
   }
   for (const key of ["validFrom", "change", "changedByKind"]) {
     if (out[key] === undefined) errors[key] ??= "missing";

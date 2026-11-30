@@ -198,7 +198,7 @@ test("the run-change hook is a system request", async () => {
   assert.deepEqual(await send(change, null), { status: 200, body: {} });
   assert.deepEqual(seen, [{
     runId: "run-1", agent: "assistant", plugin: "crm", status: "idle", turn: 2, lastSeq: 14, topic: "conversation",
-    topicKey: '{"channel":"c-1"}', ended: false,
+    topicKey: '{"channel":"c-1"}', ended: false, mode: "service",
   }]);
   // an error answers non-2xx: the platform calls again
   assert.equal((await send({ ...change, turn: 9 }, null)).status, 500);
@@ -211,4 +211,8 @@ test("the run-change hook is a system request", async () => {
   assert.deepEqual(seen.slice(1).map((c) => [c.runId, c.status, c.ended]), [
     ["run-2", "succeeded", true], ["run-3", "starting", false], ["run-4", "unknown", false],
   ]);
+  // a delegated run says so; an absent or unknown mode is service
+  await send({ run_id: "run-5", status: "running", mode: "delegated" }, null);
+  await send({ run_id: "run-6", status: "running", mode: "borrowed" }, null);
+  assert.deepEqual(seen.slice(4).map((c) => [c.runId, c.mode]), [["run-5", "delegated"], ["run-6", "service"]]);
 });

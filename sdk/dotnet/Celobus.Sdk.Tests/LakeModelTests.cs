@@ -107,6 +107,15 @@ public class LakeModelTests
     }
 
     [Fact]
+    public async Task ASystemContextsRefreshCarriesItsReason()
+    {
+        var ctx = CtxWith(_ => new SyscallResult { LakeRefreshed = new LakeRefreshed() }, out var platform);
+        await ctx.Lake().RefreshAsync<StockClean>();
+        await ctx.AsSystem("payment webhook").Lake().RefreshAsync<StockClean>();
+        Assert.Equal(["", "payment webhook"], platform.Calls.Select(c => c.LakeRefresh.AsSystem));
+    }
+
+    [Fact]
     public async Task ARefreshSendsItsTableAndPartitionsAndReadsWhatItDid()
     {
         var ctx = CtxWith(call => new SyscallResult

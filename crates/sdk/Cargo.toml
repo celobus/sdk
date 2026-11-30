@@ -1,7 +1,7 @@
 [package]
 name = "celobus-sdk"
 description = "The Celobus plugin SDK for Rust: declarations, the JSON codec, the platform session and --describe"
-version = "0.3.1"
+version = "0.3.2"
 edition.workspace = true
 authors = ["Celobus"]
 license-file = "LICENSE"
@@ -28,6 +28,10 @@ tracing-subscriber = { workspace = true, features = ["json"] }
 serde.workspace = true
 serde_json.workspace = true
 base64 = "0.22"
+hex = "0.4"
+hmac = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 rust_decimal = { version = "1", default-features = false, features = ["std"] }

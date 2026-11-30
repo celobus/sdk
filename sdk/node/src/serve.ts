@@ -1,5 +1,8 @@
 // The plugin session (`Celld.Session` of proto/plugin.proto) and request dispatch.
 //
+// A typed endpoint takes `POST` with a JSON body and answers JSON; a raw endpoint's handler gets every method it
+// declares as an `HttpRequest` and its `HttpResponse` is sent as built (status, headers in order, body).
+//
 // The plugin connects to the platform at $CELOBUS_ADDR, sends `Register`, then serves `Request`s concurrently
 // (at most `maxConcurrency` handlers at once, up to 256 more wait in order, past them 503 `unavailable` with
 // `retry-after: 1`) and sends `Syscall`s for its context. When
@@ -18,10 +21,11 @@ import { fileURLToPath } from "node:url";
 import * as grpc from "@grpc/grpc-js";
 import * as loader from "@grpc/proto-loader";
 import { decodeMessage, encodeMessage, OutputError, type FieldErrors } from "./codec.js";
-import { Caller, Ctx, JobCtx, SyscallError, type SyscallResult, type SyscallSession, type WirePrincipal } from "./ctx.js";
+import { Caller, Ctx, JobCtx, SyscallError, type BodyFormat, type SyscallResult, type SyscallSession, type WirePrincipal } from "./ctx.js";
 import type { ResolvedEndpoint, Resolved } from "./descriptor.js";
 import { DomainError, InvalidError, RpcError, toRpcError, unavailable } from "./errors.js";
 import { cutUtf8, runLogger, type Logger, type LogLevel } from "./log.js";
+import { HttpRequest, HttpResponse } from "./http.js";
 import { endpointPath } from "./names.js";
 import { SettingsCache } from "./settings.js";
 
@@ -39,6 +43,12 @@ export interface WireRequest {
   headers: Header[];
   body: Buffer;
   principal?: WirePrincipal | null;
+  /** The caller's address; empty for internal calls. */
+  clientAddress?: string;
+  /** The public URL; empty for internal calls. */
+  url?: string;
+  /** `BODY_FORMAT_UNSPECIFIED`, `JSON`, `FORM_URLENCODED` or `FORM_MULTIPART`. */
+  bodyFormat?: string | number;
 }
 
 export interface WireResponse {
@@ -121,6 +131,27 @@ function header(req: WireRequest, name: string): string | undefined {
   return req.headers?.find((h) => h.name.toLowerCase() === name)?.value;
 }
 
+const BODY_FORMATS: Record<string, BodyFormat> = {
+  JSON: "json",
+  FORM_URLENCODED: "form-urlencoded",
+  FORM_MULTIPART: "form-multipart",
+  1: "json",
+  2: "form-urlencoded",
+  3: "form-multipart",
+};
+
+/** The handler's answer to a raw endpoint's request as a `Response`: its status, headers in order, body. */
+function rawResponse(out: unknown): WireResponse {
+  if (!(out instanceof HttpResponse)) {
+    throw new Error("a raw endpoint's handler answers an HttpResponse (HttpResponse.ok(), HttpResponse.status(n), ..)");
+  }
+  return {
+    status: out.status,
+    headers: out.headers.map((h) => ({ name: h.name, value: h.value })),
+    body: Buffer.from(out.bytes.buffer, out.bytes.byteOffset, out.bytes.byteLength),
+  };
+}
+
 /** @internal Serves one request: route, decode, run the handler under its deadline, encode, map errors. */
 export async function dispatch(
   model: ServeModel,
@@ -133,6 +164,24 @@ export async function dispatch(
   // the platform's own requests (the run-change hook) carry no caller: one with a caller came from outside
   const ep = found?.system && req.principal ? undefined : found;
   if (!ep) return errorResponse(new RpcError(404, "unknown_endpoint", `no endpoint ${req.path}`));
+  const raw = ep.raw;
+  if (raw) {
+    const method = (req.method || "POST").toUpperCase();
+    if (!raw.methods.includes(method)) {
+      const resp = errorResponse(new RpcError(405, "method_not_allowed", `${method} is not allowed; use ${raw.methods.join(", ")}`));
+      resp.headers.push({ name: "allow", value: raw.methods.join(", ") });
+      return resp;
+    }
+    const httpReq = new HttpRequest({
+      method,
+      url: req.url ?? "",
+      query: req.query ?? "",
+      headers: req.headers ?? [],
+      body: req.body ?? Buffer.alloc(0),
+      clientAddress: req.clientAddress ?? "",
+    });
+    return run(model, ep, session, req, sessionSignal, (ctx) => raw.handler(ctx, httpReq), rawResponse, true);
+  }
   if ((req.method || "POST").toUpperCase() !== "POST") {
     return errorResponse(new RpcError(405, "method_not_allowed", `${req.method} is not allowed; use POST`));
   }
@@ -140,7 +189,6 @@ export async function dispatch(
   if (contentType && !/^application\/json\s*(;|$)/i.test(contentType)) {
     return errorResponse(new RpcError(415, "unsupported_media_type", `${contentType} is not supported; send application/json`));
   }
-  const log = model.log.with({ endpoint: ep.name, request_id: req.id });
 
   let body: unknown;
   try {
@@ -163,7 +211,22 @@ export async function dispatch(
     for (const [p, m] of Object.entries(fieldErrors)) e.field(p, m);
     return errorResponse(e);
   }
+  return run(model, ep, session, req, sessionSignal, (ctx) => ep.handler(ctx, input as never), (output) => json(200, encodeMessage(ep.output, output)));
+}
 
+/** Runs a handler under its endpoint's deadline and the session, with the request's context, and maps its errors. */
+async function run(
+  model: ServeModel,
+  ep: ResolvedEndpoint,
+  session: SyscallSession,
+  req: WireRequest,
+  sessionSignal: AbortSignal | undefined,
+  handle: (ctx: Ctx) => unknown,
+  answer: (output: unknown) => WireResponse,
+  /** a raw endpoint's request: its handler reads the headers and the body itself */
+  isRaw = false,
+): Promise<WireResponse> {
+  const log = model.log.with({ endpoint: ep.name, request_id: req.id });
   const controller = new AbortController();
   const deadline = new Date(Date.now() + ep.timeoutMs);
   const timer = setTimeout(
@@ -182,13 +245,21 @@ export async function dispatch(
   const ctx = new Ctx(
     session,
     new Caller(req.principal, model.id, model.resolved.roleName),
-    { id: String(req.id), deadline, signal: controller.signal, idempotencyKey: header(req, "idempotency-key") },
+    {
+      id: String(req.id),
+      deadline,
+      signal: controller.signal,
+      idempotencyKey: isRaw ? undefined : header(req, "idempotency-key"),
+      clientAddress: req.clientAddress ?? "",
+      url: req.url ?? "",
+      bodyFormat: isRaw ? "unspecified" : (BODY_FORMATS[String(req.bodyFormat ?? "")] ?? "unspecified"),
+    },
     { id: model.id, version: model.version },
     log,
   );
   try {
-    const output = await Promise.race([Promise.resolve().then(() => ep.handler(ctx, input as never)), aborted]);
-    return json(200, encodeMessage(ep.output, output));
+    const output = await Promise.race([Promise.resolve().then(() => handle(ctx)), aborted]);
+    return answer(output);
   } catch (e) {
     const err = toRpcError(e);
     if (err.status >= 500) {
@@ -480,6 +551,8 @@ export function runSession(model: ServeModel, options: ServeOptions = {}): Promi
         manifestDigest: "",
         token: process.env.CELOBUS_PLUGIN_TOKEN ?? "",
         jobSlots,
+        // this SDK reads a person through an agent's delegated run as kind 'delegated'
+        delegatedMode: true,
       },
     });
   }

@@ -1012,6 +1012,138 @@ fn the_conformance_shop_validates() {
     assert_eq!(requirements(ui)["report"].compat(1), "degraded");
 }
 
+/// The order screen as a record: its header, its facts and a part of it (`side` on the last child when asked).
+fn record_ui(side: Value) -> Value {
+    let mut ui = good_ui();
+    let facts = ui["screens"][1]["layout"].clone();
+    let mut part = json!({ "text": { "text": "Discussion" } });
+    if let Value::Object(m) = side {
+        part.as_object_mut().unwrap().extend(m);
+    }
+    ui["screens"][1]["layout"] = json!({ "stack": { "children": [
+        { "breadcrumbs": { "items": [{ "text": "Orders", "target": { "screen": "orders" } }] } },
+        { "record_header": { "title": { "data": { "query": "order", "field": "number" } } } },
+        facts,
+        part
+    ] } });
+    ui
+}
+
+fn side_errors(ui: Value) -> Vec<(String, String)> {
+    errors(ui)
+        .into_iter()
+        .filter(|(c, _)| c.starts_with("E_UI_SIDE"))
+        .collect()
+}
+
+const RECORD: &str = "ui.screens[order].layout";
+
+#[test]
+fn a_side_part_sits_in_a_record() {
+    // a direct child of the record's stack (past its breadcrumbs), in a screen
+    let ui = record_ui(json!({ "side": true }));
+    assert_eq!(errors(ui.clone()), vec![]);
+    let d: Descriptor = serde_json::from_value(shop(ui)).unwrap();
+    let again: Descriptor =
+        serde_json::from_str(&canonical_json(&serde_json::to_value(&d).unwrap())).unwrap();
+    assert_eq!(again, d);
+    // no catalog revision: an older client draws the part in place
+    assert_eq!(
+        requirements(d.ui.as_ref().unwrap())["order"].compat(1),
+        "full"
+    );
+    // written only when set
+    let plain: Descriptor = serde_json::from_value(shop(record_ui(json!({})))).unwrap();
+    let text = serde_json::to_string(&plain).unwrap();
+    assert!(!text.contains("\"side\""), "{text}");
+    assert!(serde_json::to_string(&d).unwrap().contains("\"side\":true"));
+
+    // the record in an overlay and as a split's detail
+    let mut ui = good_ui();
+    ui["screens"][1]["overlays"][0]["layout"] = json!({ "stack": { "children": [
+        { "record_header": { "title": "Cancel order" } },
+        { "text": { "text": "Notes" }, "side": true }
+    ] } });
+    ui["screens"][0]["layout"] = json!({ "split": {
+        "list": ui["screens"][0]["layout"].clone(),
+        "detail": { "stack": { "children": [
+            { "notice": { "text": "Stale" } },
+            { "record_header": { "title": "Order" } },
+            { "text": { "text": "Notes" }, "side": true }
+        ] } }
+    } });
+    assert_eq!(side_errors(ui), vec![]);
+}
+
+#[test]
+fn a_side_part_out_of_a_record_is_refused() {
+    let place = |p: &str| ("E_UI_SIDE_PLACE".to_string(), format!("{p}.side"));
+    // the screen's root
+    let mut ui = good_ui();
+    ui["screens"][1]["layout"]["side"] = json!(true);
+    assert_eq!(side_errors(ui), vec![place(RECORD)]);
+    // one level deeper: in a card of the record
+    let mut ui = record_ui(json!({}));
+    ui["screens"][1]["layout"]["stack"]["children"][3] =
+        json!({ "card": { "children": [{ "text": { "text": "Discussion" }, "side": true }] } });
+    assert_eq!(
+        side_errors(ui),
+        vec![place(&format!("{RECORD}.stack[3].card[0]"))]
+    );
+    // a stack that is not a record (its header is not first)
+    let mut ui = record_ui(json!({ "side": true }));
+    ui["screens"][1]["layout"]["stack"]["children"][0] = json!({ "text": { "text": "Lead" } });
+    assert_eq!(side_errors(ui), vec![place(&format!("{RECORD}.stack[3]"))]);
+    // a fallback
+    let mut ui = record_ui(json!({}));
+    ui["screens"][1]["layout"]["stack"]["children"][2]["fallback"] =
+        json!({ "text": { "text": "Facts" }, "side": true });
+    assert_eq!(
+        side_errors(ui),
+        vec![place(&format!("{RECORD}.stack[2].fallback"))]
+    );
+    // a home widget has no record page
+    let mut ui = good_ui();
+    ui["home"] = json!([{ "id": "recent", "title": "Recent", "node": { "stack": { "children": [
+        { "record_header": { "title": "Order" } },
+        { "text": { "text": "Notes" }, "side": true }
+    ] } } }]);
+    assert_eq!(
+        side_errors(ui),
+        vec![place("ui.home[recent].node.stack[1]")]
+    );
+}
+
+#[test]
+fn a_record_has_one_side_part() {
+    let mut ui = record_ui(json!({ "side": true }));
+    ui["screens"][1]["layout"]["stack"]["children"][2]["side"] = json!(true);
+    assert_eq!(
+        side_errors(ui.clone()),
+        vec![(
+            "E_UI_SIDE_MANY".to_string(),
+            format!("{RECORD}.stack[3].side")
+        )]
+    );
+    let d: Descriptor = serde_json::from_value(shop(ui)).unwrap();
+    let all = validate(&d);
+    let help = |code: &str| {
+        all.iter()
+            .find(|e| e.code == code)
+            .and_then(|e| e.help.clone())
+            .unwrap_or_default()
+    };
+    assert!(help("E_UI_SIDE_MANY").contains("one stack"));
+    let mut ui = good_ui();
+    ui["screens"][1]["layout"]["side"] = json!(true);
+    let d: Descriptor = serde_json::from_value(shop(ui)).unwrap();
+    let e = validate(&d)
+        .into_iter()
+        .find(|e| e.code == "E_UI_SIDE_PLACE")
+        .unwrap();
+    assert!(e.help.unwrap_or_default().contains("record's stack"));
+}
+
 /// A chat screen whose thread has a Following bell: `actions.follow` takes `{form: follow}` (a bool) and needs the
 /// thread view's `following`.
 #[test]
@@ -1121,7 +1253,7 @@ fn talk(ui: Value) -> Value {
                                      f("receipt_to", 12, "string"), f("why", 13, "string"), f("fix_label", 14, "string"),
                                      rep("reactions", 15, "message:Reaction"), f("thread", 16, "message:Summary"),
                                      f("work", 17, "message:Work"), f("run", 18, "string"), f("can_retry", 19, "bool"),
-                                     f("source", 20, "string")] },
+                                     f("source", 20, "string"), rep("proposals", 22, "message:Proposal")] },
         { "name": "Run", "fields": [f("run", 1, "string"), f("agent", 2, "string"), f("icon", 3, "string"),
                                      f("engine", 4, "string"), f("state", 5, "string"), f("since", 6, "int64"),
                                      f("until", 7, "int64"), f("sub", 8, "string"), f("block", 9, "string")] },
@@ -1137,17 +1269,23 @@ fn talk(ui: Value) -> Value {
                                           f("can_stop", 5, "bool"), f("hint", 6, "string")] },
         { "name": "PeopleView", "fields": [rep("people", 1, "message:Face")] },
         { "name": "RunView", "fields": [f("title", 1, "string"), f("status", 2, "string"), f("note", 3, "string"),
-                                         f("call", 4, "message:Call"), rep("steps", 5, "message:WorkRow")] },
+                                         f("call", 4, "message:Call"), rep("steps", 5, "message:WorkRow"),
+                                         rep("rights", 6, "string")] },
         { "name": "ChannelRequest", "fields": [f("id", 1, "string"), f("page_token", 2, "string"), f("tab", 3, "string")] },
         { "name": "RunRequest", "fields": [f("id", 1, "string"), f("call", 2, "string")] },
         { "name": "HintRequest", "fields": [f("channel", 1, "string"), f("text", 2, "string")] },
         { "name": "PostRequest", "fields": [f("channel", 1, "string"), f("text", 2, "string"), f("reply", 3, "string"),
                                              f("also", 4, "bool"), f("audio", 5, "string")] },
-        { "name": "MsgRequest", "fields": [f("message", 1, "string"), f("text", 2, "string"), f("emoji", 3, "string")] },
+        { "name": "MsgRequest", "fields": [f("message", 1, "string"), f("text", 2, "string"), f("emoji", 3, "string"),
+                                            f("proposal", 4, "string")] },
         { "name": "FollowRequest", "fields": [f("id", 1, "string"), f("follow", 2, "bool")] },
         { "name": "StartRequest", "fields": [f("to", 1, "string"), f("text", 2, "string")] },
         { "name": "Posted", "fields": [f("message", 1, "message:Msg")] },
-        { "name": "Done", "fields": [f("ok", 1, "bool")] }
+        { "name": "Done", "fields": [f("ok", 1, "bool")] },
+        { "name": "ProposalLine", "fields": [f("label", 1, "string"), f("value", 2, "string")] },
+        { "name": "Proposal", "fields": [f("id", 1, "string"), f("title", 2, "string"),
+                                          rep("lines", 3, "message:ProposalLine"), f("state", 4, "string"),
+                                          f("note", 5, "string"), f("can", 6, "bool")] }
       ],
       "endpoints": [
         { "name": "GetChannel", "input": "ChannelRequest", "output": "ChannelView", "read_only": true, "ui": true },
@@ -1220,7 +1358,9 @@ fn talk_actions() -> Value {
           { "field": "id", "value": { "param": "c" } }, { "field": "follow", "value": { "form": "pressed" } }] } }] },
       { "name": "message_person", "steps": [{ "call": { "endpoint": "Start", "args": [
           { "field": "to", "value": { "form": "to" } }] } }] },
-      { "name": "close_run", "steps": [{ "set": { "param": "run", "value": { "lit": "" } } }] }
+      { "name": "close_run", "steps": [{ "set": { "param": "run", "value": { "lit": "" } } }] },
+      on_msg("confirm_proposal", json!([{ "field": "proposal", "value": { "form": "proposal" } }])),
+      on_msg("decline_proposal", json!([{ "field": "proposal", "value": { "form": "proposal" } }]))
     ])
 }
 
@@ -1270,6 +1410,10 @@ fn talk_post() -> Value {
                   "correction": { "label": "fix_label", "action": "correct", "from": "time" },
                   "reactions": { "field": "reactions", "emoji": "emoji", "count": "count", "mine": "mine",
                                  "action": "react", "quick": ["👍", "🔥"] },
+                  "proposals": { "field": "proposals", "key": "id", "title": "title", "lines": "lines",
+                                 "state": "state", "note": "note", "can": "can",
+                                 "confirm": "confirm_proposal", "decline": "decline_proposal",
+                                 "confirm_label": "Confirm", "decline_label": "Decline" },
                   "summary": { "count": "thread.count", "faces": "thread.faces", "last": "thread.last",
                                "working": "thread.working", "since": "thread.since", "waiting": "thread.waiting",
                                "action": "open_thread",
@@ -1305,6 +1449,7 @@ fn talk_stream() -> Value {
                 "jump_working": { "data": { "query": "live", "field": "label" } },
                 "empty": { "data": { "query": "channel", "field": "empty" } },
                 "on_seen": { "action": "mark_read" },
+                "carry": { "title": { "data": { "query": "channel", "field": "title" } } },
                 "item": { "post": talk_post() } },
               "visible": { "eq": [{ "state": "tab" }, { "lit": "messages" }] } })
 }
@@ -1460,6 +1605,25 @@ fn catalog_3_mistakes_are_reported() {
     at(
         &|ui| node(ui, 2)["stream"]["anchor"] = json!("bottom"),
         "E_UI_STREAM_TWICE",
+    );
+    // a carried stream without an id, two carried streams on a screen, a carry's title of no query
+    at(
+        &|ui| node(ui, 2)["stream"]["carry"] = json!({ "title": "Pinned" }),
+        "E_UI_CARRY",
+    );
+    at(
+        &|ui| {
+            node(ui, 2)["stream"]["id"] = json!("pinned");
+            node(ui, 2)["stream"]["carry"] = json!({ "title": "Pinned" });
+        },
+        "E_UI_CARRY",
+    );
+    at(
+        &|ui| {
+            node(ui, 1)["stream"]["carry"]["title"] =
+                json!({ "data": { "query": "nope", "field": "title" } })
+        },
+        "E_UI_QUERY_UNKNOWN",
     );
     // an unknown built-in, and one whose need is missing
     at(
@@ -1638,6 +1802,134 @@ fn catalog_3_mistakes_are_reported() {
                 json!(0)
         },
         "E_UI_LIMIT",
+    );
+}
+
+/// A post's proposals: cards an item offers and a person confirms; their paths are fields of each proposal, lines
+/// are `{label, value}` items, the actions read `form.proposal`.
+#[test]
+fn a_posts_proposals_are_checked() {
+    let errs = |f: &dyn Fn(&mut Value)| {
+        let mut ui = talk_ui();
+        f(
+            &mut ui["screens"][0]["layout"]["split"]["list"]["stack"]["children"][1]["stream"]["item"]
+                ["post"]["proposals"],
+        );
+        talk_errors(ui)
+    };
+    let p = "ui.screens[channel].layout.split[0].stack[1].stream.item.post.proposals";
+    // the minimal set validates and round-trips
+    assert_eq!(
+        errs(&|x| {
+            *x = json!({ "field": "proposals", "key": "id", "title": "title", "lines": "lines", "state": "state",
+                         "confirm": "confirm_proposal", "decline": "decline_proposal" })
+        }),
+        vec![]
+    );
+    let d: Descriptor = serde_json::from_value(talk(talk_ui())).unwrap();
+    let again: Descriptor =
+        serde_json::from_str(&canonical_json(&serde_json::to_value(&d).unwrap())).unwrap();
+    assert_eq!(again, d);
+    // a required path left empty
+    assert_eq!(
+        errs(&|x| x["key"] = json!("")),
+        vec![("E_UI_FIELD_UNKNOWN".into(), format!("{p}.key"))]
+    );
+    assert_eq!(
+        errs(&|x| x["field"] = json!(" ")),
+        vec![("E_UI_FIELD_UNKNOWN".into(), format!("{p}.field"))]
+    );
+    // a field of the row that is not a list of messages; an item path that is not a proposal's field
+    assert_eq!(
+        errs(&|x| x["field"] = json!("text")),
+        vec![("E_UI_ROWS".into(), format!("{p}.field"))]
+    );
+    assert_eq!(
+        errs(&|x| x["title"] = json!("name")),
+        vec![("E_UI_FIELD_UNKNOWN".into(), format!("{p}.title"))]
+    );
+    // lines are a list of {label, value}; can is a bool
+    assert_eq!(
+        errs(&|x| x["lines"] = json!("title")),
+        vec![("E_UI_ROWS".into(), format!("{p}.lines"))]
+    );
+    assert_eq!(
+        errs(&|x| x["can"] = json!("note")),
+        vec![("E_UI_ARG_TYPE".into(), format!("{p}.can"))]
+    );
+    // the actions are the screen's (the one left unused then has no row to read)
+    assert!(
+        errs(&|x| x["confirm"] = json!("confirm"))
+            .contains(&("E_UI_ACTION_UNKNOWN".into(), format!("{p}.confirm.action")))
+    );
+    assert!(
+        errs(&|x| x["decline"] = json!("decline"))
+            .contains(&("E_UI_ACTION_UNKNOWN".into(), format!("{p}.decline.action")))
+    );
+    // an unknown option
+    let mut ui = talk_ui();
+    ui["screens"][0]["layout"]["split"]["list"]["stack"]["children"][1]["stream"]["item"]["post"]
+        ["proposals"]["buttons"] = json!([]);
+    assert!(serde_json::from_value::<Descriptor>(talk(ui)).is_err());
+    // form.proposal is the post's; a composer has none
+    let mut ui = talk_ui();
+    ui["screens"][0]["actions"][0]["steps"][0]["call"]["args"][1]["value"] =
+        json!({ "form": "proposal" });
+    assert!(talk_codes(ui).contains(&"E_UI_FIELD_UNKNOWN".to_string()));
+}
+
+/// Whose rights a run acts with: `agent_run.rights` (a response field) and `header.rights` (a value), each the
+/// people's names, a string or a list of strings; additive in catalog 4 (the screen still needs revision 3).
+#[test]
+fn a_runs_rights_are_checked() {
+    let detail = |ui: &mut Value| -> *mut Value {
+        &mut ui["screens"][0]["layout"]["split"]["detail"]["stack"]["children"] as *mut Value
+    };
+    let with = |run: Value, head: Value| {
+        let mut ui = talk_ui();
+        let d = unsafe { &mut *detail(&mut ui) };
+        d[0]["header"]["rights"] = head;
+        d[3]["agent_run"]["rights"] = run;
+        ui
+    };
+    let p = "ui.screens[channel].layout.split[1].stack";
+    // a list of names, one text
+    let ui = with(
+        json!("rights"),
+        json!({ "data": { "query": "run", "field": "title" } }),
+    );
+    assert_eq!(talk_errors(ui.clone()), vec![]);
+    let d: Descriptor = serde_json::from_value(talk(ui)).unwrap();
+    let again: Descriptor =
+        serde_json::from_str(&canonical_json(&serde_json::to_value(&d).unwrap())).unwrap();
+    assert_eq!(again, d);
+    assert_eq!(
+        requirements(d.ui.as_ref().unwrap())["channel"].compat(3),
+        "full"
+    );
+    let v = serde_json::to_value(d.ui.as_ref().unwrap()).unwrap();
+    let children = &v["screens"][0]["layout"]["split"]["detail"]["stack"]["children"];
+    assert_eq!(children[3]["agent_run"]["rights"], "rights");
+    assert_eq!(children[0]["header"]["rights"]["data"]["field"], "title");
+    // a field the response does not have
+    assert_eq!(
+        talk_errors(with(json!("readers"), json!({ "lit": "Sarah Bennett" }))),
+        vec![(
+            "E_UI_FIELD_UNKNOWN".into(),
+            format!("{p}[3].agent_run.rights")
+        )]
+    );
+    // names, not messages
+    assert_eq!(
+        talk_errors(with(json!("call"), json!({ "lit": "Sarah Bennett" }))),
+        vec![("E_UI_TYPE".into(), format!("{p}[3].agent_run.rights"))]
+    );
+    assert_eq!(
+        talk_errors(with(
+            json!("rights"),
+            json!({ "data": { "query": "channel", "field": "faces" } })
+        )),
+        vec![("E_UI_TYPE".into(), format!("{p}[0].header.rights"))]
     );
 }
 
@@ -2573,5 +2865,177 @@ fn a_map_is_checked() {
             ("E_UI_VIZ_CONNECTION".into(), format!("{at}.connection")),
             ("E_UI_VIZ_LAYER".into(), format!("{at}.layers")),
         ]
+    );
+}
+
+/// The size of a document as JSON and of each text catalog (`E_UI_LIMIT`), at their edges.
+#[test]
+fn a_document_and_its_text_catalogs_are_bounded() {
+    use crate::ui_check::{MAX_DOCUMENT, MAX_TEXTS};
+    let limit = |path: &str| vec![("E_UI_LIMIT".to_string(), path.to_string())];
+    // a catalog: its keys and values together
+    let catalog = |extra: usize| {
+        let mut ui = good_ui();
+        ui["texts"]["en"]["nav.all"] = json!("x".repeat(MAX_TEXTS - "nav.all".len() + extra));
+        errors(ui)
+    };
+    assert_eq!(catalog(0), vec![]);
+    assert_eq!(catalog(1), limit("ui.texts[en]"));
+    // the document: locales under the catalog limit that together fill it to the byte
+    let locales = ["de", "es", "fr", "it", "nl", "pl", "pt", "ru", "uk"];
+    let with = |lens: &[usize]| {
+        let mut ui = good_ui();
+        for (loc, n) in locales.iter().zip(lens) {
+            ui["texts"][*loc] = json!({ "nav.all": "x".repeat(*n) });
+        }
+        ui
+    };
+    let size = |ui: &Value| {
+        let d: Descriptor = serde_json::from_value(shop(ui.clone())).unwrap();
+        serde_json::to_string(d.ui.as_ref().unwrap()).unwrap().len()
+    };
+    let start = 200_000;
+    let mut lens = vec![start; locales.len()];
+    let left = MAX_DOCUMENT - size(&with(&lens));
+    for n in lens.iter_mut() {
+        *n += left / locales.len();
+    }
+    lens[0] += left % locales.len();
+    assert!(lens.iter().all(|n| n + "nav.all".len() <= MAX_TEXTS));
+    let ui = with(&lens);
+    assert_eq!(size(&ui), MAX_DOCUMENT);
+    assert_eq!(errors(ui), vec![]);
+    lens[0] += 1;
+    assert_eq!(errors(with(&lens)), limit("ui"));
+}
+
+/// A chat with an assistant (catalog 4): a sidebar of sessions, a state with a phone default, a rich list (agent
+/// tile, the open row, sections, a search the query reads) and a composer with recipients.
+fn chat_assistant_ui() -> Value {
+    let mut ui = talk_ui();
+    ui["catalog"] = json!(4);
+    let s = &mut ui["screens"][0];
+    let state = s["state"].as_array_mut().unwrap();
+    state.push(json!({ "name": "fresh", "type": "bool", "default": true, "phone_default": false }));
+    state.push(json!({ "name": "q", "type": "string", "default": "" }));
+    state.push(json!({ "name": "to", "type": "string", "default": "" }));
+    let split = &mut s["layout"]["split"];
+    split.as_object_mut().unwrap().remove("resize");
+    split["sidebar"] = json!({ "width": 280, "min": 240, "max": 400 });
+    let l = &mut split["detail"]["stack"]["children"][4]["list"];
+    l["tile"] = json!({ "icon": "icon", "engine": "engine" });
+    l["select"] = json!({ "state": "run", "key": "id" });
+    l["section"] = json!("section");
+    l["search_state"] = json!("q");
+    split["list"]["stack"]["children"][3]["composer"]["to"] = json!({
+        "query": "people", "value": "id", "label": "name", "icon": "icon", "engine": "engine", "avatar": "avatar",
+        "default": { "state": "to" }, "state": "to", "title": "To" });
+    ui
+}
+
+#[test]
+fn a_chat_assistant_screen_of_catalog_4_validates() {
+    assert_eq!(talk_errors(chat_assistant_ui()), vec![]);
+    let d: Descriptor = serde_json::from_value(talk(chat_assistant_ui())).unwrap();
+    let again: Descriptor =
+        serde_json::from_str(&canonical_json(&serde_json::to_value(&d).unwrap())).unwrap();
+    assert_eq!(again, d);
+    let r = requirements(d.ui.as_ref().unwrap());
+    assert_eq!(r["channel"].compat(4), "full");
+    assert_ne!(r["channel"].compat(3), "full");
+    let v = serde_json::to_value(d.ui.as_ref().unwrap()).unwrap();
+    assert_eq!(v["screens"][0]["state"][3]["phone_default"], json!(false));
+    assert_eq!(
+        v["screens"][0]["layout"]["split"]["sidebar"]["width"],
+        json!(280)
+    );
+}
+
+#[test]
+fn catalog_4_chat_assistant_mistakes_are_reported() {
+    let at = |f: &dyn Fn(&mut Value), code: &str| {
+        let mut ui = chat_assistant_ui();
+        f(&mut ui);
+        let c = talk_codes(ui);
+        assert!(c.contains(&code.to_string()), "{code} not in {c:?}");
+    };
+    fn sp(ui: &mut Value) -> &mut Value {
+        &mut ui["screens"][0]["layout"]["split"]
+    }
+    fn list(ui: &mut Value) -> &mut Value {
+        &mut sp(ui)["detail"]["stack"]["children"][4]["list"]
+    }
+    fn to(ui: &mut Value) -> &mut Value {
+        &mut sp(ui)["list"]["stack"]["children"][3]["composer"]["to"]
+    }
+    // a sidebar of a split that is not app-like, beside resize, too narrow, half a range
+    at(&|ui| sp(ui)["fill"] = json!(false), "E_UI_SPLIT_SIDEBAR");
+    at(
+        &|ui| sp(ui)["resize"] = json!({ "min": 340, "max": 820, "default": 420 }),
+        "E_UI_SPLIT_SIDEBAR",
+    );
+    at(
+        &|ui| sp(ui)["sidebar"] = json!({ "width": 120 }),
+        "E_UI_LIMIT",
+    );
+    at(
+        &|ui| sp(ui)["sidebar"] = json!({ "width": 280, "min": 240 }),
+        "E_UI_LIMIT",
+    );
+    at(
+        &|ui| sp(ui)["sidebar"] = json!({ "width": 500, "min": 240, "max": 400 }),
+        "E_UI_LIMIT",
+    );
+    // a phone default of another type
+    at(
+        &|ui| ui["screens"][0]["state"][3]["phone_default"] = json!("no"),
+        "E_UI_TYPE",
+    );
+    // the list's new fields
+    at(
+        &|ui| {
+            list(ui).as_object_mut().unwrap().remove("search");
+        },
+        "E_UI_LIST_SEARCH_STATE",
+    );
+    at(&|ui| list(ui)["search_state"] = json!("wide"), "E_UI_TYPE");
+    at(
+        &|ui| list(ui)["search_state"] = json!("nope"),
+        "E_UI_STATE_UNKNOWN",
+    );
+    at(
+        &|ui| list(ui)["tile"]["icon"] = json!("glyph"),
+        "E_UI_FIELD_UNKNOWN",
+    );
+    at(
+        &|ui| list(ui)["section"] = json!("group"),
+        "E_UI_FIELD_UNKNOWN",
+    );
+    at(
+        &|ui| list(ui)["select"]["state"] = json!("open_id"),
+        "E_UI_STATE_UNKNOWN",
+    );
+    at(
+        &|ui| list(ui)["select"]["key"] = json!("uid"),
+        "E_UI_FIELD_UNKNOWN",
+    );
+    // the composer's recipients
+    at(&|ui| to(ui)["value"] = json!("uid"), "E_UI_FIELD_UNKNOWN");
+    at(&|ui| to(ui)["state"] = json!("wide"), "E_UI_TYPE");
+    at(&|ui| to(ui)["query"] = json!("nope"), "E_UI_QUERY_UNKNOWN");
+}
+
+/// The conformance atlas validates, its sessions screen (a sidebar, a rich list, a composer with recipients) too.
+#[test]
+fn the_conformance_atlas_validates() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../sdk/conformance/atlas/descriptor.json"
+    );
+    let d = parse(&std::fs::read(path).expect("the fixture")).expect("parses");
+    assert_eq!(validate(&d), vec![]);
+    assert_eq!(
+        requirements(d.ui.as_ref().unwrap())["sessions"].compat(4),
+        "full"
     );
 }

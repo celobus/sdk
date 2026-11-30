@@ -15,9 +15,18 @@
 //   });
 //   // src/main.ts: import plugin from './index.js'; await plugin.serve();
 //
+// A public endpoint: `endpoint({ .., auth: 'public' })` (or a raw one) takes callers without a token
+// (`ctx.caller.kind === 'anonymous'`), who read only what is granted `public` and write nothing themselves:
+// the handler writes with `ctx.asSystem(reason)`. A raw endpoint takes the HTTP request as it came and answers any
+// response: `export const paymentHook = raw({ auth: 'public', methods: ['POST'], async handler(ctx, req) { if
+// (!verifyHmac({ secret, body: req.body, signature: req.header('x-signature') })) return
+// HttpResponse.status(400).text('bad signature'); .. return HttpResponse.ok(); } })`, listed in
+// `plugin({ raw: { paymentHook } })`.
+//
 // A background job: `export const remindUnpaid = job({ payload: { olderThanDays: t.int() }, cron: '0 9 * * 1-5',
-// async handler(ctx, p) { .. } })`, listed in `plugin({ jobs: { remindUnpaid } })`, started with
-// `ctx.jobs.enqueue(remindUnpaid, { olderThanDays: 7 })`.
+// roles: ['workspace.admin'], async handler(ctx, p) { .. } })`, listed in `plugin({ jobs: { remindUnpaid } })`,
+// started with `ctx.jobs.enqueue(remindUnpaid, { olderThanDays: 7 })` by a caller holding one of its `roles` (a job
+// without `roles` is enqueued by the system only: its schedule, a run as the system).
 //
 // Files: a field `t.file({ maxSize: '1 GiB', accept: ['text/csv'] })` (a list: `t.array(t.file())`) holds a `File`
 // (`{ id, name, type, size }`), never its bytes; `ctx.files.open(file)` streams them (`.lines()`),
@@ -159,32 +168,38 @@ export {
   LoadStart,
 } from "./query.js";
 export { LoadTicket, Snapshot, ticketPending, type LoadTicketState, type LoadTicketStatus, type Loaded } from "./olap.js";
-export { AccessBuilder, Grant, Guard, Relation, RowsRel, WhenTest, type GrantLike, type Rel } from "./access.js";
+export { AccessBuilder, AccessRule, Grant, Guard, MaskRule, Relation, RowsRel, WhenTest, type GrantLike, type Rel } from "./access.js";
 export {
   EndpointDef,
   JobDef,
+  RawDef,
   RoleDef,
   endpoint,
   job,
+  raw,
   role,
   workspace,
   type AgentEngine,
+  type AgentMode,
   type AgentOptions,
   type AgentTimeout,
   type Auth,
   type BypassScope,
   type ConnectionOptions,
+  type OAuthOptions,
   type DefaultFor,
   type Dependency,
   type DependencyRead,
   type EndpointOptions,
   type Duration,
+  type HttpMethod,
   type Idempotency,
   type JobOptions,
   type JobPayload,
   type JobPayloadType,
   type JobRetry,
   type PluginOptions,
+  type RawOptions,
   type RoleOptions,
   type ScopeOptions,
   type Timeout,
@@ -209,6 +224,7 @@ export {
   Ctx,
   JobCtx,
   TxCtx,
+  type AgentActor,
   type AgentEvent,
   type AgentEvents,
   type AgentRun,
@@ -217,7 +233,10 @@ export {
   type AgentSendOptions,
   type Agents,
   type AvailableAgent,
+  type BodyFormat,
+  type CallerActor,
   type CallerKind,
+  type ConnectionAuth,
   type Enqueued,
   type EnqueueOptions,
   type JobInfo,
@@ -232,6 +251,18 @@ export {
   type TransactionOptions,
   type RoleLike,
 } from "./ctx.js";
+export {
+  AccessIntrospection,
+  mask,
+  type AccessExplain,
+  type AccessHolder,
+  type AccessList,
+  type AccessPerm,
+  type AccessReason,
+  type HolderKind,
+  type ReasonKind,
+  type WhoOptions,
+} from "./introspect.js";
 export {
   NotificationKind,
   Notifications,
@@ -263,7 +294,17 @@ export {
   type RefreshOptions,
   type Refreshed,
 } from "./lake.js";
+export {
+  Workspace,
+  type Invitation,
+  type InvitationRequest,
+  type InvitationsCreated,
+  type WorkspaceCallOptions,
+  type WorkspaceCallResult,
+} from "./workspace.js";
 export { DescribeErrors, formatError, type DescribeError, type Descriptor } from "./descriptor.js";
+export { HttpRequest, HttpResponse, type Form, type HttpHeader, type TestHeaders, type TestRequestOptions } from "./http.js";
+export { verifyHmac, type HmacAlg, type SigEncoding, type VerifyHmacOptions } from "./webhook.js";
 export { type LogFields, type Logger, type LogLevel } from "./log.js";
 export { Plugin, plugin } from "./plugin.js";
 export { testCtx, type TestCaller, type TestCtxOptions, type TestRun } from "./testing.js";
@@ -331,6 +372,7 @@ export {
   HeaderB,
   HeaderTabB,
   MentionsB,
+  RecipientsB,
   PathOf,
   PickB,
   PostB,

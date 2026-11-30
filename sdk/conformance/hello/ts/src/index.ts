@@ -35,13 +35,14 @@ export const note = entity({
   },
   indexes: [['ownerId', 'createdAt desc'], { columns: ['ownerId', 'title'], unique: true }],
   // who reads and writes notes: the owner their own, whoever greeted on one by name that one, a manager every note
-  // (and the secret)
+  // (and the secret); the owner or a manager may share one (the action `share`)
   access: (a) => {
     const owner = a.relation('owner', a.column('ownerId'));
     const greeted = a.relation('greeted', a.rows(greeting, 'noteId', 'greeterId').when({ name: a.ne('') }));
     a.read(owner, greeted, manager);
     a.create(owner);
     a.update(owner);
+    a.permit('share', owner, manager);
     a.delete(owner, manager);
     a.mask('secret', [manager]);
   },
@@ -106,6 +107,15 @@ export const noteTally = t.message('NoteTally', {
 
 export const notesByOwnerReply = t.message('NotesByOwnerReply', {
   owners: t.array(noteTally),
+});
+
+export const noteReadersRequest = t.message('NoteReadersRequest', {
+  id: t.ref(() => note),
+});
+
+export const noteReadersReply = t.message('NoteReadersReply', {
+  names: t.array(t.text()), // the readers' names, sorted (at most 100)
+  total: t.int(), // how many read it in all
 });
 
 // --- endpoints ------------------------------------------------------------------------------------
@@ -213,6 +223,18 @@ export const notesByOwner = endpoint({
   },
 });
 
+/** Who reads a note: the names of the members its read rule admits, and how many they are (access introspection). */
+export const noteReaders = endpoint({
+  description: 'Lists who reads a note.',
+  input: noteReadersRequest,
+  output: noteReadersReply,
+  readOnly: true,
+  async handler(ctx, { id }) {
+    const who = await ctx.access.who(note, id, 'read');
+    return { names: who.people.map((p) => p.name), total: who.total };
+  },
+});
+
 export default plugin({
   id: 'hello', // the version is package.json's
   title: 'Hello',
@@ -224,5 +246,5 @@ export default plugin({
   },
   dependencies: [{ plugin: 'greeter', calls: ['Greet'] }],
   entities: { note, greeting },
-  endpoints: { hello, getNote, saveNote, deleteNote, listNotes, countAllNotes, notesByOwner },
+  endpoints: { hello, getNote, saveNote, deleteNote, listNotes, countAllNotes, notesByOwner, noteReaders },
 });

@@ -274,6 +274,126 @@ fn removing_an_export_is_breaking() {
     );
 }
 
+/// `notes` with the scopes `sensitive` and `edit`, a read and an action that need one, a guard rule and a mask too.
+fn with_scopes() -> Value {
+    let mut v = notes();
+    v["scopes"] = json!([
+        { "name": "sensitive", "title": "", "description": "", "sensitive": true },
+        { "name": "edit", "title": "", "description": "", "sensitive": false }
+    ]);
+    let a = note(&mut v);
+    a["scopes"] =
+        json!({ "read": ["sensitive"], "update": ["edit", "write"], "publish": ["edit"] });
+    a["guards"][0]["rules"][0]["scopes"] = json!(["edit"]);
+    a["masks"][0]["scopes"] = json!(["sensitive"]);
+    v
+}
+
+#[test]
+fn scopes_only_add_requirements_to_rules() {
+    let v = with_scopes();
+    assert_eq!(errors(&v), vec![]);
+    let d = crate::parse(v.to_string().as_bytes()).unwrap();
+    let a = d.entities[1].access.as_ref().unwrap();
+    assert_eq!(a.scopes_of("read"), ["sensitive"]);
+    assert_eq!(a.scopes_of("publish"), ["edit"]);
+    assert!(a.scopes_of("delete").is_empty());
+    assert_eq!(a.guards[0].rules[0].scopes, ["edit"]);
+    assert!(a.guards[0].rules[1].scopes.is_empty());
+    assert_eq!(a.masks[0].scopes, ["sensitive"]);
+    // written back as declared; rules without scopes are written as before
+    let back = serde_json::to_value(&d).unwrap();
+    assert_eq!(back["entities"][1]["access"], v["entities"][1]["access"]);
+    let plain =
+        serde_json::to_value(crate::parse(notes().to_string().as_bytes()).unwrap()).unwrap();
+    let text = plain["entities"].to_string();
+    assert!(!text.contains("\"scopes\""), "{text}");
+
+    let with = |f: &dyn Fn(&mut Value)| {
+        let mut v = with_scopes();
+        f(&mut v);
+        errors(&v)
+            .into_iter()
+            .map(|e| (e.code, e.path))
+            .collect::<Vec<_>>()
+    };
+    for (f, path) in [
+        (
+            Box::new(|v: &mut Value| note(v)["scopes"]["read"] = json!(["ghost"]))
+                as Box<dyn Fn(&mut Value)>,
+            "entities[note].access.scopes.read[0]",
+        ),
+        (
+            Box::new(|v: &mut Value| note(v)["scopes"]["read"] = json!(["notes:sensitive"])),
+            "entities[note].access.scopes.read[0]",
+        ),
+        (
+            Box::new(|v: &mut Value| note(v)["scopes"]["read"] = json!(["use"])),
+            "entities[note].access.scopes.read[0]",
+        ),
+        (
+            Box::new(|v: &mut Value| note(v)["scopes"]["update"] = json!(["edit", "edit"])),
+            "entities[note].access.scopes.update[1]",
+        ),
+        (
+            Box::new(|v: &mut Value| note(v)["scopes"]["archive"] = json!(["edit"])),
+            "entities[note].access.scopes.archive",
+        ),
+        (
+            Box::new(|v: &mut Value| {
+                v["entities"][0]["access"]["scopes"] = json!({ "delete": ["edit"] })
+            }),
+            "entities[notebook].access.scopes.delete",
+        ),
+        (
+            Box::new(|v: &mut Value| note(v)["guards"][0]["rules"][1]["scopes"] = json!(["ghost"])),
+            "entities[note].access.guards[0].rules[1].scopes[0]",
+        ),
+        (
+            Box::new(|v: &mut Value| {
+                note(v)["masks"][0]["scopes"] = json!(["sensitive", "sensitive"])
+            }),
+            "entities[note].access.masks[0].scopes[1]",
+        ),
+    ] {
+        let c = with(&*f);
+        assert!(
+            c.iter()
+                .any(|(code, p)| *code == "E_ACCESS_SCOPE" && p == path),
+            "{path}: {c:?}"
+        );
+    }
+}
+
+#[test]
+fn a_scope_on_an_export_changes_what_dependents_get() {
+    let old = crate::parse(notes().to_string().as_bytes()).unwrap();
+    let mut v = with_scopes();
+    v["entities"][0]["access"]["scopes"] = json!({ "read": ["sensitive"] });
+    let new = crate::parse(v.to_string().as_bytes()).unwrap();
+    let changes = crate::lock::compare(&old, &new);
+    assert!(
+        changes.iter().any(|c| c.code == "W_CONTRACT_EXPORT_CHANGED"
+            && c.path == "entities[notebook].access.export"
+            && !c.breaking),
+        "{changes:?}"
+    );
+    // a mask of an exported read that needs a scope now
+    let mut o = notes();
+    o["entities"][1]["access"]["export"] = json!(["read"]);
+    let old = crate::parse(o.to_string().as_bytes()).unwrap();
+    let mut v = with_scopes();
+    v["entities"][1]["access"]["export"] = json!(["read"]);
+    v["entities"][1]["access"]["scopes"] = json!({});
+    let new = crate::parse(v.to_string().as_bytes()).unwrap();
+    let changes = crate::lock::compare(&old, &new);
+    assert!(
+        changes.iter().any(|c| c.code == "W_CONTRACT_EXPORT_CHANGED"
+            && c.message.contains("needs scope sensitive")),
+        "{changes:?}"
+    );
+}
+
 /// `notes` with a junction: `member(notebook_id, user_id, team_id, admin)`, the notebook read by its members (its
 /// rows), changed by its admins, the member read through the notebook.
 fn with_members() -> Value {

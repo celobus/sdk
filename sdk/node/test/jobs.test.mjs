@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as grpc from "@grpc/grpc-js";
-import { endpoint, entity, invalid, job, notFound, permanent, plugin, RpcError, role, t, topic, unavailable } from "../dist/index.js";
+import { endpoint, entity, invalid, job, notFound, permanent, plugin, RpcError, role, t, topic, unavailable, workspace } from "../dist/index.js";
 import { cronError } from "../dist/cron.js";
 import { Limiter, LINES_PER_SECOND, BYTES_PER_SECOND, runLine, sink } from "../dist/log.js";
 import { celldDefinition } from "../dist/serve.js";
@@ -27,6 +27,7 @@ test("a job is described under its key in snake_case, its inline payload a job m
     description: "Remind unpaid orders",
     cron: "0 9 * * 1-5",
     as: "system",
+    roles: [workspace.admin],
     retry: { retries: 3, delay: "1m", backoff: "exponential" },
     timeout: "2m",
     concurrency: 4,
@@ -48,6 +49,7 @@ test("a job is described under its key in snake_case, its inline payload a job m
       description: "Remind unpaid orders",
       cron: "0 9 * * 1-5",
       as_system: true,
+      roles: ["workspace.admin"],
       retry: { retries: 3, delay_ms: 60_000, backoff: "exponential" },
       timeout_ms: 120_000,
       concurrency: 4,
@@ -112,6 +114,13 @@ test("job definition errors carry the descriptor's codes", () => {
   ]);
   assert.match(p.check().find((e) => e.code === "E_JOB_SCHEDULE_PAYLOAD").message, /Since\.since has none/);
   assert.deepEqual(codes(plugin({ id: "orders", version: "0.1.0", jobSlots: 0 })), ["E_JOB_SLOTS jobSlots"]);
+  // who may enqueue it: roles of the plugin or base roles, each once
+  const clerk = role();
+  const enqueued = (roles) => plugin({ id: "orders", version: "0.1.0", roles: { clerk }, jobs: { reindex: job({ payload: {}, roles, handler: h }) } });
+  assert.deepEqual(codes(enqueued(["manager"])), ["E_JOB_ROLES jobs.reindex.roles[0]"]);
+  assert.deepEqual(codes(enqueued([clerk, clerk])), ["E_JOB_ROLES jobs.reindex.roles[1]"]);
+  assert.deepEqual(codes(enqueued([clerk, workspace.member])), []);
+  assert.deepEqual(enqueued([clerk, workspace.member]).describe().jobs[0].roles, ["clerk", "workspace.member"]);
 });
 
 test("the cron check follows the platform's grammar", () => {
@@ -297,9 +306,11 @@ function jobsPlugin(jobSlots) {
     },
   });
   const enqueue = endpoint({
-    input: t.message("EnqueueRequest", { days: t.int(), inTx: t.bool(), singleton: t.text() }),
+    input: t.message("EnqueueRequest", { days: t.int(), inTx: t.bool(), singleton: t.text(), reason: t.text() }),
     output: t.message("EnqueueReply", { runId: t.text(), existing: t.bool(), state: t.text(), cancelled: t.bool() }),
-    async handler(ctx, req) {
+    async handler(caller, req) {
+      // a reason: the same calls from the system context (`asSystem`)
+      const ctx = req.reason ? caller.asSystem(req.reason) : caller;
       const options = req.singleton ? { singleton: req.singleton, delay: "1h" } : { at: new Date(1795000000000) };
       const run = req.inTx
         ? await ctx.transaction((tx) => tx.jobs.enqueue(remindUnpaid, { olderThanDays: req.days }, options))
@@ -369,9 +380,18 @@ test("enqueue and cancel on the wire, alone and in a declared transaction", asyn
   const [e1, c1] = fake.seen.syscalls.filter((s) => s.jobEnqueue || s.jobCancel);
   assert.deepEqual(
     { ...e1.jobEnqueue },
-    { job: "remind_unpaid", payload: '{"olderThanDays":7}', atUnixMs: "1795000000000", when: "atUnixMs", singleton: "", requestId: "1", tx: "0" },
+    {
+      job: "remind_unpaid",
+      payload: '{"olderThanDays":7}',
+      atUnixMs: "1795000000000",
+      when: "atUnixMs",
+      singleton: "",
+      requestId: "1",
+      tx: "0",
+      asSystem: "",
+    },
   );
-  assert.deepEqual({ ...c1.jobCancel }, { runId: "r-1", requestId: "1" });
+  assert.deepEqual({ ...c1.jobCancel }, { runId: "r-1", requestId: "1", asSystem: "" });
 
   const inTx = await fake.request(2, "/orders.v1.Orders/Enqueue", { days: 3, inTx: true, singleton: "report:2026-11-20" });
   assert.deepEqual(inTx.body, { runId: "r-1", existing: true, state: "pending", cancelled: true });
@@ -379,6 +399,30 @@ test("enqueue and cancel on the wire, alone and in a declared transaction", asyn
   assert.equal(e2.tx, "7");
   assert.equal(e2.delayMs, "3600000");
   assert.equal(e2.singleton, "report:2026-11-20");
+  await stop();
+});
+
+test("a system context's enqueue and cancel carry its reason on the wire, alone and in its transaction", async () => {
+  const { plugin: p } = jobsPlugin();
+  const { fake, stop } = await serving(p, (s) => {
+    if (s.txBegin) return { txBegun: { tx: "7" } };
+    if (s.txCommit) return { ok: {} };
+    if (s.jobCancel) return { jobCancelled: { cancelled: true } };
+    return enqueued(s);
+  });
+  const reason = "payment webhook";
+  assert.equal((await fake.request(1, "/orders.v1.Orders/Enqueue", { days: 1, inTx: false, singleton: "", reason })).status, 200);
+  assert.equal((await fake.request(2, "/orders.v1.Orders/Enqueue", { days: 1, inTx: true, singleton: "", reason })).status, 200);
+  const sent = fake.seen.syscalls
+    .filter((s) => s.jobEnqueue || s.jobCancel || s.txBegin)
+    .map((s) => (s.jobEnqueue ? ["enqueue", s.jobEnqueue.tx, s.jobEnqueue.asSystem] : s.jobCancel ? ["cancel", "", s.jobCancel.asSystem] : ["begin", "", s.txBegin.asSystem]));
+  assert.deepEqual(sent, [
+    ["enqueue", "0", reason],
+    ["cancel", "", reason],
+    ["begin", "", reason],
+    ["enqueue", "7", reason],
+    ["cancel", "", reason],
+  ]);
   await stop();
 });
 

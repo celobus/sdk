@@ -64,10 +64,10 @@ public class RepositoryTests
     [Fact]
     public async Task SearchAndContainsAreConditions()
     {
-        var cell = new FakeSyscalls(_ => new SyscallResult { DbRows = new DbRows { Rows = { ShelfRow(1, "a") } } });
-        var db = Context(cell).Db<Shelf>();
+        var platform = new FakeSyscalls(_ => new SyscallResult { DbRows = new DbRows { Rows = { ShelfRow(1, "a") } } });
+        var db = Context(platform).Db<Shelf>();
         await db.Find(Filter<Shelf>.Search(s => s.Notes, "\"red apple\" -pear") & Filter<Shelf>.Contains(s => s.Name, "50%_")).All();
-        var and = cell.Calls[0].DbFind.Filter.And.Items;
+        var and = platform.Calls[0].DbFind.Filter.And.Items;
         Assert.Equal(("notes", DbCondition.Types.Op.Search, "\"red apple\" -pear"),
             (and[0].Condition.Field, and[0].Condition.Op, and[0].Condition.Values[0].StringValue));
         Assert.Equal(("name", DbCondition.Types.Op.Contains, "50%_"),
@@ -78,7 +78,7 @@ public class RepositoryTests
     public async Task AggregatesDecodeTheirGroups()
     {
         static DbGroup G(string key, string value) => new() { Key = Json(key), Value = Json(value) };
-        var cell = new FakeSyscalls(call => call.DbAggregate switch
+        var platform = new FakeSyscalls(call => call.DbAggregate switch
         {
             { GroupBy: "" } => new SyscallResult { DbGroups = new DbGroups { Groups = { G("null", "\"7\"") } } },
             { Measure: DbAggregate.Types.Measure.Count } => new SyscallResult
@@ -87,24 +87,24 @@ public class RepositoryTests
             },
             _ => new SyscallResult { DbGroups = new DbGroups { Groups = { G("\"3\"", "\"25.00\"") } } },
         });
-        var db = Context(cell).Db<Volume>();
+        var db = Context(platform).Db<Volume>();
         Assert.Equal(7, await db.Aggregate().Count());
         var byShelf = await db.Aggregate(Filter<Volume>.Gt(b => b.Pages, 10)).WithDeleted().GroupBy(b => b.ShelfId).Count();
         Assert.Equal([(new Id<Shelf>(3), 2L), (null, 1L)], byShelf.Select(g => (g.Key, g.Count)).ToArray());
         var sums = await db.Aggregate().GroupBy(b => b.ShelfId).Sum(b => b.Price);
         Assert.Equal(25.00m, sums[0].Sum);
 
-        var count = cell.Calls[1].DbAggregate;
+        var count = platform.Calls[1].DbAggregate;
         Assert.Equal(("volume", "shelf_id", DbAggregate.Types.Measure.Count, true), (count.Entity, count.GroupBy, count.Measure, count.WithDeleted));
         Assert.Equal("pages", count.Filter.Condition.Field);
-        var sum = cell.Calls[2].DbAggregate;
+        var sum = platform.Calls[2].DbAggregate;
         Assert.Equal((DbAggregate.Types.Measure.Sum, "price"), (sum.Measure, sum.Field));
     }
 
     [Fact]
     public async Task IncludedRowsComeWithTheirRows()
     {
-        var cell = new FakeSyscalls(call => call.CallCase switch
+        var platform = new FakeSyscalls(call => call.CallCase switch
         {
             Syscall.CallOneofCase.DbGet => new SyscallResult
             {
@@ -123,7 +123,7 @@ public class RepositoryTests
                 },
             },
         });
-        var ctx = Context(cell);
+        var ctx = Context(platform);
         var shelf = await ctx.Db<Shelf>().Get(new Id<Shelf>(1)).Include("Books");
         Assert.Equal(["b1", "b2"], shelf.Included<Volume>("books").Select(b => b.Value.Id.Value).ToArray());
         var books = await ctx.Db<Volume>().Find().Include("shelf").Include(b => b.ShelfId).All();
@@ -131,9 +131,9 @@ public class RepositoryTests
         Assert.Null(books[1].IncludedOne<Shelf>("shelf"));
         Assert.Empty(books[1].Included<Shelf>("nothing"));
 
-        Assert.Equal(["books"], cell.Calls[0].DbGet.Include);
-        Assert.Equal(["shelf", "shelf_id"], cell.Calls[1].DbFind.Include);
-        Assert.Null(cell.Calls[0].DbGet.Lock);
+        Assert.Equal(["books"], platform.Calls[0].DbGet.Include);
+        Assert.Equal(["shelf", "shelf_id"], platform.Calls[1].DbFind.Include);
+        Assert.Null(platform.Calls[0].DbGet.Lock);
         // a plain get is still a task
         Task<Stored<Shelf>> task = ctx.Db<Shelf>().Get(new Id<Shelf>(1));
         Assert.Equal("a", (await task).Value.Name);
@@ -142,21 +142,21 @@ public class RepositoryTests
     [Fact]
     public async Task BulkWritesSendOneCall()
     {
-        var cell = new FakeSyscalls(call => call.CallCase switch
+        var platform = new FakeSyscalls(call => call.CallCase switch
         {
             Syscall.CallOneofCase.DbUpdateWhere => new SyscallResult { DbCount = new DbCountResult { Count = 4 } },
             Syscall.CallOneofCase.DbUpsert => new SyscallResult { DbRows = new DbRows { Rows = { VolumeRow("b1", null) } } },
             _ => new SyscallResult { Error = "bulk_limit: more than 1000 rows" },
         });
-        var db = Context(cell).Db<Volume>();
+        var db = Context(platform).Db<Volume>();
         Assert.Equal(4, await db.UpdateWhere(Filter<Volume>.All, Patch<Volume>.Set(b => b.Pages, 1)));
         var row = await db.Upsert(b => b.Isbn, new Volume(new Id<Volume>("b1"), "i-b1", 12.5m, 100, null));
         Assert.Equal("b1", row.Value.Id.Value);
 
-        var update = cell.Calls[0].DbUpdateWhere;
+        var update = platform.Calls[0].DbUpdateWhere;
         Assert.Null(update.Filter);
         Assert.Equal("""{"pages":1}""", update.Patch.ToStringUtf8());
-        var upsert = cell.Calls[1].DbUpsert;
+        var upsert = platform.Calls[1].DbUpsert;
         Assert.Equal(("volume", "isbn"), (upsert.Entity, upsert.On));
         Assert.Contains("\"id\":\"b1\"", upsert.Row.ToStringUtf8());
     }
@@ -164,28 +164,28 @@ public class RepositoryTests
     [Fact]
     public async Task RowLocksExistInATransactionOnly()
     {
-        var cell = new FakeSyscalls(call => call.CallCase switch
+        var platform = new FakeSyscalls(call => call.CallCase switch
         {
             Syscall.CallOneofCase.DbGet when call.DbGet.Lock?.Wait == DbLock.Types.Wait.Nowait =>
                 new SyscallResult { Error = "row_locked: another transaction holds shelf 1" },
             Syscall.CallOneofCase.DbGet => new SyscallResult { DbRows = new DbRows { Rows = { ShelfRow(1, "a") } } },
             _ => new SyscallResult { DbRows = new DbRows { Rows = { ShelfRow(1, "a") } } },
         });
-        var outside = Context(cell).Db<Shelf>();
+        var outside = Context(platform).Db<Shelf>();
         var refused = Assert.Throws<PluginError>(() => { outside.Get(new Id<Shelf>(1)).ForUpdate(); });
         Assert.Equal((400, "invalid"), (refused.Status, refused.Code));
         Assert.Throws<PluginError>(() => { outside.Find().SkipLocked(); });
-        Assert.Empty(cell.Calls);
+        Assert.Empty(platform.Calls);
 
-        var tx = Context(cell, tx: 5).Db<Shelf>();
+        var tx = Context(platform, tx: 5).Db<Shelf>();
         await tx.Get(new Id<Shelf>(1)).ForShare();
         await tx.Find(Filter<Shelf>.Gt(s => s.Slots, 0)).ForUpdate().SkipLocked().Limit(2).Page();
         var locked = await Assert.ThrowsAsync<PluginError>(async () => await tx.Get(new Id<Shelf>(1)).ForUpdate().NoWait());
         Assert.Equal((409, "row_locked"), (locked.Status, locked.Code));
 
         Assert.Equal((5UL, DbLock.Types.Strength.ForShare, DbLock.Types.Wait.Wait),
-            (cell.Calls[0].DbGet.Tx, cell.Calls[0].DbGet.Lock.Strength, cell.Calls[0].DbGet.Lock.Wait));
-        var find = cell.Calls[1].DbFind;
+            (platform.Calls[0].DbGet.Tx, platform.Calls[0].DbGet.Lock.Strength, platform.Calls[0].DbGet.Lock.Wait));
+        var find = platform.Calls[1].DbFind;
         Assert.Equal((DbLock.Types.Strength.ForUpdate, DbLock.Types.Wait.SkipLocked, 2U), (find.Lock.Strength, find.Lock.Wait, find.Limit));
     }
 }

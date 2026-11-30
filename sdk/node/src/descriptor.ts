@@ -3,7 +3,8 @@
 // empty arrays), so all SDKs give the same shape.
 //
 // Order rules (arrays keep this order; object keys are sorted by the CLI when it canonicalizes):
-// - roles, scopes, capabilities, agents, entities, endpoints: as declared (the key order of `plugin({...})`);
+// - roles, scopes, capabilities, agents, entities, endpoints: as declared (the key order of `plugin({...})`); the raw
+//   endpoints (`plugin({ raw })`) follow the typed ones;
 // - messages: in order of first use while walking the endpoints as declared (each endpoint's input, then its
 //   output; a message's nested messages right after it, depth first, in field order), then the entities'
 //   messages in entity order, then the extra `messages`, then the jobs' payloads (in job order), then the topics'
@@ -17,7 +18,7 @@ import { messageFields } from "./codec.js";
 import { runChangeOf, type RoleLike } from "./ctx.js";
 import { describeAccess } from "./access.js";
 import { cronError } from "./cron.js";
-import { EndpointDef, JobDef, RoleDef, describedEndpoints, durationMs, type EndpointOptions, type JobOptions, type PluginOptions } from "./declare.js";
+import { EndpointDef, JobDef, RawDef, RoleDef, describedEndpoints, durationMs, type AgentMode, type EndpointOptions, type JobOptions, type OAuthOptions, type PluginOptions, type RawOptions } from "./declare.js";
 import { NotificationKind } from "./notify.js";
 import { jsonName, humanize, pascal, snake } from "./names.js";
 import { EntityDef, EnumDef, Field, MessageDef, PlatformEntity, ViewDef, entityNames as describedNames, foreignPlugin, navigations, viewNames, type AnyField, type IoType, type Shape } from "./schema.js";
@@ -27,6 +28,12 @@ import { givenUnknown, optionProblems, type Helper } from "./keys.js";
 import { TopicDecl, TopicDef, UiDoc, invalidationJson, resolveUi, settingsFormJson, topicDecl, type TopicLike } from "./ui.js";
 import { SettingsDef, settingsChangeOf } from "./settings.js";
 import { completeForm, deriveForm, settingsErrors, settingsKeys, type DescribedSettings, type SettingsKeys } from "./settings-describe.js";
+
+/** The modes an agent may declare. */
+const AGENT_MODES: readonly string[] = ["service", "delegated"];
+
+/** The most scopes an agent declares. */
+const MAX_AGENT_SCOPES = 32;
 
 /** A layer's or a lake table's name: snake_case, at most 32 characters. */
 const LAKE_NAME = /^[a-z][a-z0-9_]{0,31}$/;
@@ -79,6 +86,11 @@ const NAV_NAME = /^[a-z][a-z0-9_]{0,62}$/;
 
 export interface Descriptor {
   schema: 1;
+  /**
+   * The plugin contract revision the plugin is built for: 2, the revision whose public endpoints take callers without
+   * a token and whose typed endpoints take forms.
+   */
+  contract: number;
   id: string;
   version: string;
   title: string;
@@ -92,10 +104,16 @@ export interface Descriptor {
     name: string;
     roles: string[];
     workspace?: string[];
-    delegates?: string[];
     connection?: string;
     ssh_key?: true;
     admin?: true;
+    callers?: string[];
+    /** How its runs may act, as declared; written only when declared. */
+    modes?: AgentMode[];
+    /** The scopes that narrow its runs, as declared (`read`, `crm:read`); written only when declared. */
+    scopes?: string[];
+    /** The scopes of this plugin a caller must carry; written only when declared. */
+    call_scopes?: string[];
     title?: string;
     description?: string;
     icon?: string;
@@ -107,7 +125,23 @@ export interface Descriptor {
     topic?: string;
   }[];
   /** Written only when declared. */
-  connections?: { name: string; kind: string; title?: string; description?: string }[];
+  connections?: {
+    name: string;
+    kind: string;
+    title?: string;
+    description?: string;
+    base_url?: string;
+    oauth?: {
+      grant: string;
+      scopes?: string[];
+      audience?: string;
+    };
+    roles?: string[];
+  }[];
+  /** The `api` connections of its dependencies the plugin's code reads; written only when declared. */
+  uses_connections?: string[];
+  /** The workspace operations the plugin's code does as its callers; written only when declared. */
+  workspace_operations?: string[];
   /** `reads`: written only when declared. */
   dependencies: {
     plugin: string;
@@ -155,6 +189,10 @@ export interface Descriptor {
     ui?: boolean;
     /** Written when the endpoint invalidates topics. */
     invalidates?: Record<string, unknown>[];
+    /** A raw endpoint (written when true): no input or output message. */
+    raw?: true;
+    /** A raw endpoint's methods, upper-case; written unless they are just `POST`. */
+    methods?: string[];
   }[];
   /** Written only when declared, so plugins without them describe as before. */
   topics?: {
@@ -179,6 +217,7 @@ export interface Descriptor {
     description?: string;
     cron?: string;
     as_system?: true;
+    roles?: string[];
     retry?: { retries: number; delay_ms: number; backoff: "fixed" | "exponential" };
     timeout_ms?: number;
     concurrency?: number;
@@ -253,7 +292,16 @@ export interface ResolvedEndpoint {
   system?: boolean;
   /** Reads the body instead of the input message (throws an `RpcError`). */
   decode?: (body: unknown) => unknown;
+  /** A raw endpoint: the methods it takes and its handler of the HTTP request (`input`/`output` are unused). */
+  raw?: { methods: readonly string[]; handler: RawOptions["handler"] };
 }
+
+/** The plugin contract revision this SDK writes (`Descriptor.contract`). */
+export const CONTRACT = 2;
+/** The methods a raw endpoint may take. */
+const RAW_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+/** The message a raw endpoint resolves with (it has none). */
+const RAW_NONE = new MessageDef("RawNone", {});
 
 /** The reserved method of the run-change hook: `/<id>.v1.<Service>/_RunChange`. */
 export const RUN_CHANGE_METHOD = "_RunChange";
@@ -302,6 +350,10 @@ export const CAPABILITIES = [
   "authz:bypass", "identity:manage", "push:send", "sql:write", "sql:unsafe", "blobs:use", "mcp:tools",
 ];
 const WORKSPACE_ROLES = ["workspace.owner", "workspace.admin", "workspace.member", "workspace.guest"];
+/** The base roles a role list may name (connections, agents' callers, jobs). */
+const BASE_ROLES = ["workspace.owner", "workspace.admin", "workspace.member"];
+/** The most entries a role list holds. */
+const MAX_ROLE_REFS = 32;
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const TYPE_NAME = /^[A-Z][A-Za-z0-9]*$/;
 const RESERVED_COLUMNS = ["id", "created_at", "updated_at", "deleted_at", "version"];
@@ -392,11 +444,36 @@ export function resolve(options: PluginOptions, version: string | undefined): Re
       const known = name !== undefined && (WORKSPACE_ROLES.includes(name) || roles.some((x) => x.name === name));
       if (!known) {
         err("E_ENDPOINT_ROLE_UNKNOWN", `${path}[${i}]`, name ? `role \`${name}\` is not declared` : "the role is not in plugin({ roles })",
-          "declare it in plugin({ roles }) or use workspace.owner|admin|member|guest");
+          "declare it in plugin({ roles }) or use workspace.owner|admin|member");
         return [];
       }
       return [name!];
     });
+  // an agent's modes: `service` and `delegated`, each once, in the order declared
+  const agentModes = (list: readonly AgentMode[], path: string): AgentMode[] => {
+    list.forEach((m, i) => {
+      const why = !AGENT_MODES.includes(m) ? `${JSON.stringify(m)} is not a mode` : list.indexOf(m) !== i ? `${JSON.stringify(m)} is listed twice` : undefined;
+      if (why !== undefined) err("E_AGENT_MODE_UNKNOWN", `${path}[${i}]`, why, "'service' and 'delegated', each once");
+    });
+    return [...list];
+  };
+  // a role list of a connection, an agent's callers or a job (the package's own rule): a role of this plugin or a base
+  // role, each once, at most MAX_ROLE_REFS
+  const roleList = (list: readonly RoleLike[] | undefined, path: string, code: string): string[] => {
+    const help = "a role of this plugin by its name, or workspace.owner, workspace.admin, workspace.member, each once";
+    const names = (list ?? []).map(roleName);
+    if (names.length > MAX_ROLE_REFS) err(code, path, `${names.length} roles; a list holds at most ${MAX_ROLE_REFS}`, help);
+    names.forEach((name, i) => {
+      const why =
+        name === undefined ? "is not in plugin({ roles })"
+        : names.slice(0, i).includes(name) ? "is listed twice"
+        : name.includes(".") ? (BASE_ROLES.includes(name) ? undefined : "is not a role of this plugin or workspace.owner, workspace.admin, workspace.member")
+        : roles.some((x) => x.name === name) ? undefined
+        : "is not declared by this plugin";
+      if (why !== undefined) err(code, `${path}[${i}]`, name === undefined ? `the role ${why}` : `role ${JSON.stringify(name)} ${why}`, help);
+    });
+    return names.filter((n): n is string => n !== undefined);
+  };
 
   // --- scopes, capabilities, permissions, agents, dependencies ------------------------------------
   const scopes: Descriptor["scopes"] = [];
@@ -435,12 +512,14 @@ export function resolve(options: PluginOptions, version: string | undefined): Re
       roles: roleRefs(a?.roles, `agents.${key}.roles`),
       // each left out when not declared, so a plugin without them describes itself as before
       ...(a?.workspace?.length ? { workspace: [...a.workspace] } : {}),
-      // an agent of this plugin is named as its key is (`orderHelper` is `order_helper`); `<dependency>.<agent>` as given
-      ...(a?.delegates?.length ? { delegates: a.delegates.map((d) => (typeof d === "string" && !d.includes(".") ? snake(d) : d)) } : {}),
       // a connection of this plugin is named as its key is; `<dependency>.<name>` as given
       ...(a?.connection ? { connection: a.connection.includes(".") ? a.connection : snake(a.connection) } : {}),
       ...(a?.sshKey ? { ssh_key: true as const } : {}),
       ...(a?.admin ? { admin: true as const } : {}),
+      ...(a?.callers?.length ? { callers: roleList(a.callers, `agents.${key}.callers`, "E_AGENT_CALLERS") } : {}),
+      ...(a?.modes?.length ? { modes: agentModes(a.modes, `agents.${key}.modes`) } : {}),
+      ...(a?.scopes?.length ? { scopes: [...a.scopes] } : {}),
+      ...(a?.callScopes?.length ? { call_scopes: [...a.callScopes] } : {}),
       ...(a?.title ? { title: a.title } : {}),
       ...(a?.description ? { description: a.description } : {}),
       ...(a?.icon ? { icon: a.icon } : {}),
@@ -453,13 +532,22 @@ export function resolve(options: PluginOptions, version: string | undefined): Re
     };
   });
 
-  for (const [key, c] of Object.entries(options.connections ?? {})) optionsOf("connection", c, `connections.${key}`);
+  for (const [key, c] of Object.entries(options.connections ?? {})) {
+    optionsOf("connection", c, `connections.${key}`);
+    if (c?.oauth !== undefined) optionsOf("oauth", c.oauth, `connections.${key}.oauth`);
+  }
   const connections: NonNullable<Descriptor["connections"]> = Object.entries(options.connections ?? {}).map(([key, c]) => ({
     name: snake(key),
     kind: c?.kind ?? "",
     ...(c?.title ? { title: c.title } : {}),
     ...(c?.description ? { description: c.description } : {}),
+    // `api` only, each left out when not declared
+    ...(c?.baseUrl ? { base_url: c.baseUrl } : {}),
+    ...(c?.oauth ? { oauth: oauthDecl(c.oauth) } : {}),
+    ...(c?.roles?.length ? { roles: roleList(c.roles, `connections.${key}.roles`, "E_CONNECTION_ROLES") } : {}),
   }));
+  const usesConnections = [...(options.usesConnections ?? [])];
+  const workspaceOperations = [...(options.workspaceOperations ?? [])];
 
   const dependencies: Descriptor["dependencies"] = [];
   (options.dependencies ?? []).forEach((d, i) => {
@@ -693,6 +781,20 @@ export function resolve(options: PluginOptions, version: string | undefined): Re
     err("E_ENDPOINT_MESSAGE", path, "not a message, an entity or an object of t.* fields");
     return undefined;
   };
+  // a public endpoint: anyone may call it, so nobody's roles or scopes gate it
+  const publicAccess = (auth: string, roles: readonly unknown[] | undefined, scopes: readonly unknown[] | undefined, path: string) => {
+    if (auth !== "public") return;
+    if ((roles?.length ?? 0) > 0) {
+      err("E_ENDPOINT_PUBLIC_ACCESS", `${path}.roles`, "a public endpoint declares no roles: anyone may call it",
+        "drop the roles, or make the endpoint `user` and check the caller");
+    }
+    if (scopes !== undefined) {
+      err("E_ENDPOINT_PUBLIC_ACCESS", `${path}.scopes`, "a public endpoint declares no scopes: anyone may call it",
+        "drop the scopes, or make the endpoint `user`");
+    }
+  };
+  /** The public typed endpoints' input messages: they may hold no file fields. */
+  const publicTyped: [string, string][] = [];
   for (const [key, ep] of Object.entries(options.endpoints ?? {})) {
     const path = `endpoints.${key}`;
     if (!(ep instanceof EndpointDef)) {
@@ -708,11 +810,13 @@ export function resolve(options: PluginOptions, version: string | undefined): Re
     const output = io(o.output, `${name}Reply`, `${path}.output`);
     const inputName = input ? visitMessage(input, `${path}.input`) : "";
     const outputName = output ? visitMessage(output, `${path}.output`) : "";
-    const scopeList = [...(o.scopes ?? (o.readOnly ? ["read"] : ["write"]))];
+    const auth = o.auth ?? "user";
+    publicAccess(auth, o.roles, o.scopes, path);
+    const scopeList = auth === "public" ? [] : [...(o.scopes ?? (o.readOnly ? ["read"] : ["write"]))];
     scopeList.forEach((s, i) => {
       if (!scopeNames.has(s)) err("E_ENDPOINT_SCOPE_UNKNOWN", `${path}.scopes[${i}]`, `scope \`${s}\` is not declared`);
     });
-    const auth = o.auth ?? "user";
+    if (auth === "public" && inputName) publicTyped.push([inputName, `${path}.input`]);
     if (!["user", "service", "any", "public"].includes(auth)) err("E_SCHEMA", `${path}.auth`, `\`${auth}\` is not user, service, any or public`);
     const idempotency = o.idempotency ?? "off";
     if (!["off", "optional", "required"].includes(idempotency)) err("E_SCHEMA", `${path}.idempotency`, `\`${idempotency}\` is not off, optional or required`);
@@ -743,6 +847,83 @@ export function resolve(options: PluginOptions, version: string | undefined): Re
     if (input && output) {
       resolvedEndpoints.push({ key, name, input, output, timeoutMs: ms ?? 30_000, handler: o.handler as ResolvedEndpoint["handler"] });
     }
+  }
+  // a public typed endpoint takes no files: nobody uploads without a token
+  const fileField = (message: string, seen: Set<string>): string | undefined => {
+    if (seen.has(message)) return undefined;
+    seen.add(message);
+    for (const f of messages.find((m) => m.name === message)?.fields ?? []) {
+      if (f.type === "file") return f.name;
+      const inner = f.type.startsWith("message:") ? fileField(f.type.slice("message:".length), seen) : undefined;
+      if (inner !== undefined) return `${f.name}.${inner}`;
+    }
+    return undefined;
+  };
+  for (const [message, path] of publicTyped) {
+    const field = fileField(message, new Set());
+    if (field !== undefined) {
+      err("E_ENDPOINT_PUBLIC_FILES", path, `a public endpoint takes no files, and ${message}.${field} is a file`,
+        "make the endpoint `user`, or take the file through a raw endpoint");
+    }
+  }
+  // --- raw endpoints: after the typed ones, in the same namespace -----------------------------------
+  for (const [key, rd] of Object.entries(options.raw ?? {})) {
+    const path = `raw.${key}`;
+    if (!(rd instanceof RawDef)) {
+      err("E_SCHEMA", path, "not a raw endpoint (use raw({...}))");
+      continue;
+    }
+    noted(rd, path);
+    const o = rd.options;
+    const name = pascal(key);
+    if (!TYPE_NAME.test(name)) err("E_ENDPOINT_NAME", path, `\`${name}\` is not an endpoint name`);
+    if (endpoints.some((x) => x.name === name)) err("E_ENDPOINT_DUP", path, `endpoint \`${name}\` is declared twice`);
+    const auth = o.auth ?? "user";
+    if (!["user", "service", "any", "public"].includes(auth)) err("E_SCHEMA", `${path}.auth`, `\`${auth}\` is not user, service, any or public`);
+    publicAccess(auth, o.roles, o.scopes, path);
+    const scopeList = auth === "public" ? [] : [...(o.scopes ?? ["write"])];
+    scopeList.forEach((s, i) => {
+      if (!scopeNames.has(s)) err("E_ENDPOINT_SCOPE_UNKNOWN", `${path}.scopes[${i}]`, `scope \`${s}\` is not declared`);
+    });
+    const methods: string[] = [];
+    if (o.methods !== undefined && (!Array.isArray(o.methods) || o.methods.length === 0)) {
+      err("E_ENDPOINT_RAW_SHAPE", `${path}.methods`, "a raw endpoint takes at least one method", `any of ${RAW_METHODS.join(", ")}`);
+    }
+    (Array.isArray(o.methods) ? o.methods : ["POST"]).forEach((m: unknown, i: number) => {
+      if (typeof m !== "string" || !RAW_METHODS.includes(m)) {
+        err("E_ENDPOINT_RAW_SHAPE", `${path}.methods[${i}]`, `${JSON.stringify(m)} is not a method a raw endpoint takes`,
+          `any of ${RAW_METHODS.join(", ")}, upper-case`);
+      } else if (!methods.includes(m)) methods.push(m); // a method named twice is taken once
+    });
+    const ms = timeoutMs(o.timeout);
+    if (ms === undefined || !Number.isInteger(ms) || ms < 1 || ms > 600_000) {
+      err("E_ENDPOINT_TIMEOUT_RANGE", `${path}.timeout`, `${JSON.stringify(o.timeout)} is not 1 ms … 600 s`, "milliseconds, or '500ms', '10s', '2m'");
+    }
+    if (typeof o.handler !== "function") err("E_SCHEMA", `${path}.handler`, "a raw endpoint needs a handler");
+    const decl: Descriptor["endpoints"][number] = {
+      name,
+      input: "",
+      output: "",
+      description: o.description ?? "",
+      auth,
+      roles: roleRefs(o.roles, `${path}.roles`),
+      scopes: scopeList,
+      idempotency: "off",
+      timeout_ms: ms ?? 0,
+      raw: true,
+    };
+    // just POST, the default, is written as no list
+    if (!(methods.length === 1 && methods[0] === "POST")) decl.methods = methods;
+    endpoints.push(decl);
+    resolvedEndpoints.push({
+      key,
+      name,
+      input: RAW_NONE,
+      output: RAW_NONE,
+      timeoutMs: ms ?? 30_000,
+      handler: (() => ({})) as ResolvedEndpoint["handler"],
+      raw: { methods: methods.length > 0 ? methods : ["POST"], handler: o.handler },
+    });
   }
 
   // --- the navigations `include` reads: each entity's forward ones, and the inverse ones declared onto it --------
@@ -896,6 +1077,7 @@ export function resolve(options: PluginOptions, version: string | undefined): Re
         role: roleName,
         entity: (x) => entityNames.get(x) ?? (foreignPlugin(x) ? `${foreignPlugin(x)}.${x.options.name ?? ""}` : undefined),
         error: (message, code) => err(code ?? "E_ACCESS_ROLE_UNKNOWN", `${path}.access`, message),
+        scope: (s) => scopeNames.has(s),
       });
     }
     return decl;
@@ -967,6 +1149,7 @@ export function resolve(options: PluginOptions, version: string | undefined): Re
       if (o.as === "system") decl.as_system = true;
       else err("E_SCHEMA", `${path}.as`, `${JSON.stringify(o.as)} is not 'system'`);
     }
+    if (o.roles?.length) decl.roles = roleList(o.roles, `${path}.roles`, "E_JOB_ROLES");
     if (o.retry !== undefined) {
       const r = o.retry;
       const retries = r.retries ?? 3;
@@ -1247,8 +1430,45 @@ export function resolve(options: PluginOptions, version: string | undefined): Re
     else err("E_SCHEMA", `enums[${i}]`, "not an enum (use t.enum(...))");
   });
 
+  // --- the agents' scopes, once every dependency is known ------------------------------------------
+  agents.forEach((a, i) => {
+    const key = Object.keys(options.agents ?? {})[i]!;
+    const path = `agents.${key}`;
+    const own = "a scope of this plugin by its name, or a dependency's as <dependency>:<scope>, each once";
+    const list = a.scopes ?? [];
+    if (list.length > MAX_AGENT_SCOPES) err("E_AGENT_SCOPES", `${path}.scopes`, `${list.length} scopes; an agent declares at most ${MAX_AGENT_SCOPES}`, own);
+    list.forEach((s, j) => {
+      const at = `${path}.scopes[${j}]`;
+      const [dep, name, more] = typeof s === "string" ? s.split(":") : [];
+      const why =
+        typeof s !== "string" ? "is not a scope"
+        : list.indexOf(s) !== j ? `${JSON.stringify(s)} is listed twice`
+        : name === undefined ? (scopeNames.has(s) ? undefined : `scope \`${s}\` is not declared by this plugin`)
+        : more !== undefined || !dep || !name ? `${JSON.stringify(s)} is not <dependency>:<scope>`
+        : name === "use" ? `${JSON.stringify(s)} is not a scope: the agent reaches its plugin and its dependencies without it`
+        : dep === id ? `${JSON.stringify(s)} names this plugin: name its scope bare`
+        : dependencies.some((d) => d.plugin === dep) ? undefined
+        : `\`${dep}\` is not a dependency of this plugin`;
+      if (why !== undefined) err("E_AGENT_SCOPES", at, why, own);
+    });
+    if (!list.length && (a.modes ?? []).includes("delegated")) {
+      err("E_AGENT_SCOPES", `${path}.scopes`, "an agent in delegated mode declares its scopes", "scopes: ['read', ...]");
+    }
+    const calls = a.call_scopes ?? [];
+    calls.forEach((s, j) => {
+      const why =
+        typeof s !== "string" ? "is not a scope"
+        : calls.indexOf(s) !== j ? `${JSON.stringify(s)} is listed twice`
+        : scopeNames.has(s) ? undefined
+        : s.includes(":") ? `${JSON.stringify(s)} is not a scope of this plugin`
+        : `scope \`${s}\` is not declared by this plugin`;
+      if (why !== undefined) err("E_AGENT_CALL_SCOPES", `${path}.callScopes[${j}]`, why, "scopes of this plugin by their names, each once");
+    });
+  });
+
   const descriptor: Descriptor = {
     schema: 1,
+    contract: CONTRACT,
     id,
     version: version ?? "",
     title: options.title ?? (typeof id === "string" ? humanize(id) : ""),
@@ -1265,6 +1485,8 @@ export function resolve(options: PluginOptions, version: string | undefined): Re
     endpoints,
   };
   if (connections.length > 0) descriptor.connections = connections;
+  if (usesConnections.length > 0) descriptor.uses_connections = usesConnections;
+  if (workspaceOperations.length > 0) descriptor.workspace_operations = workspaceOperations;
   if (jobs.length > 0) descriptor.jobs = jobs;
   // a scheduled job runs with its payload's defaults: a required timestamp, date or file has none
   for (const [path, payload] of scheduled) {
@@ -1457,4 +1679,13 @@ function requiredWithoutDefault(d: Descriptor, name: string, seen: string[] = []
     }
   }
   return undefined;
+}
+
+/** An `api` connection's OAuth as the descriptor writes it: the grant always, the scopes and the audience when declared. */
+function oauthDecl(o: OAuthOptions): NonNullable<NonNullable<Descriptor["connections"]>[number]["oauth"]> {
+  return {
+    grant: o.grant ?? "",
+    ...(o.scopes?.length ? { scopes: [...o.scopes] } : {}),
+    ...(o.audience ? { audience: o.audience } : {}),
+  };
 }

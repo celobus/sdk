@@ -20,6 +20,7 @@
       "reason": "The lake's models copy the estimates and the budgets"
     }
   ],
+  "contract": 2,
   "dependencies": [
     {
       "calls": [],
@@ -577,17 +578,27 @@
     {
       "description": "Marks a task processed",
       "name": "process_task",
-      "payload": "ProcessTask"
+      "payload": "ProcessTask",
+      "roles": [
+        "member"
+      ]
     },
     {
       "description": "Imports a file line by line",
       "name": "import_file",
-      "payload": "ImportFile"
+      "payload": "ImportFile",
+      "roles": [
+        "member"
+      ]
     },
     {
+      "as_system": true,
       "description": "Writes the day's report",
       "name": "daily_report",
-      "payload": "DailyReport"
+      "payload": "DailyReport",
+      "roles": [
+        "member"
+      ]
     },
     {
       "as_system": true,
@@ -609,7 +620,10 @@
         "backoff": "fixed",
         "delay_ms": 5000,
         "retries": 2
-      }
+      },
+      "roles": [
+        "workspace.admin"
+      ]
     },
     {
       "description": "Fails for good",
@@ -619,19 +633,28 @@
         "backoff": "exponential",
         "delay_ms": 10000,
         "retries": 3
-      }
+      },
+      "roles": [
+        "workspace.admin"
+      ]
     },
     {
       "concurrency": 2,
       "description": "Works in steps until it is stopped",
       "name": "slow",
       "payload": "Slow",
+      "roles": [
+        "workspace.admin"
+      ],
       "timeout_ms": 10000
     },
     {
       "description": "Appends a batch of tasks to the lake",
       "name": "task_batch",
-      "payload": "TaskBatch"
+      "payload": "TaskBatch",
+      "roles": [
+        "workspace.admin"
+      ]
     }
   ],
   "lake_models": [
@@ -2177,6 +2200,9 @@
   "schema": 1,
   "scopes": [],
   "title": "Jobs demo",
+  "uses_connections": [
+    "tracker.api"
+  ],
   "version": "0.1.0",
   "views": [
     {

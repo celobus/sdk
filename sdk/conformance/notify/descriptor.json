@@ -6,6 +6,64 @@
       "reason": "Tells people when they are mentioned or written to."
     }
   ],
+  "connections": [
+    {
+      "base_url": "https://relay.example.com/v1",
+      "kind": "api",
+      "name": "relay",
+      "oauth": {
+        "grant": "client_credentials",
+        "scopes": [
+          "messages.send"
+        ]
+      },
+      "roles": [
+        "member",
+        "workspace.admin"
+      ],
+      "title": "Message relay"
+    },
+    {
+      "description": "Opens a ticket when a thread asks for help.",
+      "kind": "api",
+      "name": "desk",
+      "oauth": {
+        "grant": "device_code",
+        "scopes": [
+          "tickets.read",
+          "tickets.write"
+        ]
+      },
+      "roles": [
+        "member"
+      ],
+      "title": "Help desk"
+    },
+    {
+      "kind": "api",
+      "name": "calendar",
+      "oauth": {
+        "audience": "https://calendar.example.com",
+        "grant": "authorization_code",
+        "scopes": [
+          "calendar.read"
+        ]
+      },
+      "roles": [
+        "workspace.admin"
+      ]
+    },
+    {
+      "base_url": "https://status.example.com/api",
+      "kind": "api",
+      "name": "status",
+      "roles": [
+        "member",
+        "workspace.member"
+      ]
+    }
+  ],
+  "contract": 2,
   "dependencies": [],
   "description": "The SDK conformance plugin of notifications.",
   "endpoints": [

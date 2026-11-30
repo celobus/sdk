@@ -74,8 +74,12 @@ pub struct Skill {
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum McpServer {
-    /// Streamable HTTP.
-    Http { url: String },
+    /// Streamable HTTP. With a `connection`, its requests carry that connection's credentials.
+    Http {
+        url: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        connection: Option<String>,
+    },
     /// A process the engine starts and talks to over stdio.
     Stdio {
         command: String,
@@ -462,6 +466,14 @@ pub fn layout(d: &Descriptor, files: &[File]) -> Layout {
 
     let mut out: BTreeMap<String, AgentFiles> = BTreeMap::new();
     let empty = AgentDir::default();
+    // the api connections an agent's MCP server may name: the plugin's own, and the dependencies' it reads
+    let reachable: Vec<String> = d
+        .connections
+        .iter()
+        .filter(|c| c.kind == "api")
+        .map(|c| c.name.clone())
+        .chain(d.uses_connections.iter().cloned())
+        .collect();
     for a in &d.agents {
         let dir = agents.get(a.name.as_str()).unwrap_or(&empty);
         let folder = format!("{AGENTS_DIR}/{}", a.name);
@@ -473,7 +485,7 @@ pub fn layout(d: &Descriptor, files: &[File]) -> Layout {
         }
         if let Some(mcp) = dir.mcp {
             bytes += mcp.content.len();
-            got.mcp_servers = mcp_servers(&mcp.path, &mcp.content, &mut errors);
+            got.mcp_servers = mcp_servers(&mcp.path, &mcp.content, &d.id, &reachable, &mut errors);
         }
         for (name, s) in &dir.skills {
             bytes += s.bytes();
@@ -624,9 +636,21 @@ fn front_matter(text: &str) -> Option<Vec<(String, String)>> {
 }
 
 /// `mcpServers` of an agent's `mcp.json`; a server with a problem is left out.
-fn mcp_servers(path: &str, content: &[u8], errors: &mut Vec<Error>) -> BTreeMap<String, McpServer> {
+/// `own` is the plugin's id and `reachable` the `api` connections its agents reach (the plugin's own by name, the
+/// dependencies' it lists in `uses_connections`): an HTTP server's `connection` is one of them (`<name>` and
+/// `<own>.<name>` are the same).
+fn mcp_servers(
+    path: &str,
+    content: &[u8],
+    own: &str,
+    reachable: &[String],
+    errors: &mut Vec<Error>,
+) -> BTreeMap<String, McpServer> {
     let mut out = BTreeMap::new();
-    let shape = "{\"mcpServers\": {\"<name>\": {\"url\": \"https://…\"} | {\"command\": \"…\", \"args\": […], \"env\": {…}}}}";
+    let shape = "{\"mcpServers\": {\"<name>\": {\"url\": \"https://…\", \"connection\": \"…\"} | {\"command\": \"…\", \"args\": […], \"env\": {…}}}}";
+    let own_prefix = format!("{own}.");
+    let bare = |n: &str| n.strip_prefix(own_prefix.as_str()).unwrap_or(n).to_string();
+    let used = |c: &str| reachable.iter().any(|u| bare(u) == bare(c));
     let mut bad = |at: String, message: String, help: &str| {
         let at = if at.is_empty() {
             path.to_string()
@@ -668,7 +692,7 @@ fn mcp_servers(path: &str, content: &[u8], errors: &mut Vec<Error>) -> BTreeMap<
     // text an engine would expand from its own environment, which holds the run's credentials
     let literal = |s: &str| !s.contains("${") && !s.contains('\0');
     let no_secrets = "placeholders are not resolved and no secrets are kept for an MCP server: write the value itself, \
-                      and leave a server that needs a credential out";
+                      and give an HTTP server that needs a credential an api connection (connection)";
     for (name, server) in servers {
         let at = format!("mcpServers.{name}");
         if name.eq_ignore_ascii_case(RESERVED_SERVER) {
@@ -695,7 +719,15 @@ fn mcp_servers(path: &str, content: &[u8], errors: &mut Vec<Error>) -> BTreeMap<
         let mut ok = true;
         for key in o.keys() {
             match key.as_str() {
-                "type" | "url" | "command" | "args" | "env" => {}
+                "type" | "url" | "command" | "args" | "env" | "connection" => {}
+                "connection_env" => {
+                    ok = false;
+                    bad(
+                        format!("{at}.{key}"),
+                        "connection_env is not supported".into(),
+                        "give the server a url and a connection: its requests carry the connection's credentials",
+                    );
+                }
                 "headers" | "oauth" => {
                     ok = false;
                     bad(
@@ -723,6 +755,38 @@ fn mcp_servers(path: &str, content: &[u8], errors: &mut Vec<Error>) -> BTreeMap<
                 continue;
             }
         };
+        let connection = match o.get("connection") {
+            None => None,
+            Some(Value::String(c)) if used(c) => Some(c.clone()),
+            Some(Value::String(c)) => {
+                ok = false;
+                bad(
+                    format!("{at}.connection"),
+                    format!(
+                        "{c:?} is not an api connection of this plugin or one it reads of a dependency"
+                    ),
+                    "an api connection of this plugin by its name, or <dependency>.<connection> listed in uses_connections",
+                );
+                None
+            }
+            Some(_) => {
+                ok = false;
+                bad(
+                    format!("{at}.connection"),
+                    "connection is the name of an api connection".into(),
+                    shape,
+                );
+                None
+            }
+        };
+        if kind == "stdio" && o.contains_key("connection") {
+            ok = false;
+            bad(
+                format!("{at}.connection"),
+                "only a server with a url takes a connection".into(),
+                "give the server a url: its requests carry the connection's credentials",
+            );
+        }
         if o.get("type").is_some_and(|t| t.as_str() != Some(kind)) {
             ok = false;
             bad(
@@ -750,7 +814,13 @@ fn mcp_servers(path: &str, content: &[u8], errors: &mut Vec<Error>) -> BTreeMap<
                         && !url.chars().any(|c| c.is_whitespace() || c.is_control()) =>
                 {
                     if ok {
-                        out.insert(name.clone(), McpServer::Http { url: url.into() });
+                        out.insert(
+                            name.clone(),
+                            McpServer::Http {
+                                url: url.into(),
+                                connection,
+                            },
+                        );
                     }
                 }
                 _ => bad(
@@ -798,8 +868,7 @@ fn mcp_servers(path: &str, content: &[u8], errors: &mut Vec<Error>) -> BTreeMap<
             None => {}
             Some(Value::Object(vars)) if vars.len() <= 32 => {
                 for (var, value) in vars {
-                    let named = var.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-                        && var.bytes().next().is_some_and(|c| !c.is_ascii_digit());
+                    let named = var_name_ok(var);
                     match value.as_str() {
                         // `!…` is a command to Pi
                         Some(v)
@@ -839,6 +908,12 @@ fn mcp_servers(path: &str, content: &[u8], errors: &mut Vec<Error>) -> BTreeMap<
         }
     }
     out
+}
+
+/// An environment variable's name: letters, digits and `_`, not starting with a digit.
+fn var_name_ok(var: &str) -> bool {
+    var.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        && var.bytes().next().is_some_and(|c| !c.is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -1149,7 +1224,8 @@ mod tests {
         assert_eq!(
             l.agents["assistant"].mcp_servers["docs"],
             McpServer::Http {
-                url: "http://docs.local/mcp".into()
+                url: "http://docs.local/mcp".into(),
+                connection: None,
             }
         );
     }
@@ -1246,5 +1322,80 @@ mod tests {
         // a plugin without the two directories has no agent files
         let bare = tempfile::tempdir().unwrap();
         assert_eq!(read_dir(bare.path()), (vec![], vec![]));
+    }
+
+    #[test]
+    fn an_mcp_server_names_an_api_connection_of_the_plugin_or_one_it_reads() {
+        let d: Descriptor = serde_json::from_value(json!({
+            "schema": 1, "id": "shop", "version": "1.0.0",
+            "dependencies": [{ "plugin": "jira" }], "uses_connections": ["jira.cloud"],
+            "connections": [{ "name": "github", "kind": "api", "roles": ["workspace.member"] },
+                            { "name": "model", "kind": "llm" }],
+            "agents": [{ "name": "assistant" }],
+        }))
+        .unwrap();
+        let read = |mcp: Value| layout(&d, &[file("agents/assistant/mcp.json", &mcp.to_string())]);
+        let l = read(json!({ "mcpServers": {
+            "gh": { "url": "https://api.githubcopilot.com/mcp/", "connection": "shop.github" },
+            "jira": { "url": "https://mcp.atlassian.com/v1/sse", "connection": "jira.cloud" },
+            "local": { "command": "docs-mcp", "env": { "DOCS_URL": "https://docs.example.com" } },
+        } }));
+        assert!(l.errors.is_empty(), "{:?}", l.errors);
+        let servers = &l.agents["assistant"].mcp_servers;
+        assert_eq!(
+            serde_json::to_value(servers).unwrap(),
+            json!({
+                "gh": { "url": "https://api.githubcopilot.com/mcp/", "connection": "shop.github" },
+                "jira": { "url": "https://mcp.atlassian.com/v1/sse", "connection": "jira.cloud" },
+                "local": { "command": "docs-mcp", "args": [], "env": { "DOCS_URL": "https://docs.example.com" } },
+            })
+        );
+        let errors = |mcp: Value| -> Vec<String> {
+            let l = read(mcp.clone());
+            assert!(l.agents["assistant"].mcp_servers.is_empty(), "{mcp}");
+            assert!(
+                l.errors.iter().all(|e| e.code == "E_AGENT_MCP"),
+                "{:?}",
+                l.errors
+            );
+            l.errors.into_iter().map(|e| e.path).collect()
+        };
+        let at = |rest: &str| vec![format!("agents/assistant/mcp.json:{rest}")];
+        // not an api connection the plugin reaches (an llm one, an unknown one, a dependency's not listed), not a name
+        for c in ["slack", "model", "jira.other", "crm.github"] {
+            assert_eq!(
+                errors(
+                    json!({ "mcpServers": { "gh": { "url": "https://x.example/mcp", "connection": c } } })
+                ),
+                at("mcpServers.gh.connection"),
+                "{c}"
+            );
+        }
+        assert_eq!(
+            errors(
+                json!({ "mcpServers": { "gh": { "url": "https://x.example/mcp", "connection": 1 } } })
+            ),
+            at("mcpServers.gh.connection")
+        );
+        // connection_env is gone; a command takes no connection
+        assert_eq!(
+            errors(
+                json!({ "mcpServers": { "gh": { "url": "https://x.example/mcp", "connection": "github",
+                                                    "connection_env": { "T": "token" } } } })
+            ),
+            at("mcpServers.gh.connection_env")
+        );
+        assert_eq!(
+            errors(json!({ "mcpServers": { "j": { "command": "j", "connection": "github" } } })),
+            at("mcpServers.j.connection")
+        );
+        // secrets stay refused, with or without a connection
+        assert_eq!(
+            errors(
+                json!({ "mcpServers": { "gh": { "url": "https://x.example/mcp", "connection": "github",
+                                                    "headers": { "Authorization": "Bearer x" } } } })
+            ),
+            at("mcpServers.gh.headers")
+        );
     }
 }

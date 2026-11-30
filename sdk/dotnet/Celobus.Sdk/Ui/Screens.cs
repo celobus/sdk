@@ -104,6 +104,26 @@ public sealed class ScreenBuilder<TParams> where TParams : class
         return r;
     }
 
+    /// <summary>
+    /// State with its default and its default on a phone (catalog 4), where a reset returns to <paramref name="phone"/>
+    /// too (a screen that opens on a new session on a desktop, on the list on a phone):
+    /// <c>s.State("fresh", true, phone: false)</c>.
+    /// </summary>
+    public StateRef<T> State<T>(string name, T initial, T phone)
+    {
+        var r = State(name, initial);
+        if (UiJson.Literal(phone) is { } d) StateList[^1]["phone_default"] = d;
+        return r;
+    }
+
+    /// <summary>The same that returns to its default when one of <paramref name="reset"/> changes.</summary>
+    public StateRef<T> StateReset<T>(string name, T initial, T phone, params IParamRef[] reset)
+    {
+        var r = State(name, initial, phone);
+        if (reset.Length > 0) StateList[^1]["reset"] = new JsonArray([.. reset.Select(p => (JsonNode)p.Name)]);
+        return r;
+    }
+
     /// <summary>A named query of this screen or overlay.</summary>
     public Q<TRes, TRow> Query<TReq, TRes, TRow>(string name, QueryDef<TReq, TRes, TRow> query)
     {

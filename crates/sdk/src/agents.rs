@@ -15,8 +15,23 @@
 //! ```
 //!
 //! A plugin reaches the runs of its own agents, all of them, whoever started them, and the runs its code started:
-//! its endpoints decide whom to show which run. A run is started, and a message sent, by the caller of the request
-//! being handled (`AgentRun::started_by`); outside a request both are refused with 403 `forbidden`.
+//! its endpoints decide whom to show which run. Who starts a run, and sends a message, is the context
+//! (`AgentRun::started_by`): the caller of the request being handled; the member a job's run runs as; or — with no
+//! caller (a scheduled job, a job that runs as the system, the run-change hook) or in `ctx.as_system(..)` — **the
+//! plugin itself**, for its own agents only, as the agent's own account. A run the plugin itself starts works for no
+//! one unless `RunOptions::on_behalf_of` names a member, who is then told of its end and sees it; in service mode the
+//! agent still works with its own roles. Whoever starts a run, it holds only the scopes both its agent and that
+//! starter hold (the plugin itself, a person: the agent's).
+//!
+//! ```no_run
+//! # use celobus_sdk::prelude::*;
+//! # async fn digest(ctx: Ctx, owner: Id<celobus_sdk::platform::User>) -> Result<()> {
+//! // a scheduled job: no caller, so the plugin starts its own agent, for the record's owner
+//! let options = RunOptions::default().on_behalf_of(&owner).notify();
+//! ctx.agents().run_with("assistant", "Summarise this week's deals.", options).await?;
+//! # Ok(())
+//! # }
+//! ```
 //!
 //! The agents of the workspace's other plugins are started by `<plugin>.<name>`, for a caller who reaches that
 //! plugin (`available()` lists them), never for a caller that is an agent's account; the plugin follows such a run
@@ -40,8 +55,11 @@
 //! ```
 //!
 //! Every run belongs to a group (`AgentRun::group`): a run started without one founds
-//! it, and the plugin adds runs of its other agents to it with `RunOptions::group`. The agents of a group write
-//! to each other by name and may bring in the agents their declaration lists (`Agent::delegates`).
+//! it (one in service mode started while serving a delegated run's call joins that run's group and ends with it),
+//! and the plugin adds runs of its other agents to it with `RunOptions::group`. The agents of a group write to each
+//! other by name; bringing an agent into the group, and writing to another run of it, is a call like any other: the
+//! calling run must pass the agent's `callers` and `call_scopes`. Only a run's answer to the run that started it is
+//! not a call.
 //!
 //! ```no_run
 //! # use celobus_sdk::prelude::*;
@@ -64,7 +82,7 @@ use serde_json::{Map, Value};
 
 use crate::ctx::Ctx;
 use crate::error::{Error, Result};
-use crate::identity::AgentEngine;
+use crate::identity::{AgentEngine, AgentMode};
 use crate::platform::User;
 use crate::types::{File, Id};
 
@@ -159,7 +177,8 @@ pub struct AgentRun {
     /// The result of the last finished turn.
     pub result: Option<String>,
     pub error: Option<AgentRunError>,
-    /// The caller of the request the run was started in (or of the HTTP call that started it).
+    /// The caller of the request (or the member of the job's run) the run was started in, or of the HTTP call that
+    /// started it; the agent's own account when the plugin itself started it (`started_by_plugin` names the plugin).
     pub started_by: AgentActor,
     /// The plugin whose code started it; `None`: started over HTTP (the CLI, a client).
     pub started_by_plugin: Option<String>,
@@ -178,8 +197,19 @@ pub struct AgentRun {
     pub parent: Option<String>,
     /// The agent of that run, as `<plugin>.<name>`.
     pub parent_agent: Option<String>,
-    /// The person at the root: who started the run, or the one the run that started it works for.
+    /// The person at the root: who started the run, the member its start named (`RunOptions::on_behalf_of`), or the
+    /// one the run that started it works for; the agent's own account for a run the plugin itself started for no one.
     pub on_behalf_of: AgentActor,
+    /// How the run acts: as its agent's own account (service mode), or for the person who wrote the turn it serves
+    /// (delegated mode), narrowed by the agent's scopes either way ([`AgentMode`]).
+    pub mode: AgentMode,
+    /// Delegated mode: the person the current turn acts for (the speaker: who wrote the inputs it serves), with all
+    /// of their roles. It changes only between turns (`turn`). `None` in service mode.
+    pub speaker: Option<AgentActor>,
+    /// The agents of the chain of hand-offs that started the run, `<plugin>.<name>`, in delegation order: the agent
+    /// started first, then each agent it handed off to, the run's own agent last (only it, for a run a person or a
+    /// plugin's code started).
+    pub chain: Vec<String>,
 }
 
 impl AgentRun {
@@ -190,7 +220,14 @@ impl AgentRun {
             user_id: Id::new(by.user_id),
             display_name: by.display_name,
         };
+        let actor = |a: pb::AgentRunActor| AgentActor {
+            user_id: Id::new(a.user_id),
+            display_name: a.display_name,
+        };
         Self {
+            mode: AgentMode::from_pb(r.mode),
+            speaker: r.speaker.filter(|s| !s.user_id.is_empty()).map(actor),
+            chain: r.chain,
             agent: r.agent,
             plugin: r.plugin,
             engine: r.engine,
@@ -213,10 +250,7 @@ impl AgentRun {
             parent: text(r.parent),
             parent_agent: text(r.parent_agent),
             on_behalf_of: match r.on_behalf_of {
-                Some(p) => AgentActor {
-                    user_id: Id::new(p.user_id),
-                    display_name: p.display_name,
-                },
+                Some(p) => actor(p),
                 None => started_by.clone(),
             },
             started_by,
@@ -314,10 +348,12 @@ pub struct RunChange {
     pub topic_key: String,
     /// The run is over: nothing more is written to it.
     pub ended: bool,
+    /// How the run acts; a delegated run whose speaker changed is told here too (read the run for its `speaker`).
+    pub mode: AgentMode,
 }
 
 impl RunChange {
-    /// Reads the hook's body (`{run_id, agent, plugin, status, turn, last_seq, topic, topic_key, ended}`).
+    /// Reads the hook's body (`{run_id, agent, plugin, status, turn, last_seq, topic, topic_key, ended, mode}`).
     pub(crate) fn from_json(v: &Value) -> Result<Self> {
         let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         let n = |k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0);
@@ -339,6 +375,7 @@ impl RunChange {
                 .get("ended")
                 .and_then(Value::as_bool)
                 .unwrap_or(status.ended()),
+            mode: AgentMode::parse(&s("mode")),
         })
     }
 }
@@ -357,9 +394,38 @@ pub struct RunOptions {
     topic: Option<String>,
     topic_key: String,
     files: Vec<File>,
+    on_behalf_of: Option<Id<User>>,
+    mode: Option<AgentMode>,
 }
 
 impl RunOptions {
+    /// How the run acts: one of the modes the agent declares (`Agent::modes`; 400 `mode_not_declared` otherwise).
+    /// Unset: service mode when the agent declares it, else delegated mode. A delegated run's first speaker is the
+    /// person of the context: the caller of the request, the member of the job's run, or `on_behalf_of` (400
+    /// `speaker_required` without one); they must be an active person who reaches the agent's plugin and holds one
+    /// of its callers (403 `speaker_not_allowed`).
+    ///
+    /// A start made while the plugin serves a call of a delegated run acts for the person that run serves: an agent
+    /// that declares delegated mode runs in delegated mode; one that declares only service mode runs as itself, and
+    /// only when that person holds one of its callers (403 `speaker_not_allowed`); its result returns to the run
+    /// that started it. Either way the new run holds only the scopes both its agent and the starting run hold.
+    pub fn mode(mut self, mode: AgentMode) -> Self {
+        self.mode = Some(mode);
+        self
+    }
+
+    /// The member the run works for (`AgentRun::on_behalf_of`). In a request or a member's job run it may name only
+    /// that caller (400 `bad_request` otherwise). When the plugin itself starts the run (no caller, or
+    /// `ctx.as_system(..)`) it names an active person of the workspace who reaches the plugin (400 `bad_request`
+    /// otherwise): they are told of the run's end (`notify`), see the run and its events with their own sign-in and
+    /// may stop it. Without it such a run works for no one, and `notify`/`notify_link` are 400 `bad_request`. In
+    /// service mode it never changes what the agent may do: the agent works as its own account, with its own roles;
+    /// in delegated mode they are the run's first speaker.
+    pub fn on_behalf_of(mut self, user: &Id<User>) -> Self {
+        self.on_behalf_of = Some(user.clone());
+        self
+    }
+
     /// Files the run is given: the plugin's own files (409 `file_unknown` otherwise), kept while the run lives. The
     /// task lists them, a line each with the name, type, size and id; the agent downloads the ones it needs.
     pub fn files(mut self, files: &[File]) -> Self {
@@ -496,10 +562,15 @@ impl<'a> Agents<'a> {
     }
 
     /// Starts a run of the agent `agent` with the task `input`, as the agent declares its runs: the plugin's own
-    /// agent by its name (`assistant`), or an agent of another plugin of the workspace as `<plugin>.<name>`. It is
-    /// started by this request's caller and founds a group (`AgentRun::group`). 404 `unknown_agent` when there is
-    /// no such agent, 403 `forbidden` when the caller does not reach another plugin's agent's plugin or is the
-    /// account of an agent.
+    /// agent by its name (`assistant`), or an agent of another plugin of the workspace as `<plugin>.<name>`. It
+    /// founds a group (`AgentRun::group`). It is started by this request's caller, who must hold one of the agent's
+    /// callers (`Agent::callers`; none: nobody may), or in a job's run by the member it runs as, likewise. With no
+    /// caller (a scheduled job, a job that runs as the system, the run-change hook) or in `ctx.as_system(..)` the
+    /// plugin itself starts it, as the agent's own account, with no callers to hold: its own agents only. 404
+    /// `unknown_agent` when there is no such agent, 403 `missing_role` when the caller holds none of its callers, 403
+    /// `missing_scope` when the caller does not carry every one of its call scopes (`Agent::call_scopes`; a person
+    /// carries every scope, an agent's run only its own), 403 `forbidden` when the caller does not reach another plugin's agent's plugin or is the account of an agent, and
+    /// for another plugin's agent from a job's run or without a caller.
     /// `.files(&[..])` gives the run files (`RunOptions::files`).
     pub fn run(&self, agent: &str, input: impl Into<String>) -> StartRun<'a> {
         StartRun {
@@ -538,13 +609,19 @@ impl<'a> Agents<'a> {
             topic: options.topic.unwrap_or_default(),
             topic_key: options.topic_key,
             files: options.files.iter().map(file_to_pb).collect(),
+            on_behalf_of: options
+                .on_behalf_of
+                .map(|u| u.to_string())
+                .unwrap_or_default(),
+            as_system: self.ctx.system(),
+            mode: options.mode.map(AgentMode::to_pb).unwrap_or_default(),
         });
         self.run_of("agent_run", call).await
     }
 
     /// The agents of the workspace this request's caller may start a run of: those of the plugins they reach, this
-    /// plugin's own among them, sorted by plugin and name. 403 `forbidden` outside a request of a signed-in caller
-    /// and for the account of an agent.
+    /// plugin's own among them, whose callers (`Agent::callers`) name a role the caller holds, sorted by plugin and
+    /// name. 403 `forbidden` outside a request of a signed-in caller and for the account of an agent.
     pub async fn available(&self) -> Result<Vec<AvailableAgent>> {
         let call = syscall::Call::AgentsAvailable(pb::AgentsAvailable {
             request_id: self.ctx.request().id(),
@@ -639,15 +716,28 @@ impl<'a> Agents<'a> {
         }
     }
 
-    /// Sends a follow-up message to a run that has not ended, as this request's caller; the sequence number of
-    /// the input. `.files(&[..])` gives the run more files, as `RunOptions::files` does. 409 `run_ended` when the
-    /// run is over.
+    /// Sends a follow-up message to a run that has not ended, as whoever starts runs in this context (`run`); the
+    /// sequence number of the input. `.files(&[..])` gives the run more files, as `RunOptions::files` does. A caller
+    /// or member must hold one of the run's agent's callers (`Agent::callers`): 403 `missing_role` otherwise, and
+    /// carry its call scopes (`Agent::call_scopes`): 403 `missing_scope` otherwise; the plugin itself writes to the runs of its own agents only (403 `forbidden` otherwise), as the agent's account.
+    /// 409 `run_ended` when the run is over.
+    ///
+    /// Delegated mode: the person of this request (its caller, also in `ctx.as_system(..)`) wrote the message and
+    /// is its speaker: the turn that serves it acts for them. Forward each person's message in that person's own
+    /// request. Without a person (a job, the run-change hook) name them with `.on_behalf_of(..)` (400
+    /// `speaker_required` otherwise). They must be an active person who reaches the agent's plugin and holds one of
+    /// its callers (403 `speaker_not_allowed`). Sent from a call of another delegated run, the message is that run's
+    /// speaker's and is taken only by a run serving the same person (409 `mode_mismatch` otherwise, as for a message
+    /// into a service-mode run working for someone else). 429 `run_busy` when 50 inputs wait already. Each turn
+    /// serves the inputs of one person, in the order they came; the speaker changes only between turns. The turn
+    /// holds only the scopes both the agent and every input of it hold (a person's input: the agent's).
     pub fn send(&self, run_id: &str, text: impl Into<String>) -> SendInput<'a> {
         SendInput {
             ctx: self.ctx,
             run_id: run_id.into(),
             text: text.into(),
             files: vec![],
+            on_behalf_of: None,
         }
     }
 
@@ -713,6 +803,7 @@ pub struct SendInput<'a> {
     run_id: String,
     text: String,
     files: Vec<File>,
+    on_behalf_of: Option<Id<User>>,
 }
 
 impl SendInput<'_> {
@@ -720,6 +811,13 @@ impl SendInput<'_> {
     /// the run lives.
     pub fn files(mut self, files: &[File]) -> Self {
         self.files = files.to_vec();
+        self
+    }
+
+    /// Delegated mode, from code with no person (a job, the run-change hook): the person who wrote the message, its
+    /// speaker. With a caller of the request it may name only that caller (400 `bad_request` otherwise).
+    pub fn on_behalf_of(mut self, user: &Id<User>) -> Self {
+        self.on_behalf_of = Some(user.clone());
         self
     }
 }
@@ -735,6 +833,8 @@ impl<'a> IntoFuture for SendInput<'a> {
                 text: self.text,
                 request_id: self.ctx.request().id(),
                 files: self.files.iter().map(file_to_pb).collect(),
+                as_system: self.ctx.system(),
+                on_behalf_of: self.on_behalf_of.map(|u| u.to_string()).unwrap_or_default(),
             });
             match self.ctx.syscall(call).await? {
                 Some(syscall_result::Result::AgentInput(i)) => Ok(i.seq),

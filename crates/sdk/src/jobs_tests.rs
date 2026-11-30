@@ -69,6 +69,7 @@ fn plugin() -> Plugin {
                 .describe("Remind unpaid orders")
                 .cron("0 9 * * 1-5")
                 .as_system()
+                .roles([Role::WORKSPACE_ADMIN])
                 .retry(Retry::exponential(3, Duration::from_secs(60)))
                 .timeout(Duration::from_secs(120))
                 .concurrency(2),
@@ -84,7 +85,7 @@ fn a_job_declares_its_descriptor_entry_and_payload() {
         v["jobs"],
         json!([
             {"name": "remind_unpaid", "payload": "RemindUnpaid", "description": "Remind unpaid orders",
-             "cron": "0 9 * * 1-5", "as_system": true,
+             "cron": "0 9 * * 1-5", "as_system": true, "roles": ["workspace.admin"],
              "retry": {"retries": 3, "delay_ms": 60000, "backoff": "exponential"},
              "timeout_ms": 120000, "concurrency": 2},
             {"name": "reindex", "payload": "Reindex"}
@@ -120,6 +121,12 @@ fn the_jobs_rules_are_checked_at_build() {
     };
     let p = Plugin::new("orders", "1.0.0").job(Job::new(remind).cron("61 * * * *"));
     assert_eq!(codes(p), vec!["E_JOB_CRON"]);
+    let p = Plugin::new("orders", "1.0.0").job(Job::new(reindex).roles([Role::new("clerk")]));
+    assert_eq!(codes(p), vec!["E_JOB_ROLES"]);
+    let p = Plugin::new("orders", "1.0.0")
+        .role(Role::new("clerk"))
+        .job(Job::new(reindex).roles([Role::new("clerk"), Role::WORKSPACE_MEMBER]));
+    assert!(p.descriptor().is_ok());
     let p = Plugin::new("orders", "1.0.0")
         .job(Job::new(reindex))
         .job(Job::new(reindex).name("reindex_again"));
@@ -483,4 +490,37 @@ async fn a_handler_unit_test_sees_its_run() {
     assert_eq!(ctx.job().run_id(), "run-9");
     assert!(ctx.job().is_last_attempt());
     assert!(!Ctx::test("orders", "1.0.0").job().is_run());
+}
+
+#[tokio::test]
+async fn a_system_context_s_enqueue_and_cancel_carry_its_reason() {
+    let (ctx, seen) = ctx_with_a_platform();
+    ctx.jobs().enqueue(Reindex::default()).await.unwrap();
+    let hook = ctx.as_system("payment webhook");
+    let run = hook.jobs().enqueue(Reindex::default()).await.unwrap();
+    hook.transaction(|tx| async move {
+        tx.jobs().enqueue(Reindex::default()).await?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert!(hook.jobs().cancel(&run).await.unwrap());
+    let calls = seen.lock().unwrap().clone();
+    let reasons: Vec<(&str, u64, &str)> = calls
+        .iter()
+        .filter_map(|c| match c {
+            syscall::Call::JobEnqueue(e) => Some(("enqueue", e.tx, e.as_system.as_str())),
+            syscall::Call::JobCancel(c) => Some(("cancel", 0, c.as_system.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            ("enqueue", 0, ""),
+            ("enqueue", 0, "payment webhook"),
+            ("enqueue", 5, "payment webhook"),
+            ("cancel", 0, "payment webhook"),
+        ]
+    );
 }

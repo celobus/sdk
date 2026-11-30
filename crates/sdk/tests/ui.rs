@@ -1026,3 +1026,61 @@ fn time_travel_names_the_shown_period() {
     };
     let _ = viz::bar::bar().time(Time::flow(&periods, Quarter::key, Quarter::label));
 }
+
+// ---------------------------------------------------------------------------------------------- a record's side part
+
+/// The order as a record: its header, its facts and the discussion beside it (`.side()`), or the discussion marked
+/// side somewhere it cannot be.
+fn record_plugin(misplaced: bool) -> Plugin {
+    let screen = Screen::build(ORDER_SCREEN, |s| {
+        let id = s.param(OrderParams::id);
+        let order = s.query("order", Query::call(get_order).arg(GetOrderRequest::id, id));
+        s.title(order.field(Order::number));
+        let discussion = stack([label("Discussion"), text(order.field(Order::customer))]).side();
+        let facts = fields([item("Customer", order.field(Order::customer))]);
+        if misplaced {
+            stack([
+                record_header(order.field(Order::number)).into(),
+                card([facts, discussion]),
+            ])
+        } else {
+            stack([
+                record_header(order.field(Order::number)).into(),
+                facts,
+                discussion,
+            ])
+        }
+    });
+    Plugin::new("shop", "1.0.0")
+        .endpoint(Endpoint::new(get_order).ui().read_only())
+        .ui(Ui::new().screen(screen))
+}
+
+#[test]
+fn a_side_part_describes_beside_its_record() {
+    let json = record_plugin(false).describe_json().expect("describes");
+    let d = celobus_descriptor::parse(json.as_bytes()).expect("parses");
+    let errors = celobus_descriptor::validate(&d);
+    assert!(errors.is_empty(), "{errors:#?}\n{json}");
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let children = &v["ui"]["screens"][0]["layout"]["stack"]["children"];
+    assert_eq!(children[2]["side"], json!(true));
+    assert_eq!(
+        children[2]["stack"]["children"][0]["text"]["style"],
+        "label"
+    );
+    // written only where it is set
+    assert!(children[1].get("side").is_none(), "{}", children[1]);
+    assert_eq!(json.matches("\"side\"").count(), 1, "{json}");
+    // an older client draws it in place: no catalog revision
+    let r = celobus_descriptor::ui_check::requirements(d.ui.as_ref().unwrap());
+    assert_eq!(r["order"].compat(1), "full");
+
+    let json = record_plugin(true).describe_json().expect("describes");
+    let d = celobus_descriptor::parse(json.as_bytes()).expect("parses");
+    let codes: Vec<_> = celobus_descriptor::validate(&d)
+        .into_iter()
+        .map(|e| e.code)
+        .collect();
+    assert_eq!(codes, vec!["E_UI_SIDE_PLACE"]);
+}

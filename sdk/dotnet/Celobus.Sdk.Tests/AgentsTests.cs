@@ -34,7 +34,7 @@ public class AgentsTests
         new RequestInfo(77, "Ask", DateTimeOffset.UtcNow.AddSeconds(30), null),
         new Caller("tests", null), NullLogger.Instance, CancellationToken.None);
 
-    private static readonly FakeSyscalls Cell = new(call => call.CallCase switch
+    private static readonly FakeSyscalls FakePlatform = new(call => call.CallCase switch
     {
         Syscall.CallOneofCase.AgentRun => new SyscallResult { AgentRun = WireRun("run-1", "starting") },
         Syscall.CallOneofCase.AgentGet => new SyscallResult { AgentRun = WireRun(call.AgentGet.RunId, "succeeded") },
@@ -123,6 +123,30 @@ public class AgentsTests
         var start = syscalls.Calls[0].AgentRun;
         Assert.True(start.Notify);
         Assert.Equal(("run", "", """{"run":"run-1"}"""), (start.NotifyLink.Screen, start.NotifyLink.Overlay, start.NotifyLink.Args));
+    }
+
+    [Fact]
+    public async Task ThePluginItselfStartsItsAgentForAMemberFromASystemContext()
+    {
+        var syscalls = new FakeSyscalls(call => call.CallCase switch
+        {
+            Syscall.CallOneofCase.AgentSend => new SyscallResult { AgentInput = new AgentRunInput { Seq = 1 } },
+            _ => new SyscallResult { AgentRun = WireRun("run-1", "starting") },
+        });
+        var ctx = Context(syscalls);
+        var owner = new Id<Platform.User>("u-7");
+        // the plugin itself (a system context) starts its agent for the record's owner, and follows up
+        var system = ctx.AsSystem("weekly digest");
+        await system.Agents.Run("assistant", "summarise the week", new AgentRunOptions { OnBehalfOf = owner, Notify = true });
+        await system.Agents.Send("run-1", "and the refunds?");
+        // in the caller's own context nothing says system, and nobody is named unless said
+        await ctx.Agents.Run("assistant", "x");
+
+        var start = syscalls.Calls[0].AgentRun;
+        Assert.Equal(("u-7", "weekly digest", true), (start.OnBehalfOf, start.AsSystem, start.Notify));
+        Assert.Equal("weekly digest", syscalls.Calls[1].AgentSend.AsSystem);
+        var plain = syscalls.Calls[2].AgentRun;
+        Assert.Equal(("", ""), (plain.OnBehalfOf, plain.AsSystem));
     }
 
     private sealed class RunParams { public string Run { get; init; } = ""; }
@@ -219,7 +243,7 @@ public class AgentsTests
     [Fact]
     public async Task ReadsARunItsEventsAndTheUnfinishedText()
     {
-        var agents = Context(Cell).Agents;
+        var agents = Context(FakePlatform).Agents;
 
         var done = await agents.Get("run-1");
         Assert.Equal((AgentRunStatus.Succeeded, true, "Tea is $4."), (done.Status, done.Ended, done.Result));
@@ -236,16 +260,16 @@ public class AgentsTests
         Assert.Equal(4, page.Partial.Rev);
         Assert.Equal([new AgentPartialMessage("m1", "Tea"), new AgentPartialMessage("m2", "is $4")], page.Partial.Messages);
         Assert.Equal("Tea\n\nis $4", page.Partial.Text);
-        var asked = Cell.Calls.Last(c => c.CallCase == Syscall.CallOneofCase.AgentEvents).AgentEvents;
+        var asked = FakePlatform.Calls.Last(c => c.CallCase == Syscall.CallOneofCase.AgentEvents).AgentEvents;
         Assert.Equal(("run-1", 2ul, 50u), (asked.RunId, asked.After, asked.Limit));
 
         var runs = await agents.List("assistant", 10);
         Assert.Equal(["run-2", "run-1"], runs.Select(r => r.Id));
         Assert.Equal((AgentRunStatus.Failed, new AgentRunError("lost", "the agent stopped answering")), (runs[1].Status, runs[1].Error));
-        var listed = Cell.Calls.Last(c => c.CallCase == Syscall.CallOneofCase.AgentRuns).AgentRuns;
+        var listed = FakePlatform.Calls.Last(c => c.CallCase == Syscall.CallOneofCase.AgentRuns).AgentRuns;
         Assert.Equal(("assistant", 10u), (listed.Agent, listed.Limit));
         await agents.List();
-        listed = Cell.Calls.Last(c => c.CallCase == Syscall.CallOneofCase.AgentRuns).AgentRuns;
+        listed = FakePlatform.Calls.Last(c => c.CallCase == Syscall.CallOneofCase.AgentRuns).AgentRuns;
         Assert.Equal(("", 0u), (listed.Agent, listed.Limit));
     }
 

@@ -26,6 +26,22 @@ pub struct Reaction {
 }
 
 #[derive(Message, Clone, Debug, Default)]
+pub struct ProposalLine {
+    pub label: String,
+    pub value: String,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct Proposal {
+    pub id: String,
+    pub title: String,
+    pub lines: Vec<ProposalLine>,
+    pub state: String,
+    pub note: String,
+    pub can: bool,
+}
+
+#[derive(Message, Clone, Debug, Default)]
 pub struct Call {
     pub call: String,
     pub detail: String,
@@ -87,6 +103,7 @@ pub struct Msg {
     pub can_retry: bool,
     pub duration: String,
     pub files: Vec<File>,
+    pub proposals: Vec<Proposal>,
 }
 
 #[derive(Message, Clone, Debug, Default)]
@@ -141,6 +158,7 @@ pub struct RunView {
     pub note: String,
     pub call: Option<Call>,
     pub steps: Vec<WorkRow>,
+    pub rights: Vec<String>,
 }
 
 #[derive(Message, Clone, Debug, Default, PartialEq)]
@@ -200,6 +218,7 @@ pub struct MessageRequest {
     pub message: String,
     pub text: String,
     pub emoji: String,
+    pub proposal: String,
 }
 
 #[derive(Message, Clone, Debug, Default)]
@@ -367,6 +386,16 @@ fn channel_screen() -> Screen {
                     .arg(MessageRequest::emoji, form::emoji())
             })
         });
+        let decide = |s: &mut S<ChannelParams>, name: &str| {
+            s.row_action(name, &channel, |a, r| {
+                a.call(on_message, |x| {
+                    x.arg(MessageRequest::message, r.get(Msg::id))
+                        .arg(MessageRequest::proposal, form::proposal())
+                })
+            })
+        };
+        let confirm = decide(s, "confirm_proposal");
+        let decline = decide(s, "decline_proposal");
         let edit = s.row_action("edit", &channel, |a, r| {
             a.call(on_message, |x| {
                 x.arg(MessageRequest::message, r.get(Msg::id))
@@ -417,6 +446,18 @@ fn channel_screen() -> Screen {
             .reactions(Msg::reactions, Reaction::emoji, Reaction::count, &react)
             .reactions_mine(Reaction::mine)
             .quick(["👍", "🔥", "👀", "✅", "🙏"])
+            .proposals(
+                Msg::proposals,
+                Proposal::id,
+                Proposal::title,
+                Proposal::lines,
+                Proposal::state,
+                &confirm,
+            )
+            .proposals_decline(&decline)
+            .proposals_note(Proposal::note)
+            .proposals_can(Proposal::can)
+            .proposals_labels("Confirm", "Decline")
             .summary(Msg::thread.then(Summary::count), &open_thread)
             .summary_label(
                 t("replies", "{n, plural, one {# reply} other {# replies}}")
@@ -519,6 +560,7 @@ fn channel_screen() -> Screen {
                 .empty("No messages yet.")
                 .on_seen(&mark_read)
                 .id("messages")
+                .carry(channel.field(ChannelView::title))
                 .visible(tab.val().eq("messages")),
             stream(&channel)
                 .key(Msg::id)
@@ -558,6 +600,7 @@ fn channel_screen() -> Screen {
         ]);
         let panel = stack([
             header("Run")
+                .rights(run_q.field(RunView::rights))
                 .icons([icon_button("bell", "Following", &follow_a).toggle(
                     channel.field(ChannelView::following),
                     "bell-off",
@@ -600,6 +643,7 @@ fn channel_screen() -> Screen {
             .log()
             .note(RunView::note)
             .step_detail(WorkRow::detail)
+            .rights(RunView::rights)
             .into(),
             list(&people, Face::name)
                 .search("Find people")
@@ -672,10 +716,21 @@ fn an_app_like_screen_describes_and_validates() {
     assert_eq!(post["process"]["fetch_call"]["call"], "call");
     assert_eq!(post["hover"][2]["style"], "text");
     assert!(col[2]["stream"]["item"]["post"]["summary"].is_null());
+    assert_eq!(
+        col[1]["stream"]["carry"],
+        serde_json::json!({ "title": { "data": { "query": "channel", "field": "title" } } })
+    );
     assert_eq!(col[3]["composer"]["for"], "messages");
     assert_eq!(col[3]["composer"]["tools"], serde_json::json!(["attach"]));
     assert_eq!(col[3]["composer"]["files"], "files");
     assert_eq!(post["files"], "files");
+    assert_eq!(
+        post["proposals"],
+        serde_json::json!({ "field": "proposals", "key": "id", "title": "title", "lines": "lines",
+                            "state": "state", "note": "note", "can": "can", "confirm": "confirm_proposal",
+                            "decline": "decline_proposal", "confirm_label": "Confirm",
+                            "decline_label": "Decline" })
+    );
     assert_eq!(col[3]["composer"]["caption"][0]["style"], "route");
     let panel = &split["detail"]["stack"]["children"];
     assert_eq!(
@@ -684,6 +739,11 @@ fn an_app_like_screen_describes_and_validates() {
     );
     assert_eq!(panel[1]["strip"]["rows"], "runs");
     assert_eq!(panel[2]["agent_run"]["log"], true);
+    assert_eq!(panel[2]["agent_run"]["rights"], "rights");
+    assert_eq!(
+        panel[0]["header"]["rights"],
+        serde_json::json!({ "data": { "query": "run", "field": "rights" } })
+    );
     assert_eq!(panel[3]["list"]["limit"], 5);
     let send = &screen["actions"][0]["steps"];
     assert_eq!(

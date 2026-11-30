@@ -72,7 +72,7 @@ pub fn greeting_access() -> Access<Greeting> {
 }
 
 /// Who reads and writes notes: the owner their own, whoever greeted on one by name that one, a manager every note
-/// (and the secret).
+/// (and the secret); the owner or a manager may share one (the action `share`).
 pub fn note_access() -> Access<Note> {
     Access::build(|a| {
         let owner = a.relation("owner", Rel::column(Note::owner_id));
@@ -84,6 +84,7 @@ pub fn note_access() -> Access<Note> {
         a.read(owner.clone() | greeted | MANAGER);
         a.create(owner.clone());
         a.update(owner.clone());
+        a.permit(Perm::new("share"), owner.clone() | MANAGER);
         a.delete(owner | MANAGER);
         a.mask(Note::secret, [MANAGER]);
     })
@@ -145,6 +146,19 @@ pub struct NotesByOwnerReply {
 pub struct NoteTally {
     pub owner_id: Id<platform::User>,
     pub notes: i64,
+}
+
+#[derive(Message, Clone, Debug, PartialEq)]
+pub struct NoteReadersRequest {
+    pub id: Id<Note>,
+}
+
+#[derive(Message, Clone, Debug, PartialEq)]
+pub struct NoteReadersReply {
+    // the readers' names, sorted (at most 100)
+    pub names: Vec<String>,
+    // how many read it in all
+    pub total: i32,
 }
 
 /// Greets, and counts the greetings of that name: a row each, in a transaction with its count.
@@ -266,6 +280,15 @@ pub async fn notes_by_owner(ctx: Ctx, req: NotesByOwnerRequest) -> Result<NotesB
     })
 }
 
+/// Who reads a note: the names of the members its read rule admits, and how many they are (access introspection).
+pub async fn note_readers(ctx: Ctx, req: NoteReadersRequest) -> Result<NoteReadersReply> {
+    let who = ctx.access().who::<Note>(&req.id, Perm::READ).await?;
+    Ok(NoteReadersReply {
+        names: who.people.into_iter().map(|p| p.name).collect(),
+        total: who.total as i32,
+    })
+}
+
 pub fn plugin() -> Plugin {
     Plugin::new("hello", env!("CARGO_PKG_VERSION"))
         .title("Hello")
@@ -310,6 +333,11 @@ pub fn plugin() -> Plugin {
         .endpoint(
             Endpoint::new(notes_by_owner)
                 .describe("Counts the notes of each owner the caller may read, with SQL.")
+                .read_only(),
+        )
+        .endpoint(
+            Endpoint::new(note_readers)
+                .describe("Lists who reads a note.")
                 .read_only(),
         )
 }

@@ -190,7 +190,7 @@ public sealed class TaskDays : Endpoint<TaskDaysRequest, TaskDaysReply>
 /// </summary>
 public sealed class TaskBatchJob : Job<TaskBatch>
 {
-    public override void Configure(JobOptions j) => j.Describe("Appends a batch of tasks to the lake");
+    public override void Configure(JobOptions j) => j.Describe("Appends a batch of tasks to the lake").Roles(Role.WorkspaceAdmin);
 
     public override async Done Run(Ctx ctx, TaskBatch p)
     {

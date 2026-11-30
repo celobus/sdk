@@ -439,7 +439,8 @@ internal static class Translator
                         SourceShape src when Schema.IsHistoryRow(src.Entity) && me.Member.Name == nameof(HistoryRow<object>.Row)
                             => new SourceShape(src.Alias, Schema.HistoryOf(src.Entity)),
                         SourceShape src => new ValueShape(
-                            new QueryTerm { Column = new QueryColumn { Source = src.Alias, Field = Names.Snake(me.Member.Name) } },
+                            new QueryTerm { Column = new QueryColumn { Source = src.Alias, Field = Schema.IsHistoryRow(src.Entity)
+                                ? Schema.HistoryColumn(me.Member.Name) : Names.Snake(me.Member.Name) } },
                             null, MemberType(me.Member)),
                         RecordShape r => r.Members.FirstOrDefault(x => x.Name == me.Member.Name).Shape
                                          ?? throw No($"{me}: no member {me.Member.Name}"),

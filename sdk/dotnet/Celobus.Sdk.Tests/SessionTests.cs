@@ -174,6 +174,7 @@ public sealed class SessionTests : IAsyncLifetime
         Assert.Equal(["greeter"], register.Depends);
         Assert.Equal("", register.ManifestDigest);
         Assert.Equal(0u, register.JobSlots); // no jobs: no job pool
+        Assert.True(register.DelegatedMode); // it reads a person through an agent's delegated run as CallerKind.Delegated
 
         await _celld.ToPlugin.Writer.WriteAsync(new CelldMessage { Request = Hello(7, """{"name":"Sarah"}""") });
         var first = await Answer(7);

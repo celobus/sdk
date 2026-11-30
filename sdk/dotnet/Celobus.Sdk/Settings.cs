@@ -30,7 +30,7 @@ using Celobus.Sdk.Ui;
 namespace Celobus.Sdk;
 
 /// <summary>
-/// A secret setting (an API key, a token): a string the plugin reads with <see cref="Expose"/>, kept encrypted by the
+/// A secret setting (a webhook's token): a string the plugin reads with <see cref="Expose"/>, kept encrypted by the
 /// platform and never shown again once saved. <see cref="ToString"/> prints <c>Secret(••••)</c>, so it stays out of
 /// logs (a record holding it prints that too); in JSON it is a plain string. Only a property of the settings message is
 /// one, and it has no default.

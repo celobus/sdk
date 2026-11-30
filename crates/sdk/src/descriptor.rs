@@ -1,4 +1,4 @@
-//! The plugin descriptor (schema 1): what `--describe` prints.
+//! The plugin descriptor (schema 1, contract 2): what `--describe` prints.
 //!
 //! Every field of the schema is written, with its default when not declared, so the three SDKs emit
 //! the same shape. Arrays keep the declaration order; `messages` and `enums` are in the order of first
@@ -60,6 +60,9 @@ impl std::error::Error for DescribeErrors {}
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Descriptor {
     pub schema: u32,
+    /// The plugin contract revision the SDK builds for: from 2 the public endpoints get anonymous callers and the
+    /// typed endpoints take forms.
+    pub contract: u32,
     pub id: String,
     pub version: String,
     pub title: String,
@@ -72,6 +75,12 @@ pub struct Descriptor {
     /// Written only when declared.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub connections: Vec<ConnectionDecl>,
+    /// The `api` connections of its dependencies the plugin's code reads; written only when declared.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub uses_connections: Vec<String>,
+    /// The workspace operations the plugin's code does as its callers; written only when declared.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub workspace_operations: Vec<String>,
     pub dependencies: Vec<DependencyDecl>,
     pub enums: Vec<EnumDecl>,
     pub messages: Vec<MessageDecl>,
@@ -159,14 +168,24 @@ pub struct AgentDecl {
     pub roles: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub workspace: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub delegates: Vec<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub connection: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ssh_key: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub admin: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub callers: Vec<String>,
+    /// `service` and/or `delegated`; written only when declared.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<String>,
+    /// The scopes that narrow its runs: the plugin's by their bare names, a dependency's as `<dependency>:<scope>`,
+    /// in declaration order; written only when declared.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+    /// The plugin's scopes a caller must carry; written only when declared.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub call_scopes: Vec<String>,
     // how the agent runs: each written only when declared, so an agent without them describes as before
     #[serde(skip_serializing_if = "String::is_empty")]
     pub title: String,
@@ -196,6 +215,24 @@ pub struct ConnectionDecl {
     pub title: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub description: String,
+    /// `api` only, each written only when declared.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub base_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<OAuthDecl>,
+    /// `api` only, written only when declared.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<String>,
+}
+
+/// An `api` connection's OAuth 2.0: the grant always, the scopes and the audience only when declared.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct OAuthDecl {
+    pub grant: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub audience: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -337,6 +374,12 @@ pub struct EndpointDecl {
     pub ui: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub invalidates: Vec<Value>,
+    /// A raw endpoint (no input or output message); written only when set.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub raw: bool,
+    /// A raw endpoint's methods, upper-case; written only when they are not the default, `POST` alone.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub methods: Vec<String>,
 }
 
 impl Descriptor {

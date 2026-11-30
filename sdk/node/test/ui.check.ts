@@ -228,3 +228,130 @@ ui.screen('channel', (s) => {
       .mine(msg.f.text),
   );
 });
+
+// catalog 4: time travel (`ui.time`) and maps (`ui.viz.geo.map()`, `ui.layer`); the periods' and the layers' fields
+// are typed by their rows
+const period = t.message('Period', { key: t.text(), label: t.text(), total: t.decimal(), running: t.bool(), on: t.date() });
+const periodsResponse = t.message('PeriodsResponse', { periods: t.array(period) });
+const place = t.message('Place', {
+  id: t.text(), name: t.text(), lat: t.double(), lon: t.double(), price: t.decimal(), group: t.text(), stage: t.text(),
+  flag: t.bool(), frame: t.text(), shape: t.text(), state: t.text(), ours: t.bool(),
+  fromLat: t.double(), fromLon: t.double(), toLat: t.double(), toLon: t.double(),
+});
+const placesResponse = t.message('PlacesResponse', { places: t.array(place) });
+const atlasParams = t.message('AtlasParams', {
+  at: t.text().optional(), then: t.text().optional(), window: t.int().optional(), upto: t.int().optional(), area: t.text().optional(),
+});
+const getPeriods = endpoint({ input: t.message('PeriodsRequest', {}), output: periodsResponse, readOnly: true, handler: () => ({ periods: [] }) });
+const getPlaces = endpoint({ input: t.message('PlacesRequest', {}), output: placesResponse, readOnly: true, handler: () => ({ places: [] }) });
+
+ui.screen(ui.screenKey('atlas', atlasParams), (s) => {
+  const at = s.param(atlasParams.f.at);
+  const then = s.param(atlasParams.f.then);
+  const window = s.param(atlasParams.f.window);
+  const upto = s.param(atlasParams.f.upto);
+  const area = s.param(atlasParams.f.area);
+  const shown = s.state('shown', t.text(), '');
+  const before = s.state('before', t.text(), '');
+  const cut = s.state('cut', t.int(), 0);
+  const width = s.state('width', t.int(), 1);
+  const picked = s.state('picked', t.text(), '');
+  const periods = s.query('periods', ui.call(getPeriods, {}).rows(periodsResponse.f.periods));
+  const places = s.query('places', ui.call(getPlaces, {}).rows(placesResponse.f.places));
+
+  const flow = ui.time
+    .flow(periods, period.f.key, period.f.label)
+    .at(at)
+    .compare(then)
+    .compareBy('year')
+    .upto(upto)
+    .window(window)
+    .control('brush')
+    .grain('quarter')
+    .track(period.f.total)
+    .partial(period.f.running)
+    .key(1);
+  const level = ui.time
+    .state(periods, period.f.key, period.f.label)
+    .at(shown)
+    .compare(before)
+    .compareBy('previous')
+    .upto(cut)
+    .window(width)
+    .date(period.f.on)
+    .grain('month');
+  const booked = ui.time.scheduled(periods, period.f.key, period.f.label).at(shown).partial(period.f.running).grain('week');
+  for (const c of ['strip', 'brush', 'ruler', 'slider', 'stepper', 'screen', 'axis'] as const) flow.control(c);
+  for (const g of ['day', 'week', 'month', 'quarter', 'year'] as const) level.grain(g);
+  // @ts-expect-error a grain the contract does not have
+  level.grain('hour');
+  // @ts-expect-error a control the contract does not have
+  flow.control('wheel');
+  // @ts-expect-error "Compare" offers a year or the period before
+  flow.compareBy('month');
+  // @ts-expect-error the running period is a bool field
+  booked.partial(period.f.label);
+  // @ts-expect-error the column of a grid's change is its index
+  flow.key('total');
+
+  const map = ui.viz.geo
+    .map()
+    .title('Places')
+    .connection('maps')
+    .time(flow)
+    .layer(
+      ui.layer
+        .points(places)
+        .lat(place.f.lat).lon(place.f.lon).value(place.f.price).name(place.f.name).id(place.f.id)
+        .group(place.f.group).stage(place.f.stage).flag(place.f.flag).frame(place.f.frame)
+        .title('Places').option('size', true).selectState(picked),
+    )
+    .layer(ui.layer.hex(places).lat(place.f.lat).lon(place.f.lon).value(place.f.price))
+    .layer(ui.layer.regions(places).shape(place.f.shape).value(place.f.price).name(place.f.name).id(place.f.id).group(place.f.group))
+    .layer(ui.layer.marks(places).lat(place.f.lat).lon(place.f.lon).value(place.f.price).name(place.f.name).id(place.f.id))
+    .layer(ui.layer.flows(places).from(place.f.fromLat, place.f.fromLon).to(place.f.toLat, place.f.toLon).value(place.f.price).name(place.f.name))
+    .layer(ui.layer.rings(places).lat(place.f.lat).lon(place.f.lon).name(place.f.name).option('distances', [1, 2, 3]))
+    .layer(ui.layer.change(places).lat(place.f.lat).lon(place.f.lon).state(place.f.state).value(place.f.price).name(place.f.name).id(place.f.id))
+    .layer(ui.layer.share(places).lat(place.f.lat).lon(place.f.lon).ours(place.f.ours).field('value', place.f.price))
+    .layer(ui.layer.area().title('Drawn area').selectParam(area))
+    .layer(ui.layer.area().selectState(picked));
+  // @ts-expect-error a layer's field is a field of its rows
+  ui.layer.points(places).lat(period.f.total);
+  // @ts-expect-error a flag is a bool field
+  ui.layer.points(places).flag(place.f.name);
+  // @ts-expect-error a layer type the contract does not have
+  ui.layer.heat(places);
+  // @ts-expect-error a map takes layers, not rows
+  ui.viz.geo.map().layer(places);
+
+  return ui
+    .board()
+    .half(ui.viz.bar.bar().title('Top').rows(places, { name: place.f.name, value: place.f.price }).time(flow))
+    .half(ui.viz.figure.metric().time(level))
+    .half(ui.viz.time.schedule().time(booked))
+    .half(ui.viz.table.grid().time(flow))
+    .full(map);
+});
+
+// catalog 4: a sessions sidebar, a state's phone default, a rich side list, the composer's recipients
+const sessionParams = t.message('SessionParams', { s: t.text().optional() });
+ui.screen(ui.screenKey('sessions', sessionParams), (s) => {
+  const open = s.param(sessionParams.f.s);
+  const agent = s.state('agent', t.text(), '');
+  const q = s.state('q', t.text(), '');
+  s.state('fresh', t.bool(), true, { phone: false });
+  // @ts-expect-error the phone default has the state's type
+  s.state('wide', t.bool(), true, { phone: 'no' });
+  const people = s.query('people', ui.call(getChannel, {}).rows(channelView.f.people));
+  // @ts-expect-error a search state holds text
+  ui.list(people, face.f.name).searchState(s.state('n', t.bool(), false));
+  return ui.split(
+    ui.list(people, face.f.name).tile(face.f.name).selected(open, face.f.id).section(face.f.name).search('Find').searchState(q),
+    ui.stack([
+      ui.list(people, face.f.name).tile(face.f.name, face.f.id).selected(agent, face.f.id),
+      ui.composer(s.action('send', (a) => a.toast('sent')))
+        .to(ui.recipients(people, face.f.id, face.f.name).tile(face.f.name, face.f.id).default(agent).state(agent).title('To')),
+      ui.composer(s.action('send2', (a) => a.toast('sent'))).to(ui.recipients(people, face.f.id, face.f.name).default('a-1')),
+    ]),
+  ).fill().sidebar(280, { min: 240, max: 400 });
+});

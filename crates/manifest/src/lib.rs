@@ -6,9 +6,11 @@
 //! ```json
 //! { "roles": [{ "name": "manager", "title": "Manager", "description": "...", "default_for": "member" }],
 //!   "scopes": [{ "name": "deals_read", "title": "Read deals", "sensitive": false }],
-//!   "connections": [{ "name": "models", "kind": "llm", "title": "Models", "description": "..." }],
-//!   "agents": [{ "name": "scorer", "roles": ["scorer"], "delegates": ["writer", "catalog.pricer"],
-//!                "connection": "models", "ssh_key": true, "admin": true }],
+//!   "connections": [{ "name": "models", "kind": "llm", "title": "Models", "description": "..." },
+//!                   { "name": "github", "kind": "api", "roles": ["manager", "workspace.admin"] }],
+//!   "agents": [{ "name": "scorer", "roles": ["scorer"], "modes": ["service", "delegated"],
+//!                "scopes": ["deals_read", "catalog:read"], "call_scopes": ["deals_read"],
+//!                "connection": "models", "ssh_key": true, "admin": true, "callers": ["manager"] }],
 //!   "depends": ["catalog"], "permissions": ["members.email"],
 //!   "requires": [{ "method": "/crm.v1.Crm/ListDeals", "scope": "deals_read", "any_role": ["manager", "workspace.admin"] }] }
 //! ```
@@ -41,11 +43,120 @@ pub struct Manifest {
     /// workspace. Written only when declared, so a plugin without them keeps its manifest and its digest.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub connections: Vec<Connection>,
+    /// The `api` connections of its dependencies the plugin's code reads (`<dependency>.<name>`). Whoever installs
+    /// the plugin sees them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uses_connections: Vec<String>,
+    /// The workspace operations the plugin's code does as its callers (`workspace_call`): names of the operations
+    /// table (`invitations_create`, `groups_add_member`, …). Whoever installs the plugin sees them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspace_operations: Vec<String>,
+}
+
+/// The modes an agent's runs may act in (`Agent::modes`): `service` (as the agent's own account, with its roles) and
+/// `delegated` (for the person who wrote each turn, with all their roles). The agent's scopes narrow both.
+pub const AGENT_MODES: &[&str] = &["service", "delegated"];
+
+/// The most scopes an agent declares (`Agent::scopes`).
+pub const MAX_AGENT_SCOPES: usize = 32;
+
+impl Agent {
+    /// The modes it declares (none declared: service only).
+    pub fn declared_modes(&self) -> Vec<&str> {
+        if self.modes.is_empty() {
+            vec!["service"]
+        } else {
+            self.modes.iter().map(String::as_str).collect()
+        }
+    }
+
+    /// It declares delegated mode: its account calls only from its own live runs, and never `/sys` directly.
+    pub fn delegated_mode(&self) -> bool {
+        self.modes.iter().any(|m| m == "delegated")
+    }
+
+    /// The full names of its scopes (see [`resolve_scope`]); empty when it declares none.
+    pub fn resolved_scopes(&self, plugin: &str) -> Vec<String> {
+        resolve_scopes(plugin, &self.scopes)
+    }
+
+    /// The full names of its call scopes (see [`resolve_scope`]).
+    pub fn resolved_call_scopes(&self, plugin: &str) -> Vec<String> {
+        resolve_scopes(plugin, &self.call_scopes)
+    }
+}
+
+/// A scope reference's full name: a scope of the plugin by its bare name (`read`) as `<plugin>:<scope>`
+/// (`deals:read`), a dependency's (`crm:read`) as it is.
+pub fn resolve_scope(plugin: &str, scope: &str) -> String {
+    if scope.contains(':') {
+        scope.to_string()
+    } else {
+        format!("{plugin}:{scope}")
+    }
+}
+
+/// The full names of a scope list (see [`resolve_scope`]).
+pub fn resolve_scopes(plugin: &str, scopes: &[String]) -> Vec<String> {
+    scopes.iter().map(|s| resolve_scope(plugin, s)).collect()
+}
+
+/// What is wrong with entry `i` of an agent's `scopes`, to follow its name: a scope the plugin declares (`own`) by
+/// its bare name, or `<dependency>:<scope>` of a declared dependency (`dependency`), each once. Whether the
+/// dependency declares the scope is checked against its contract where it is known.
+pub fn agent_scope_error(
+    scopes: &[String],
+    i: usize,
+    own: impl Fn(&str) -> bool,
+    dependency: impl Fn(&str) -> bool,
+) -> Option<&'static str> {
+    let s = scopes[i].as_str();
+    if scopes[..i].iter().any(|x| x == s) {
+        return Some("is listed twice");
+    }
+    match s.split_once(':') {
+        Some((plugin, name)) if !plugin_name_shape_ok(plugin) || !name_ok(name) => {
+            Some("is not <dependency>:<scope>")
+        }
+        Some((_, "use")) | None if s == "use" || s.ends_with(":use") => {
+            Some("is not a scope: the agent reaches its plugin and its dependencies without it")
+        }
+        Some((plugin, _)) if !dependency(plugin) => {
+            Some("names a plugin that is not a declared dependency")
+        }
+        Some(_) => None,
+        None if !own(s) => Some("is not a scope of this plugin"),
+        None => None,
+    }
+}
+
+/// What is wrong with entry `i` of an agent's `call_scopes`, to follow its name: a scope the plugin declares
+/// (`own`) by its bare name, each once.
+pub fn call_scope_error(
+    scopes: &[String],
+    i: usize,
+    own: impl Fn(&str) -> bool,
+) -> Option<&'static str> {
+    let s = scopes[i].as_str();
+    if scopes[..i].iter().any(|x| x == s) {
+        Some("is listed twice")
+    } else if s.contains(':') {
+        Some(
+            "is not a scope of this plugin: a caller carries the agent's own plugin's scopes, by their bare names",
+        )
+    } else if !own(s) {
+        Some("is not a scope of this plugin")
+    } else {
+        None
+    }
 }
 
 /// The kinds of a connection: a language model provider for agents, speech recognition for dictation, a basemap
-/// provider for the plugin's maps.
-pub const CONNECTION_KINDS: &[&str] = &["llm", "stt", "maps"];
+/// provider for the plugin's maps, an outside API the plugin's code and its agents call.
+pub const CONNECTION_KINDS: &[&str] = &["llm", "stt", "maps", "api"];
+
+/// The OAuth 2.0 grants a connection signs in with.
+pub const OAUTH_GRANTS: &[&str] = &["authorization_code", "device_code", "client_credentials"];
 
 /// A connection a plugin declares; an owner or admin of the workspace fills it in.
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
@@ -59,6 +170,146 @@ pub struct Connection {
     pub title: String,
     #[serde(default)]
     pub description: String,
+    /// `api`: the outside API's URL, when the plugin knows it (an owner or admin may change it)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub base_url: String,
+    /// `api`: OAuth 2.0 as the plugin expects it, defaults an owner or admin may change
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<OAuth>,
+    /// `api` (required, non-empty): the roles that may read its credentials, role references (see
+    /// [`role_ref_error`]); refused on the other kinds. Only a new version changes them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<String>,
+}
+
+/// The base roles a role list may name besides the plugin's own roles.
+pub const BASE_ROLES: &[&str] = &["workspace.owner", "workspace.admin", "workspace.member"];
+
+/// The most entries of a role list (a connection's `roles`, an agent's `callers`, a job's `roles`).
+pub const MAX_ROLE_REFS: usize = 32;
+
+/// A role reference's full name: a base role (`workspace.admin`) as it is, a role of the plugin by its bare name
+/// (`release`) as `<plugin>.<role>` (`deploy.release`).
+pub fn resolve_role(plugin: &str, role: &str) -> String {
+    if role.contains('.') {
+        role.to_string()
+    } else {
+        format!("{plugin}.{role}")
+    }
+}
+
+/// The full names of a role list (see [`resolve_role`]).
+pub fn resolve_roles(plugin: &str, roles: &[String]) -> Vec<String> {
+    roles.iter().map(|r| resolve_role(plugin, r)).collect()
+}
+
+/// What is wrong with entry `i` of a role list, to follow its name: a role reference is a role the plugin declares
+/// (`declared`) by its bare name, or one of [`BASE_ROLES`], each once.
+pub fn role_ref_error(
+    roles: &[String],
+    i: usize,
+    declared: impl Fn(&str) -> bool,
+) -> Option<&'static str> {
+    let r = roles[i].as_str();
+    if roles[..i].iter().any(|x| x == r) {
+        Some("is listed twice")
+    } else if r.contains('.') {
+        (!BASE_ROLES.contains(&r)).then_some(
+            "is not a role of this plugin or workspace.owner, workspace.admin, workspace.member",
+        )
+    } else if !declared(r) {
+        Some("is not declared by this plugin")
+    } else {
+        None
+    }
+}
+
+/// What is wrong with a role list (the first problem): at most [`MAX_ROLE_REFS`] entries, each a role reference
+/// (see [`role_ref_error`]).
+pub fn role_refs_check(roles: &[String], declared: impl Fn(&str) -> bool) -> Result<(), String> {
+    if roles.len() > MAX_ROLE_REFS {
+        return Err(format!("at most {MAX_ROLE_REFS} roles"));
+    }
+    for (i, r) in roles.iter().enumerate() {
+        if let Some(why) = role_ref_error(roles, i, &declared) {
+            return Err(format!("role {r:?} {why}"));
+        }
+    }
+    Ok(())
+}
+
+/// The OAuth 2.0 a connection's calls need, as its plugin declares it: the grant, the scopes and the audience of its
+/// tokens. Where the provider is and the client are always the workspace's own (an owner or admin sets them up).
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct OAuth {
+    /// one of [`OAUTH_GRANTS`]
+    pub grant: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub audience: String,
+}
+
+/// A discovery document's URL: http(s), a query allowed (Azure AD B2C's `?p=<policy>`), no fragment.
+pub fn discovery_url_ok(s: &str) -> bool {
+    match s.split_once('?') {
+        Some((base, query)) => {
+            http_url_ok(base)
+                && query.len() <= 512
+                && !query.contains(['#', ' ', '@'])
+                && query.bytes().all(|b| (0x21..0x7f).contains(&b))
+        }
+        None => http_url_ok(s),
+    }
+}
+
+/// An http(s) URL without a query or fragment, as a declaration gives one.
+pub fn http_url_ok(s: &str) -> bool {
+    let rest = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"));
+    rest.is_some_and(|r| {
+        !r.is_empty()
+            && !r.starts_with('/')
+            && s.len() <= 512
+            && !s.contains(['?', '#', ' ', '@'])
+            && s.bytes().all(|b| (0x21..0x7f).contains(&b))
+    })
+}
+
+/// An OAuth scope: printable ASCII without spaces or quotes, at most 256 characters.
+pub fn oauth_scope_ok(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 256
+        && s.bytes()
+            .all(|b| (0x21..0x7f).contains(&b) && b != b'"' && b != b'\\')
+}
+
+/// What is wrong with a declaration's OAuth, to follow `oauth:`.
+pub fn oauth_check(o: &OAuth) -> Result<(), String> {
+    if !OAUTH_GRANTS.contains(&o.grant.as_str()) {
+        return Err(format!(
+            "the grant is {}, not {:?}",
+            OAUTH_GRANTS.join(", "),
+            o.grant
+        ));
+    }
+    if o.scopes.len() > 32 {
+        return Err("at most 32 scopes".into());
+    }
+    for (i, sc) in o.scopes.iter().enumerate() {
+        if !oauth_scope_ok(sc) {
+            return Err(format!("{sc:?} is not a scope"));
+        }
+        if o.scopes[..i].contains(sc) {
+            return Err(format!("scope {sc} is listed twice"));
+        }
+    }
+    if o.audience.len() > 512 || o.audience.contains(char::is_whitespace) {
+        return Err("the audience is at most 512 characters without spaces".into());
+    }
+    Ok(())
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
@@ -98,10 +349,6 @@ pub struct Agent {
     /// workspace operations that take it as a workspace admin would. Whoever installs the plugin sees them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace: Vec<String>,
-    /// The agents this one may bring into its group when they are not there: an agent of this plugin by its
-    /// name, or `<dependency>.<agent>`. Whoever installs the plugin sees them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub delegates: Vec<String>,
     /// The `llm` connection its runs use: `<name>` of a connection of this plugin, or `<dependency>.<name>`.
     /// Empty: none. Whoever installs the plugin sees it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -113,6 +360,26 @@ pub struct Agent {
     /// upgrades to a version that asks for it, and whoever installs the plugin sees it. Written only when declared.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub admin: bool,
+    /// Who may start the agent and write to its runs, on every path (the web client, the CLI, plugin code, A2A,
+    /// another agent): role references (see [`role_ref_error`]). Empty: nobody (the plugin's own code with no
+    /// caller may still start it). Whoever installs the plugin sees them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub callers: Vec<String>,
+    /// How its runs may act ([`AGENT_MODES`]): `service` (as the agent's own account, with its `roles`),
+    /// `delegated` (for the person who wrote each turn, with all their roles). Empty: service only. Whoever
+    /// installs the plugin sees them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<String>,
+    /// The scopes that narrow what its runs may do, in both modes: the plugin's own by their bare names (`read`), a
+    /// dependency's as `<dependency>:<scope>` (`crm:read`); a run holds only those its caller holds too. Empty: no
+    /// narrowing (service mode only; delegated mode needs them). At most [`MAX_AGENT_SCOPES`]. Whoever installs
+    /// the plugin sees them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+    /// The plugin's own scopes, by their bare names, a caller must carry to start the agent or write to its runs.
+    /// Empty: none. Whoever installs the plugin sees them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_scopes: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
@@ -255,10 +522,39 @@ impl Manifest {
             }
             if !CONNECTION_KINDS.contains(&c.kind.as_str()) {
                 return Err(format!(
-                    "connection {}: kind must be llm, stt or maps, not {:?}",
+                    "connection {}: kind must be llm, stt, maps or api, not {:?}",
                     c.name, c.kind
                 ));
             }
+            if !c.base_url.is_empty() && (c.kind != "api" || !http_url_ok(&c.base_url)) {
+                return Err(format!(
+                    "connection {}: base_url is an http(s) URL without a query, of an api connection",
+                    c.name
+                ));
+            }
+            if let Some(o) = &c.oauth {
+                if c.kind != "api" {
+                    return Err(format!(
+                        "connection {}: only an api connection declares oauth",
+                        c.name
+                    ));
+                }
+                oauth_check(o).map_err(|why| format!("connection {}: oauth: {why}", c.name))?;
+            }
+            if c.kind == "api" && c.roles.is_empty() {
+                return Err(format!(
+                    "connection {}: an api connection names the roles that may use it",
+                    c.name
+                ));
+            }
+            if c.kind != "api" && !c.roles.is_empty() {
+                return Err(format!(
+                    "connection {}: only an api connection takes roles",
+                    c.name
+                ));
+            }
+            self.role_refs_check(&c.roles)
+                .map_err(|why| format!("connection {}: {why}", c.name))?;
             if self.connections[..i].iter().any(|x| x.name == c.name) {
                 return Err(format!("connection {} is declared twice", c.name));
             }
@@ -296,12 +592,22 @@ impl Manifest {
                     ));
                 }
             }
-            for (i, d) in a.delegates.iter().enumerate() {
-                if let Err(why) = self.delegate_ok(a, d) {
-                    return Err(format!("agent {}: delegate {d:?} {why}", a.name));
+            for (i, m) in a.modes.iter().enumerate() {
+                if !AGENT_MODES.contains(&m.as_str()) {
+                    return Err(format!(
+                        "agent {}: mode {m:?} is not service or delegated",
+                        a.name
+                    ));
                 }
-                if a.delegates[..i].contains(d) {
-                    return Err(format!("agent {}: delegate {d:?} is listed twice", a.name));
+                if a.modes[..i].contains(m) {
+                    return Err(format!("agent {}: mode {m:?} is listed twice", a.name));
+                }
+            }
+            self.agent_scopes_check(a)
+                .map_err(|why| format!("agent {}: scopes: {why}", a.name))?;
+            for (i, s) in a.call_scopes.iter().enumerate() {
+                if let Some(why) = call_scope_error(&a.call_scopes, i, |x| self.declares_scope(x)) {
+                    return Err(format!("agent {}: call_scopes: {s:?} {why}", a.name));
                 }
             }
             if !a.connection.is_empty()
@@ -311,6 +617,16 @@ impl Manifest {
                     "agent {}: connection {:?} {why}",
                     a.name, a.connection
                 ));
+            }
+            self.role_refs_check(&a.callers)
+                .map_err(|why| format!("agent {}: callers: {why}", a.name))?;
+        }
+        for (i, u) in self.uses_connections.iter().enumerate() {
+            if let Err(why) = self.api_connection_ok(u, false) {
+                return Err(format!("uses_connections {u:?} {why}"));
+            }
+            if self.uses_connections[..i].contains(u) {
+                return Err(format!("uses_connections {u:?} is listed twice"));
             }
         }
         for q in &self.requires {
@@ -338,21 +654,33 @@ impl Manifest {
         Ok(())
     }
 
-    /// A delegate of `agent`: another agent of this plugin by its name, or `<dependency>.<agent>` of a declared
-    /// dependency. The error is what is wrong with it, to follow its name.
-    pub fn delegate_ok(&self, agent: &Agent, delegate: &str) -> Result<(), &'static str> {
-        match delegate.split_once('.') {
-            None if delegate == agent.name => Err("is the agent itself"),
-            None if self.agents.iter().any(|a| a.name == delegate) => Ok(()),
-            None => Err("is not an agent of this plugin"),
-            Some((plugin, name)) if !name_ok(name) || !plugin_name_shape_ok(plugin) => {
-                Err("is not <dependency>.<agent>")
-            }
-            Some((plugin, _)) if !self.depends.iter().any(|d| d == plugin) => {
-                Err("names a plugin that is not a declared dependency")
-            }
-            Some(_) => Ok(()),
+    /// The manifest declares this scope (bare name).
+    pub fn declares_scope(&self, scope: &str) -> bool {
+        self.scopes.iter().any(|s| s.name == scope)
+    }
+
+    /// What is wrong with an agent's `scopes` (the first problem): at most [`MAX_AGENT_SCOPES`], each a scope
+    /// reference (see [`agent_scope_error`]), and declared when the agent declares delegated mode.
+    pub fn agent_scopes_check(&self, a: &Agent) -> Result<(), String> {
+        if a.scopes.len() > MAX_AGENT_SCOPES {
+            return Err(format!("at most {MAX_AGENT_SCOPES} scopes"));
         }
+        for (i, s) in a.scopes.iter().enumerate() {
+            if let Some(why) = agent_scope_error(
+                &a.scopes,
+                i,
+                |x| self.declares_scope(x),
+                |p| self.depends.iter().any(|d| d == p),
+            ) {
+                return Err(format!("{s:?} {why}"));
+            }
+        }
+        if a.delegated_mode() && a.scopes.is_empty() {
+            return Err(
+                "an agent that acts in delegated mode declares the scopes it may use".into(),
+            );
+        }
+        Ok(())
     }
 
     /// An agent's connection: `<name>` of an `llm` connection of this plugin, or `<dependency>.<name>` of a declared
@@ -363,6 +691,45 @@ impl Manifest {
             None => match self.connections.iter().find(|c| c.name == connection) {
                 None => Err("is not a connection of this plugin"),
                 Some(c) if c.kind != "llm" => Err("is not an llm connection"),
+                Some(_) => Ok(()),
+            },
+            Some((plugin, name)) if !connection_name_ok(name) || !plugin_name_shape_ok(plugin) => {
+                Err("is not <dependency>.<connection>")
+            }
+            Some((plugin, _)) if !self.depends.iter().any(|d| d == plugin) => {
+                Err("names a plugin that is not a declared dependency")
+            }
+            Some(_) => Ok(()),
+        }
+    }
+
+    /// A role list of this manifest (see [`role_refs_check`]).
+    pub fn role_refs_check(&self, roles: &[String]) -> Result<(), String> {
+        role_refs_check(roles, |r| self.roles.iter().any(|d| d.name == r))
+    }
+
+    /// The `api` connections an agent of this plugin reaches (each still checked against the connection's roles):
+    /// its own `api` connections by their names, and the dependencies' it lists in `uses_connections`.
+    pub fn agent_api_connections(&self) -> Vec<String> {
+        self.connections
+            .iter()
+            .filter(|c| c.kind == "api")
+            .map(|c| c.name.clone())
+            .chain(self.uses_connections.iter().cloned())
+            .collect()
+    }
+
+    /// An `api` connection an agent's MCP server names (`own`: `<name>` of this plugin's, or `<dependency>.<name>`)
+    /// or the plugin's code reads of a dependency (`<dependency>.<name>` only). Whether the dependency declares it is checked where
+    /// the manifest is installed. The error is what is wrong with it, to follow its name.
+    pub fn api_connection_ok(&self, connection: &str, own: bool) -> Result<(), &'static str> {
+        match connection.split_once('.') {
+            None if !own => {
+                Err("is not <dependency>.<connection>: the plugin reads its own without an entry")
+            }
+            None => match self.connections.iter().find(|c| c.name == connection) {
+                None => Err("is not a connection of this plugin"),
+                Some(c) if c.kind != "api" => Err("is not an api connection"),
                 Some(_) => Ok(()),
             },
             Some((plugin, name)) if !connection_name_ok(name) || !plugin_name_shape_ok(plugin) => {
@@ -407,10 +774,21 @@ impl Manifest {
                     name: a.name.clone(),
                     roles: a.roles.clone(),
                     workspace: a.workspace.clone(),
-                    delegates: a.delegates.clone(),
                     connection: a.connection.clone(),
                     ssh_key: a.ssh_key,
                     admin: a.admin,
+                    callers: a.callers.clone(),
+                    modes: a
+                        .modes
+                        .iter()
+                        .map(|m| match m.as_str() {
+                            "service" => pb::AgentMode::Service as i32,
+                            "delegated" => pb::AgentMode::Delegated as i32,
+                            _ => pb::AgentMode::Unspecified as i32,
+                        })
+                        .collect(),
+                    scopes: a.scopes.clone(),
+                    call_scopes: a.call_scopes.clone(),
                 })
                 .collect(),
             depends: self.depends.clone(),
@@ -433,8 +811,17 @@ impl Manifest {
                     kind: c.kind.clone(),
                     title: c.title.clone(),
                     description: c.description.clone(),
+                    base_url: c.base_url.clone(),
+                    oauth: c.oauth.as_ref().map(|o| pb::OAuthDecl {
+                        grant: o.grant.clone(),
+                        scopes: o.scopes.clone(),
+                        audience: o.audience.clone(),
+                    }),
+                    roles: c.roles.clone(),
                 })
                 .collect(),
+            uses_connections: self.uses_connections.clone(),
+            workspace_operations: self.workspace_operations.clone(),
         }
     }
 
@@ -486,6 +873,36 @@ mod tests {
         assert!(Manifest::from_json(br#"{"scopes":[{"name":"deals.read"}]}"#).is_err());
         assert!(Manifest::from_json(br#"{"scopes":[{"name":"use"}]}"#).is_err());
         assert!(Manifest::from_json(br#"{"depends":["core"]}"#).is_err());
+    }
+
+    #[test]
+    fn a_declaration_names_what_its_calls_need_never_the_provider() {
+        let m = Manifest::from_json(
+            br#"{"connections":[{"name":"idp","kind":"api","oauth":{"grant":"device_code",
+            "scopes":["openid","repo"],"audience":"api://crm"},"roles":["workspace.member"]}]}"#,
+        )
+        .unwrap();
+        let o = m.to_pb().connections[0].oauth.clone().unwrap();
+        assert_eq!(
+            (o.grant.as_str(), o.scopes.len(), o.audience.as_str()),
+            ("device_code", 2, "api://crm")
+        );
+        // where the provider is, is the workspace's
+        for field in [
+            "issuer",
+            "discovery_url",
+            "token_endpoint",
+            "authorization_endpoint",
+        ] {
+            let json = format!(
+                r#"{{"connections":[{{"name":"idp","kind":"api","oauth":{{"grant":"device_code","{field}":"https://id.example.com"}}}}]}}"#
+            );
+            assert!(Manifest::from_json(json.as_bytes()).is_err(), "{field}");
+        }
+        assert!(discovery_url_ok(
+            "https://acme.b2clogin.com/acme/v2.0/.well-known/openid-configuration?p=B2C_1_signin"
+        ));
+        assert!(!discovery_url_ok("https://id.example.com/x#frag"));
     }
 
     #[test]
@@ -544,42 +961,140 @@ mod tests {
     }
 
     #[test]
-    fn agents_delegate_to_agents_of_the_plugin_and_of_its_dependencies() {
+    fn agents_declare_modes_scopes_and_call_scopes_in_the_digest() {
         let m = Manifest::from_json(
-            br#"{"depends":["crm"],"agents":[{"name":"a","delegates":["b","crm.scout"]},{"name":"b"}]}"#,
+            br#"{"depends":["crm"],"scopes":[{"name":"read"},{"name":"write"},{"name":"propose"}],
+                "agents":[{"name":"a","modes":["service","delegated"],"scopes":["read","propose","crm:read"],
+                           "call_scopes":["propose"]}]}"#,
         )
         .unwrap();
-        assert_eq!(m.agents[0].delegates, ["b", "crm.scout"]);
-        assert_eq!(m.to_pb().agents[0].delegates, m.agents[0].delegates);
-        // an agent without delegates keeps the manifest, and so its digest, as it was
-        let bare = Manifest::from_json(br#"{"agents":[{"name":"a"}]}"#).unwrap();
-        let none = Manifest::from_json(br#"{"agents":[{"name":"a","delegates":[]}]}"#).unwrap();
-        assert_eq!(bare.digest(), none.digest());
+        let a = &m.agents[0];
+        assert_eq!(a.declared_modes(), ["service", "delegated"]);
+        assert!(a.delegated_mode());
         assert_eq!(
-            serde_json::to_string(&none.agents[0]).unwrap(),
+            a.resolved_scopes("deals"),
+            ["deals:read", "deals:propose", "crm:read"]
+        );
+        assert_eq!(a.resolved_call_scopes("deals"), ["deals:propose"]);
+        let pb = m.to_pb();
+        assert_eq!(
+            pb.agents[0].modes,
+            [
+                pb::AgentMode::Service as i32,
+                pb::AgentMode::Delegated as i32
+            ]
+        );
+        assert_eq!(pb.agents[0].scopes, a.scopes);
+        assert_eq!(pb.agents[0].call_scopes, a.call_scopes);
+        assert_eq!(
+            serde_json::to_string(a).unwrap(),
+            r#"{"name":"a","roles":[],"modes":["service","delegated"],"scopes":["read","propose","crm:read"],"call_scopes":["propose"]}"#
+        );
+        // none declared: service mode only, and the manifest (so its digest) as it was
+        let bare = Manifest::from_json(br#"{"agents":[{"name":"a"}]}"#).unwrap();
+        assert_eq!(bare.agents[0].declared_modes(), ["service"]);
+        assert!(!bare.agents[0].delegated_mode());
+        let empty = Manifest::from_json(
+            br#"{"agents":[{"name":"a","modes":[],"scopes":[],"call_scopes":[]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(bare.digest(), empty.digest());
+        assert_eq!(
+            serde_json::to_string(&empty.agents[0]).unwrap(),
             r#"{"name":"a","roles":[]}"#
         );
-        // the list is what whoever installs the plugin reviews: it is part of the digest
-        assert_ne!(
-            m.digest(),
-            Manifest::from_json(br#"{"depends":["crm"],"agents":[{"name":"a"},{"name":"b"}]}"#)
-                .unwrap()
-                .digest()
-        );
-        for (delegates, why) in [
-            (r#"["a"]"#, "itself"),
-            (r#"["ghost"]"#, "not an agent of this plugin"),
-            (r#"["shop.helper"]"#, "not a declared dependency"),
-            (r#"["crm."]"#, "<dependency>.<agent>"),
-            (r#"["crm.Scout"]"#, "<dependency>.<agent>"),
-            (r#"["b","b"]"#, "twice"),
+        // each is what whoever installs the plugin reviews: part of the digest
+        let base = r#"{"depends":["crm"],"scopes":[{"name":"read"},{"name":"propose"}],"agents":[{"name":"a"}]}"#;
+        let digest = |json: &str| Manifest::from_json(json.as_bytes()).unwrap().digest();
+        for changed in [
+            base.replace(r#""name":"a""#, r#""name":"a","scopes":["read"]"#),
+            base.replace(r#""name":"a""#, r#""name":"a","scopes":["crm:read"]"#),
+            base.replace(r#""name":"a""#, r#""name":"a","call_scopes":["propose"]"#),
+            base.replace(r#""name":"a""#, r#""name":"a","modes":["service"]"#),
+        ] {
+            assert_ne!(digest(base), digest(&changed), "{changed}");
+        }
+        let many: Vec<String> = (0..33).map(|i| format!("\"s{i}\"")).collect();
+        let declared: Vec<String> = (0..33).map(|i| format!(r#"{{"name":"s{i}"}}"#)).collect();
+        for (agent, why) in [
+            (
+                r#""modes":["own"]"#.to_string(),
+                "mode \"own\" is not service or delegated",
+            ),
+            (
+                r#""modes":["service","service"]"#.to_string(),
+                "listed twice",
+            ),
+            (
+                r#""modes":["delegated"]"#.to_string(),
+                "declares the scopes it may use",
+            ),
+            (
+                r#""scopes":["ghost"]"#.to_string(),
+                "scopes: \"ghost\" is not a scope of this plugin",
+            ),
+            (r#""scopes":["read","read"]"#.to_string(), "listed twice"),
+            (
+                r#""scopes":["shop:read"]"#.to_string(),
+                "not a declared dependency",
+            ),
+            (r#""scopes":["crm:"]"#.to_string(), "<dependency>:<scope>"),
+            (
+                r#""scopes":["Crm:read"]"#.to_string(),
+                "<dependency>:<scope>",
+            ),
+            (
+                r#""scopes":["use"]"#.to_string(),
+                "is not a scope: the agent reaches",
+            ),
+            (
+                r#""scopes":["crm:use"]"#.to_string(),
+                "is not a scope: the agent reaches",
+            ),
+            (
+                format!(r#""scopes":[{}]"#, many.join(",")),
+                "at most 32 scopes",
+            ),
+            (
+                r#""call_scopes":["ghost"]"#.to_string(),
+                "call_scopes: \"ghost\" is not a scope of this plugin",
+            ),
+            (
+                r#""call_scopes":["crm:read"]"#.to_string(),
+                "own plugin's scopes",
+            ),
+            (
+                r#""call_scopes":["read","read"]"#.to_string(),
+                "listed twice",
+            ),
         ] {
             let json = format!(
-                r#"{{"depends":["crm"],"agents":[{{"name":"a","delegates":{delegates}}},{{"name":"b"}}]}}"#
+                r#"{{"depends":["crm"],"scopes":[{{"name":"read"}},{}],"agents":[{{"name":"a",{agent}}}]}}"#,
+                declared.join(",")
             );
             let err = Manifest::from_json(json.as_bytes()).unwrap_err();
-            assert!(err.contains(why), "{delegates}: {err}");
+            assert!(err.contains(why), "{agent}: {err}");
         }
+        assert!(
+            Manifest::from_json(br#"{"agents":[{"name":"a","delegates":["b"]}]}"#)
+                .unwrap_err()
+                .contains("unknown field `delegates`")
+        );
+        assert!(
+            Manifest::from_json(br#"{"agents":[{"name":"a","a2a_callers":[]}]}"#)
+                .unwrap_err()
+                .contains("unknown field `a2a_callers`")
+        );
+    }
+
+    #[test]
+    fn scope_references_resolve_to_full_names() {
+        assert_eq!(resolve_scope("deals", "read"), "deals:read");
+        assert_eq!(resolve_scope("deals", "crm:read"), "crm:read");
+        assert_eq!(
+            resolve_scopes("deals", &["propose".into(), "crm:read".into()]),
+            ["deals:propose", "crm:read"]
+        );
     }
 
     #[test]
@@ -615,7 +1130,7 @@ mod tests {
             ),
             (
                 r#"{"connections":[{"name":"r","kind":"tts"}]}"#,
-                "llm, stt or maps",
+                "llm, stt, maps or api",
             ),
             (
                 r#"{"connections":[{"name":"r","kind":"llm"},{"name":"r","kind":"stt"}]}"#,
@@ -648,6 +1163,174 @@ mod tests {
     }
 
     #[test]
+    fn api_connections_declare_a_url_and_oauth() {
+        let m = Manifest::from_json(
+            br#"{"depends":["jira"],"uses_connections":["jira.cloud"],"roles":[{"name":"release"}],
+                "connections":[{"name":"model","kind":"llm"},
+                  {"name":"github","kind":"api","base_url":"https://api.github.com",
+                   "oauth":{"grant":"device_code","scopes":["repo","read:org"]},"roles":["release","workspace.admin"]},
+                  {"name":"internal","kind":"api","oauth":{"grant":"client_credentials","audience":"api"},
+                   "roles":["workspace.member"]},
+                  {"name":"status","kind":"api","roles":["workspace.member"]}],
+                "agents":[{"name":"a","connection":"model"}]}"#,
+        )
+        .unwrap();
+        let pb = m.to_pb();
+        assert_eq!(pb.connections[1].base_url, "https://api.github.com");
+        let o = pb.connections[1].oauth.as_ref().unwrap();
+        assert_eq!((o.grant.as_str(), o.scopes.len()), ("device_code", 2));
+        assert_eq!(pb.connections[2].oauth.as_ref().unwrap().audience, "api");
+        assert!(pb.connections[3].oauth.is_none());
+        assert_eq!(pb.connections[1].roles, ["release", "workspace.admin"]);
+        assert_eq!(pb.uses_connections, ["jira.cloud"]);
+        assert_eq!(
+            m.agent_api_connections(),
+            ["github", "internal", "status", "jira.cloud"]
+        );
+        // whoever installs the plugin reviews them: each is part of the digest
+        let base = r#"{"depends":["jira"],"roles":[{"name":"release"}],
+            "connections":[{"name":"github","kind":"api","roles":["workspace.member"]}],"agents":[{"name":"a"}]}"#;
+        let digest = |json: &str| Manifest::from_json(json.as_bytes()).unwrap().digest();
+        for changed in [
+            base.replace(
+                r#""kind":"api""#,
+                r#""kind":"api","base_url":"https://api.github.com""#,
+            ),
+            base.replace(
+                r#""kind":"api""#,
+                r#""kind":"api","oauth":{"grant":"authorization_code"}"#,
+            ),
+            base.replace(r#"["workspace.member"]"#, r#"["release"]"#),
+            base.replace(
+                r#""depends""#,
+                r#""uses_connections":["jira.cloud"],"depends""#,
+            ),
+        ] {
+            assert_ne!(digest(base), digest(&changed), "{changed}");
+        }
+        // a manifest without them keeps its encoding, and so its digest, as it was
+        let plain = Manifest::from_json(
+            br#"{"connections":[{"name":"model","kind":"llm","title":"Model"}],"agents":[{"name":"a","connection":"model"}]}"#,
+        )
+        .unwrap();
+        let explicit = Manifest::from_json(
+            br#"{"uses_connections":[],"connections":[{"name":"model","kind":"llm","title":"Model","base_url":""}],
+                "agents":[{"name":"a","connection":"model","callers":[],"scopes":[],"call_scopes":[]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(plain.digest(), explicit.digest());
+        assert_eq!(
+            serde_json::to_string(&explicit).unwrap(),
+            r#"{"roles":[],"scopes":[],"agents":[{"name":"a","roles":[],"connection":"model"}],"depends":[],"permissions":[],"requires":[],"connections":[{"name":"model","kind":"llm","title":"Model","description":""}]}"#
+        );
+        // the new fields add nothing to the encoding when absent: the old encoding, field by field
+        let old = pb::PluginManifest {
+            connections: vec![pb::ConnectionDecl {
+                name: "model".into(),
+                kind: "llm".into(),
+                title: "Model".into(),
+                ..Default::default()
+            }],
+            agents: vec![pb::AgentDecl {
+                name: "a".into(),
+                connection: "model".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(plain.digest(), digest_pb(&old));
+    }
+
+    #[test]
+    fn api_connections_are_checked() {
+        for (json, why) in [
+            (
+                r#"{"connections":[{"name":"m","kind":"llm","base_url":"https://x.example.com"}]}"#,
+                "base_url",
+            ),
+            (
+                r#"{"connections":[{"name":"g","kind":"api","base_url":"ftp://x.example.com"}]}"#,
+                "base_url",
+            ),
+            (
+                r#"{"connections":[{"name":"g","kind":"api","base_url":"https://x.example.com/?a=1"}]}"#,
+                "base_url",
+            ),
+            (
+                r#"{"connections":[{"name":"s","kind":"stt","oauth":{"grant":"device_code"}}]}"#,
+                "only an api connection declares oauth",
+            ),
+            (
+                r#"{"connections":[{"name":"g","kind":"api","oauth":{"grant":"password"}}]}"#,
+                "the grant is",
+            ),
+            (
+                r#"{"connections":[{"name":"g","kind":"api","oauth":{"grant":"device_code","issuer":"https://id.example.com"}}]}"#,
+                "unknown field `issuer`",
+            ),
+            (
+                r#"{"connections":[{"name":"g","kind":"api","oauth":{"grant":"device_code","scopes":["repo","repo"]}}]}"#,
+                "listed twice",
+            ),
+            (
+                r#"{"connections":[{"name":"g","kind":"api","oauth":{"grant":"device_code","scopes":["a b"]}}]}"#,
+                "not a scope",
+            ),
+            (
+                r#"{"connections":[{"name":"g","kind":"api","oauth":{"grant":"device_code","audience":"a b"}}]}"#,
+                "audience",
+            ),
+            (
+                r#"{"connections":[{"name":"g","kind":"api","oauth":{"scopes":[]}}]}"#,
+                "grant",
+            ),
+            (
+                r#"{"connections":[{"name":"g","kind":"api"}]}"#,
+                "an api connection names the roles that may use it",
+            ),
+            (
+                r#"{"connections":[{"name":"m","kind":"llm","roles":["workspace.member"]}]}"#,
+                "only an api connection takes roles",
+            ),
+            (
+                r#"{"connections":[{"name":"g","kind":"api","roles":["ghost"]}]}"#,
+                "role \"ghost\" is not declared by this plugin",
+            ),
+            (
+                r#"{"connections":[{"name":"g","kind":"api","roles":["workspace.guest"]}]}"#,
+                "is not a role of this plugin or workspace.owner",
+            ),
+            (
+                r#"{"connections":[{"name":"g","kind":"api","roles":["crm.manager"]}]}"#,
+                "is not a role of this plugin or workspace.owner",
+            ),
+            (
+                r#"{"connections":[{"name":"g","kind":"api","roles":["workspace.admin","workspace.admin"]}]}"#,
+                "listed twice",
+            ),
+            (
+                r#"{"agents":[{"name":"a","uses":["g"]}]}"#,
+                "unknown field `uses`",
+            ),
+            (
+                r#"{"connections":[{"name":"g","kind":"api","roles":["workspace.member"]}],"uses_connections":["g"]}"#,
+                "reads its own without an entry",
+            ),
+            (
+                r#"{"uses_connections":["jira.cloud"]}"#,
+                "not a declared dependency",
+            ),
+            (
+                r#"{"depends":["jira"],"uses_connections":["jira.cloud","jira.cloud"]}"#,
+                "twice",
+            ),
+        ] {
+            let err = Manifest::from_json(json.as_bytes()).unwrap_err();
+            assert!(err.contains(why), "{json}: {err}");
+        }
+    }
+
+    #[test]
     fn an_agent_asks_for_base_role_admin_in_the_digest() {
         let admin = Manifest::from_json(br#"{"agents":[{"name":"a","admin":true}]}"#).unwrap();
         assert!(admin.agents[0].admin && admin.to_pb().agents[0].admin);
@@ -668,6 +1351,85 @@ mod tests {
         // a base role is admin or nothing: never owner
         assert!(Manifest::from_json(br#"{"agents":[{"name":"a","admin":"owner"}]}"#).is_err());
         assert!(Manifest::from_json(br#"{"agents":[{"name":"a","role":"owner"}]}"#).is_err());
+    }
+
+    #[test]
+    fn agents_name_their_callers_in_the_digest() {
+        let m = Manifest::from_json(
+            br#"{"roles":[{"name":"release"}],
+                "agents":[{"name":"a","callers":["release","workspace.admin"]}]}"#,
+        )
+        .unwrap();
+        let pb = m.to_pb();
+        assert_eq!(pb.agents[0].callers, ["release", "workspace.admin"]);
+        assert_eq!(
+            serde_json::to_string(&m.agents[0]).unwrap(),
+            r#"{"name":"a","roles":[],"callers":["release","workspace.admin"]}"#
+        );
+        let digest = |json: &str| Manifest::from_json(json.as_bytes()).unwrap().digest();
+        let base = r#"{"roles":[{"name":"release"}],"agents":[{"name":"a"}]}"#;
+        assert_eq!(
+            digest(base),
+            digest(r#"{"roles":[{"name":"release"}],"agents":[{"name":"a","callers":[]}]}"#)
+        );
+        assert_ne!(
+            digest(base),
+            digest(
+                r#"{"roles":[{"name":"release"}],"agents":[{"name":"a","callers":["release"]}]}"#
+            )
+        );
+        // the digest is the same on every encoding of the same manifest
+        assert_eq!(m.digest(), m.clone().digest());
+        let too_many: Vec<String> = (0..33).map(|i| format!("\"r{i}\"")).collect();
+        let roles: Vec<String> = (0..33).map(|i| format!(r#"{{"name":"r{i}"}}"#)).collect();
+        for (json, why) in [
+            (
+                r#"{"agents":[{"name":"a","callers":["ghost"]}]}"#.to_string(),
+                "agent a: callers: role \"ghost\" is not declared by this plugin",
+            ),
+            (
+                r#"{"agents":[{"name":"a","callers":["workspace.guest"]}]}"#.to_string(),
+                "agent a: callers: role \"workspace.guest\" is not a role",
+            ),
+            (
+                r#"{"agents":[{"name":"a","callers":["workspace.admin","workspace.admin"]}]}"#
+                    .to_string(),
+                "listed twice",
+            ),
+            (
+                format!(
+                    r#"{{"roles":[{}],"agents":[{{"name":"a","callers":[{}]}}]}}"#,
+                    roles.join(","),
+                    too_many.join(",")
+                ),
+                "at most 32 roles",
+            ),
+        ] {
+            let err = Manifest::from_json(json.as_bytes()).unwrap_err();
+            assert!(err.contains(why), "{json}: {err}");
+        }
+    }
+
+    #[test]
+    fn role_references_resolve_to_full_names() {
+        assert_eq!(resolve_role("deploy", "release"), "deploy.release");
+        assert_eq!(resolve_role("deploy", "workspace.admin"), "workspace.admin");
+        assert_eq!(
+            resolve_roles("deploy", &["release".into(), "workspace.owner".into()]),
+            ["deploy.release", "workspace.owner"]
+        );
+        let declared = |r: &str| r == "release";
+        let list: Vec<String> = ["release", "workspace.member", "release", "ghost", "x.y"]
+            .map(String::from)
+            .into();
+        let why: Vec<_> = (0..list.len())
+            .map(|i| role_ref_error(&list, i, declared))
+            .collect();
+        assert_eq!(why[..2], [None, None]);
+        assert_eq!(why[2], Some("is listed twice"));
+        assert_eq!(why[3], Some("is not declared by this plugin"));
+        assert!(why[4].is_some());
+        assert!(role_refs_check(&list[..2], declared).is_ok());
     }
 
     #[test]

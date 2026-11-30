@@ -1,4 +1,4 @@
-// The plugin: identity and subjects. Only builds it, so the SDK's tests can load it without serving.
+// The plugin: its identity, roles, entities and their access rules. Only builds it, so the SDK's tests can load it without serving.
 using Celobus.Sdk;
 
 namespace Hello;
@@ -22,7 +22,7 @@ public static class HelloPlugin
         .DependsOn("greeter", "Greet")
         .Entity<Note>()
         // who reads and writes notes: the owner their own, whoever greeted on one by name that one, a manager every
-        // note (and the secret)
+        // note (and the secret); the owner or a manager may share one (the action `share`)
         .Access<Note>(a =>
         {
             var owner = a.Relation("owner", a.Column(n => n.OwnerId));
@@ -31,6 +31,7 @@ public static class HelloPlugin
             a.Read(owner | greeted | Roles.Manager);
             a.Create(owner);
             a.Update(owner);
+            a.Permit("share", owner | Roles.Manager);
             a.Delete(owner | Roles.Manager);
             a.Mask(n => n.Secret, Roles.Manager);
         })
@@ -47,5 +48,6 @@ public static class HelloPlugin
         .Endpoint<DeleteNote>()
         .Endpoint<ListNotes>()
         .Endpoint<CountAllNotes>()
-        .Endpoint<NotesByOwner>();
+        .Endpoint<NotesByOwner>()
+        .Endpoint<NoteReaders>();
 }

@@ -30,6 +30,22 @@ public class DescriptorTests
     }
 
     [Fact]
+    public void ConnectionsDescribeTheirKind()
+    {
+        var d = JsonNode.Parse(Plugin.Create("broker").Version("1.0.0")
+            .Connection(Connection.Llm("anthropic").Title("Shared Anthropic"))
+            .Connection(Connection.Stt("speech"))
+            .Connection(Connection.Maps("maps").Title("Maps").Describe("The basemap of the deals map."))
+            .DescriptorJson())!;
+        var expected = JsonNode.Parse("""
+            [{"name":"anthropic","kind":"llm","title":"Shared Anthropic"},
+             {"name":"speech","kind":"stt"},
+             {"name":"maps","kind":"maps","title":"Maps","description":"The basemap of the deals map."}]
+            """);
+        Assert.True(JsonNode.DeepEquals(expected, d["connections"]), d["connections"]!.ToJsonString());
+    }
+
+    [Fact]
     public void AnAgentSaysHowItRunsAndWhatItLeavesOutIsLeftOut()
     {
         var clerk = new Role("clerk");
@@ -51,20 +67,50 @@ public class DescriptorTests
     }
 
     [Fact]
-    public void AnAgentNamesTheAgentsItMayBringIntoItsGroup()
+    public void ApiConnectionsTheirOAuthAndWhoUsesThemAreDescribed()
     {
-        var clerk = new Role("clerk");
-        var d = JsonNode.Parse(Plugin.Create("shop").Version("1.0.0")
-            .Role(clerk)
-            .Agent("helper", a => a.Roles(clerk).Delegates("packer", "crm.scout"))
-            .Agent("packer", a => a.Describe("Says how an order is packed."))
+        var releaser = new Role("releaser");
+        var d = JsonNode.Parse(Plugin.Create("release").Version("1.0.0")
+            .Role(releaser)
+            .DependsOn("jira")
+            .Connection(Connection.Llm("model"))
+            .Connection(Connection.Api("github").Title("GitHub").BaseUrl("https://api.github.com")
+                .OAuth(OAuth.DeviceCode().Scopes("repo", "read:org")).Roles(releaser, Role.WorkspaceAdmin))
+            .Connection(Connection.Api("internal").OAuth(OAuth.ClientCredentials().Audience("api")).Roles(Role.WorkspaceMember))
+            .Connection(Connection.Api("entra").OAuth(OAuth.AuthorizationCode()).Roles(releaser))
+            .Connection(Connection.Api("status").Roles(Role.WorkspaceMember))
+            .UsesConnection("jira.cloud")
+            .Agent("release", a => a.Roles(releaser).Connection("model")
+                .Callers(releaser, Role.WorkspaceAdmin))
             .DescriptorJson())!;
-        // written as given: an agent of the plugin by its name, a dependency's with the plugin; left out when none
-        var expected = JsonNode.Parse("""
-            [{"name":"helper","roles":["clerk"],"delegates":["packer","crm.scout"]},
-             {"name":"packer","roles":[],"description":"Says how an order is packed."}]
+        var connections = JsonNode.Parse("""
+            [{"name":"model","kind":"llm"},
+             {"name":"github","kind":"api","title":"GitHub","base_url":"https://api.github.com",
+              "oauth":{"grant":"device_code","scopes":["repo","read:org"]},"roles":["releaser","workspace.admin"]},
+             {"name":"internal","kind":"api","oauth":{"grant":"client_credentials","audience":"api"},"roles":["workspace.member"]},
+             {"name":"entra","kind":"api","oauth":{"grant":"authorization_code"},"roles":["releaser"]},
+             {"name":"status","kind":"api","roles":["workspace.member"]}]
             """);
-        Assert.True(JsonNode.DeepEquals(expected, d["agents"]), d["agents"]!.ToJsonString());
+        Assert.True(JsonNode.DeepEquals(connections, d["connections"]), d["connections"]!.ToJsonString());
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""["jira.cloud"]"""), d["uses_connections"]), d.ToJsonString());
+        var agents = JsonNode.Parse("""
+            [{"name":"release","roles":["releaser"],"connection":"model",
+              "callers":["releaser","workspace.admin"]}]
+            """);
+        Assert.True(JsonNode.DeepEquals(agents, d["agents"]), d["agents"]!.ToJsonString());
+        // without them a plugin describes itself as before
+        var bare = JsonNode.Parse(Plugin.Create("release").Version("1.0.0")
+            .Connection(Connection.Llm("model")).Agent("release", a => a.Connection("model")).DescriptorJson())!;
+        Assert.Null(bare["uses_connections"]);
+        Assert.Null(bare["agents"]![0]!["callers"]);
+        // a role list names roles of the plugin or base roles, each once
+        static List<string> Codes(Plugin p) => [.. p.Check().Select(e => $"{e.Code} {e.Path}")];
+        Assert.Equal(["E_CONNECTION_ROLES connections.github.roles[0]", "E_CONNECTION_ROLES connections.github.roles[1]"],
+            Codes(Plugin.Create("release").Version("1.0.0").Role(releaser)
+                .Connection(Connection.Api("github").Roles(new Role("clerk"), Role.WorkspaceGuest))));
+        Assert.Equal(["E_AGENT_CALLERS agents.release.callers[1]", "E_AGENT_CALLERS agents.release.callers[2]"],
+            Codes(Plugin.Create("release").Version("1.0.0").Role(releaser)
+                .Agent("release", a => a.Callers(releaser, releaser, new Role("clerk")))));
     }
 
     [Fact]

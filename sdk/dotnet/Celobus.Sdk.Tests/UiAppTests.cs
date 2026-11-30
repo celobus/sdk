@@ -19,6 +19,10 @@ public sealed record AppMsg(
     string Receipt, string ReceiptTone, string ReceiptTo, string Why, string FixLabel, IReadOnlyList<AppReaction> Reactions,
     AppSummary? Thread, AppWork? Work, string Run, string Duration);
 
+[Message] public sealed record AppProposalLine(string Label, string Value);
+[Message] public sealed record AppProposal(string Id, string Title, IReadOnlyList<AppProposalLine> Lines, string State, string Note, bool Can);
+[Message] public sealed record AppProposing(string Id, IReadOnlyList<AppProposal> Proposals);
+
 [Message] public sealed record AppLiveRun(string Run, string Agent, string Icon, string Engine, string State, long Since, long Until, string Sub, string Block);
 [Message]
 public sealed record ChannelView(
@@ -194,12 +198,14 @@ public class UiAppTests
             .StepTime((AppWorkRow s) => s.Kind)
             .StepTool((AppWorkRow s) => s.Tools)
             .StepEvidence((AppWorkRow s) => s.Detail)
-            .StepLines((AppWorkRow s) => s.Title))["agent_run"]!;
+            .StepLines((AppWorkRow s) => s.Title)
+            .Rights(r => r.Title))["agent_run"]!;
         Same("""
             {"query":"run","title":"title","status":{"field":"status"},"steps":"steps","step_text":"title","step_state":"kind",
              "log":true,"icon":"title","engine":"note","status_label":"title","step_label":"note","elapsed":"title","note":"note",
              "live_when":{"eq":[{"data":{"query":"run","field":"status"}},{"lit":"placed"}]},
-             "step_detail":"detail","step_time":"kind","step_tool":"tools","step_evidence":"detail","step_lines":"title"}
+             "step_detail":"detail","step_time":"kind","step_tool":"tools","step_evidence":"detail","step_lines":"title",
+             "rights":"title"}
             """, log);
     }
 
@@ -224,6 +230,7 @@ public class UiAppTests
                 Segment.WaitingTone())
             .SubtitleAction(go)
             .Context("# returns")
+            .Rights(q.Field(v => v.Title))
             .Faces(q.Field(v => v.Faces), "9 members", go)
             .FacesWhen(q.Field(v => v.Readonly).Ne(true))
             .FacesAriaLabel("9 members: open the members")
@@ -248,7 +255,7 @@ public class UiAppTests
                 {"dot":"waiting"},{"value":{"data":{"query":"channel","field":"ends"}},"format":{"countdown":{}},"prefix":"ends in "},
                 {"value":{"data":{"query":"channel","field":"ends"}},"format":{"elapsed":{}}},
                 {"tone":"live","visible":{"eq":[{"data":{"query":"channel","field":"following"}},{"lit":false}]}},{"tone":"waiting"}],
-              "subtitle_action":"go","context":"# returns",
+              "subtitle_action":"go","context":"# returns","rights":{"data":{"query":"channel","field":"title"}},
               "faces":{"value":{"data":{"query":"channel","field":"faces"}},"label":"9 members","action":"go",
                 "visible":{"ne":[{"data":{"query":"channel","field":"readonly"}},{"lit":true}]},"aria_label":"9 members: open the members"},
               "buttons":[{"label":"Join","action":"go","visible":{"eq":[{"data":{"query":"channel","field":"readonly"}},{"lit":true}]}}],
@@ -372,6 +379,36 @@ public class UiAppTests
             """, J(U.Stream(channel).Key(m => m.Id).AnchorTop().OlderButton("Show more")
                 .Post(p => p.Author(m => m.By).Time(m => m.Time).Markdown(m => m.Text).Summary(m => m.Thread!.Count, go))));
         Same("""{"older_label":"Earlier"}""", new JsonObject { ["older_label"] = J(U.Stream(channel).OlderLabel("Earlier"))["stream"]!["older_label"]!.DeepClone() });
+        Same("""{"carry":{"title":"Return R-1042 · Discussion"}}""", new JsonObject { ["carry"] = J(U.Stream(channel).Id("talk").Carry("Return R-1042 · Discussion"))["stream"]!["carry"]!.DeepClone() });
+    }
+
+    [Fact]
+    public void ThePostsProposals()
+    {
+        var (confirm, decline) = (new ActionRef("confirm"), new ActionRef("decline"));
+        var all = U.Post<AppProposing>()
+            .Proposals(m => m.Proposals, x => x.Id, x => x.Title, x => x.Lines, x => x.State, confirm, decline,
+                note: x => x.Note, can: x => x.Can)
+            .ProposalsLabels("Confirm", "Decline");
+        Same("""
+            {"post":{"author":"","time":"","proposals":{"field":"proposals","key":"id","title":"title","lines":"lines",
+              "state":"state","note":"note","can":"can","confirm":"confirm","decline":"decline",
+              "confirm_label":"Confirm","decline_label":"Decline"}}}
+            """, J(U.Stream(new Q<ChannelView, AppProposing>("q")).Post(all))["stream"]!["item"]);
+        // the same by the separate setters; the least: no decline, no note, no can
+        var parts = U.Post<AppProposing>()
+            .Proposals(m => m.Proposals, x => x.Id, x => x.Title, x => x.Lines, x => x.State, confirm)
+            .ProposalsDecline(decline)
+            .ProposalsNote((AppProposal x) => x.Note)
+            .ProposalsCan((AppProposal x) => x.Can)
+            .ProposalsLabels("Confirm", "Decline");
+        Same(J(U.Stream(new Q<ChannelView, AppProposing>("q")).Post(all)).ToJsonString(),
+            J(U.Stream(new Q<ChannelView, AppProposing>("q")).Post(parts)));
+        Same("""{"field":"proposals","key":"id","title":"title","lines":"lines","state":"state","confirm":"confirm"}""",
+            J(U.Stream(new Q<ChannelView, AppProposing>("q")).Post(U.Post<AppProposing>()
+                .Proposals(m => m.Proposals, x => x.Id, x => x.Title, x => x.Lines, x => x.State, confirm)))
+                ["stream"]!["item"]!["post"]!["proposals"]);
+        Same("""{"form":"proposal"}""", J(Form.Proposal()));
     }
 
     [Fact]
@@ -490,5 +527,60 @@ public class UiAppTests
         var plain = J(Overlay.Dialog(NewMessage, s => s.Form(StartChat.Ref, f => f.Text(r => r.Text, "Text"), "Send",
             (a, _) => a.CallForm(StartChat.Ref))).Obj)["layout"]!["form"]!.AsObject();
         Assert.False(plain.ContainsKey("notes"));
+    }
+
+    [Fact]
+    public void SessionsSidebarPhoneDefaultSideListAndRecipients()
+    {
+        var j = ScreenJson(s =>
+        {
+            var c = s.Param(p => p.C);
+            s.State("fresh", true, phone: false);
+            s.StateReset("tab", "notes", "list", c);
+            var q = s.State("q", "");
+            var agent = s.State("agent", "");
+            var people = new Q<ChannelView, AppFace>("people");
+            var go = new ActionRef("go");
+            return U.Split(
+                U.List(people, f => f.Name)
+                    .Tile(f => f.Icon, f => f.Engine)
+                    .Selected(c, f => f.Id)
+                    .Section(f => f.Section)
+                    .Search("Find a session")
+                    .SearchState(q)
+                    .RowButton(r => U.IconButton("trash", "Delete", go))
+                    .RowActions(U.Divider())
+                    .Open(go),
+                U.Stack(
+                    U.List(people, f => f.Name).Tile(f => f.Icon).Selected(agent, f => f.Name),
+                    U.Composer(go).To(U.Recipients(people, f => f.Name, f => f.Detail).Tile(f => f.Icon, f => f.Engine)
+                        .Avatar(f => f.Avatar).Default(agent).State(agent).Title("To")),
+                    U.Composer(go).To(U.Recipients(new Q<ChannelView, AppMsg>("channel"), v => v.People, f => f.Id, f => f.Name)
+                        .Tile(f => f.Icon).Default("a-1"))))
+                .Fill().Sidebar(280, min: 240, max: 400).Expand(new StateRef<bool>("wide"));
+        });
+        Same("""
+            [{"name":"fresh","type":"bool","default":true,"phone_default":false},
+             {"name":"tab","type":"string","default":"notes","phone_default":"list","reset":["c"]},
+             {"name":"q","type":"string","default":""},
+             {"name":"agent","type":"string","default":""}]
+            """, j["state"]);
+        var split = j["layout"]!["split"]!;
+        Same("""{"width":280,"min":240,"max":400}""", split["sidebar"]);
+        Same("""
+            {"query":"people","title":"name","tile":{"icon":"icon","engine":"engine"},"select":{"state":"c","key":"id"},
+             "section":"section","search":"Find a session","search_state":"q",
+             "row_actions":[{"icon_button":{"icon":"trash","label":"Delete","action":"go"}},{"divider":{}}],"open":"go"}
+            """, split["list"]!["list"]);
+        var detail = split["detail"]!["stack"]!["children"]!;
+        Same("""{"query":"people","title":"name","tile":{"icon":"icon"},"select":{"state":"agent","key":"name"}}""",
+            detail[0]!["list"]);
+        Same("""
+            {"query":"people","value":"name","label":"detail","icon":"icon","engine":"engine","avatar":"avatar",
+             "default":{"state":"agent"},"state":"agent","title":"To"}
+            """, detail[1]!["composer"]!["to"]);
+        Same("""{"query":"channel","rows":"people","value":"id","label":"name","icon":"icon","default":{"lit":"a-1"}}""",
+            detail[2]!["composer"]!["to"]);
+        Same("""{"width":300}""", J(U.Split(U.Divider(), U.Divider()).Fill().Sidebar(300))["split"]!["sidebar"]);
     }
 }

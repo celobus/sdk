@@ -255,7 +255,11 @@ export class Lake<InRun extends boolean = boolean> {
     if (table.options.plugin) {
       throw internal(new Error(`${table.sourceName()} is another plugin's lake table: a plugin refreshes only its own`));
     }
-    const refresh: Record<string, unknown> = { requestId: this.link.db.requestId, table: table.sourceName() };
+    const refresh: Record<string, unknown> = {
+      requestId: this.link.db.requestId,
+      table: table.sourceName(),
+      asSystem: this.link.db.asSystem,
+    };
     // a partition filter is sent even when it names every partition: none is the whole table
     if (options.partition !== undefined) refresh.filter = options.partition.node ?? {};
     const r = await this.link.db.syscall({ lakeRefresh: refresh });
@@ -392,6 +396,7 @@ async function send(
     const r = await link.db.syscall({
       lakeWrite: {
         requestId: link.db.requestId,
+        asSystem: link.db.asSystem,
         table: name,
         mode,
         ...(first && filter ? { filter } : {}),

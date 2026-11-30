@@ -71,7 +71,10 @@ public static class Form
     /// <summary>The emoji of a reaction.</summary>
     public static Val<string> Emoji() => V<string>("emoji");
 
-    /// <summary>The name an identity card's button is for.</summary>
+    /// <summary>The key of the proposal a post's Confirm or Decline was pressed on.</summary>
+    public static Val<string> Proposal() => V<string>("proposal");
+
+    /// <summary>The name an identity card's button is for; a composer's chosen recipient (<c>.To(..)</c>).</summary>
     public static Val<string> To() => V<string>("to");
 
     /// <summary>A toggle's new state.</summary>
@@ -151,6 +154,12 @@ public sealed class HeaderNode : Node
 
     /// <summary>A muted text after the title (a panel's <c># returns</c>).</summary>
     public HeaderNode Context(Txt context) => Put("context", context);
+
+    /// <summary>
+    /// Whose rights the session's run acts with (catalog 4): the people's names, a list or one text, drawn as a chip
+    /// "acts with the rights of: Sarah" (a delegated run's speaker); an empty value shows none.
+    /// </summary>
+    public HeaderNode Rights<T>(Val<T> names) => Put("rights", Val<T>.Json(names));
 
     /// <summary>A faces pill: the faces, the label (<c>9 members</c>), the action.</summary>
     public HeaderNode Faces<T>(Val<T> faces, Txt label, ActionRef action) =>
@@ -457,6 +466,13 @@ public sealed class StreamNode<TRes, TRow> : Node
 
     /// <summary>The list's accessible name (<c>Messages</c>).</summary>
     public StreamNode<TRes, TRow> Label(Txt label) => Put("label", label);
+
+    /// <summary>
+    /// The conversation follows the person: a link or a <c>navigate</c> step from inside the stream opens the other page
+    /// and keeps this stream and its composer alive in a floating panel titled <paramref name="title"/> (where it comes
+    /// from) until they close it or come back. Needs <c>Id</c>; one per screen.
+    /// </summary>
+    public StreamNode<TRes, TRow> Carry(Txt title) => Put("carry", new UiObj { ["title"] = title });
 }
 
 // ---------------------------------------------------------------------------------------------- post
@@ -657,6 +673,64 @@ public sealed class PostTemplate<TRow>
         {
             var quick = r.List("quick", true);
             quick.AddRange(emoji);
+        }
+        return this;
+    }
+
+    /// <summary>
+    /// Proposed actions a person confirms, as cards under the text: the repeated field, each proposal's key, title,
+    /// lines (a list of messages with the string fields <c>Label</c> and <c>Value</c>) and state (<c>open</c>,
+    /// <c>done</c>, <c>declined</c>, <c>failed</c>); Confirm runs <paramref name="confirm"/> with <c>Form.Proposal()</c>
+    /// (the key), Decline runs <paramref name="decline"/> the same way. <paramref name="note"/> is the line under a
+    /// card (who decided and when, the error); <paramref name="can"/> says the viewer may press the buttons (default
+    /// true). A proposal is decided once: the confirm endpoint writes as the caller in one transaction with the state
+    /// change, checks the caller and the state itself, and never runs a decided proposal again.
+    /// </summary>
+    public PostTemplate<TRow> Proposals<TX, TK, TT, TL, TS>(Expression<Func<TRow, IEnumerable<TX>>> field,
+        Expression<Func<TX, TK>> key, Expression<Func<TX, TT>> title, Expression<Func<TX, IEnumerable<TL>>> lines,
+        Expression<Func<TX, TS>> state, ActionRef confirm, ActionRef? decline = null,
+        Expression<Func<TX, string>>? note = null, Expression<Func<TX, bool>>? can = null) =>
+        Put("proposals", new UiObj
+        {
+            ["field"] = P(field),
+            ["key"] = FieldPath.Of(key),
+            ["title"] = FieldPath.Of(title),
+            ["lines"] = FieldPath.Of(lines),
+            ["state"] = FieldPath.Of(state),
+            ["note"] = note is null ? null : FieldPath.Of(note),
+            ["can"] = can is null ? null : FieldPath.Of(can),
+            ["confirm"] = confirm.Name,
+            ["decline"] = decline?.Name,
+        });
+
+    /// <summary>Decline on an open proposal: runs <paramref name="action"/> with <c>Form.Proposal()</c>.</summary>
+    public PostTemplate<TRow> ProposalsDecline(ActionRef action)
+    {
+        if (Obj["proposals"] is UiObj x) x["decline"] = action.Name;
+        return this;
+    }
+
+    /// <summary>The field of a proposal with the line under its card: <c>(Proposal p) =&gt; p.Note</c>.</summary>
+    public PostTemplate<TRow> ProposalsNote<TX, TN>(Expression<Func<TX, TN>> field)
+    {
+        if (Obj["proposals"] is UiObj x) x["note"] = FieldPath.Of(field);
+        return this;
+    }
+
+    /// <summary>The bool field of a proposal: the viewer may press Confirm and Decline (<c>(Proposal p) =&gt; p.Can</c>; the endpoint still checks).</summary>
+    public PostTemplate<TRow> ProposalsCan<TX>(Expression<Func<TX, bool>> field)
+    {
+        if (Obj["proposals"] is UiObj x) x["can"] = FieldPath.Of(field);
+        return this;
+    }
+
+    /// <summary>The labels of Confirm and Decline.</summary>
+    public PostTemplate<TRow> ProposalsLabels(Txt confirm, Txt decline)
+    {
+        if (Obj["proposals"] is UiObj x)
+        {
+            x["confirm_label"] = confirm;
+            x["decline_label"] = decline;
         }
         return this;
     }
@@ -1082,6 +1156,12 @@ public sealed class ComposerNode : Node
     /// <summary>The mention picker's directory.</summary>
     public ComposerNode Mentions<TF>(MentionsDirectory<TF> mentions) => Put("mentions", mentions.Obj.Clone());
 
+    /// <summary>
+    /// A «To» chip at the start of the tool row (catalog 4): a menu of the recipients' rows; the chosen row's value goes
+    /// in the send action's form (<c>Form.To()</c>) and stays chosen after a send.
+    /// </summary>
+    public ComposerNode To<TF>(RecipientsDirectory<TF> recipients) => Put("to", recipients.Obj.Clone());
+
     /// <summary><c>#word</c> becomes <c>#[word]</c> on send.</summary>
     public ComposerNode Tags() => Put("tags", true);
 
@@ -1195,6 +1275,56 @@ public sealed class MentionsDirectory<TF>
     public MentionsDirectory<TF> Note(Txt note) => Put("note", note);
 }
 
+/// <summary>
+/// The recipients of a composer's «To» (<see cref="Ui.Recipients{TRes, TF, TV, TL}"/>, catalog 4): rows of a query, each
+/// a value (what goes in the send action's form) and a label.
+/// </summary>
+public sealed class RecipientsDirectory<TF>
+{
+    internal UiObj Obj { get; } = new();
+
+    internal RecipientsDirectory(string query, string? rows, string value, string label)
+    {
+        Obj["query"] = query;
+        Obj["rows"] = rows;
+        Obj["value"] = value;
+        Obj["label"] = label;
+    }
+
+    private RecipientsDirectory<TF> Put(string key, object? value)
+    {
+        Obj[key] = value;
+        return this;
+    }
+
+    /// <summary>The row's agent tile: the glyph named by <paramref name="icon"/> on a plain tile.</summary>
+    public RecipientsDirectory<TF> Tile<TI>(Expression<Func<TF, TI>> icon) => Put("icon", FieldPath.Of(icon));
+
+    /// <summary>The same on the mark of <paramref name="engine"/> (<c>claude</c>, <c>codex</c>, <c>pi</c>).</summary>
+    public RecipientsDirectory<TF> Tile<TI, TE>(Expression<Func<TF, TI>> icon, Expression<Func<TF, TE>> engine)
+    {
+        Obj["icon"] = FieldPath.Of(icon);
+        return Put("engine", FieldPath.Of(engine));
+    }
+
+    public RecipientsDirectory<TF> Avatar<T>(Expression<Func<TF, T>> field) => Put("avatar", FieldPath.Of(field));
+
+    /// <summary>
+    /// The first choice (a state, a param, a query's field, a literal); absent: the <c>.State(..)</c>'s value, else the
+    /// first row. A value no row has stays chosen, shown as it is, until the person picks.
+    /// </summary>
+    public RecipientsDirectory<TF> Default<T>(Val<T> value) => Put("default", value);
+
+    /// <summary>A literal first choice: <c>.Default("assistant")</c>.</summary>
+    public RecipientsDirectory<TF> Default(string value) => Put("default", (Val<string>)value);
+
+    /// <summary>A string state the choice is mirrored into (captions and preview queries read it).</summary>
+    public RecipientsDirectory<TF> State(StateRef<string> state) => Put("state", state.Name);
+
+    /// <summary>The chip's label (absent: <c>To</c>).</summary>
+    public RecipientsDirectory<TF> Title(Txt title) => Put("title", title);
+}
+
 // ---------------------------------------------------------------------------------------------- the catalog's constructors
 
 public static partial class Ui
@@ -1261,4 +1391,16 @@ public static partial class Ui
     /// <summary>The same over a repeated field of the query's answer other than its rows.</summary>
     public static MentionsDirectory<TF> Mentions<TRes, TX, TF, T>(Q<TRes, TX> query, Expression<Func<TRes, IEnumerable<TF>>> rows,
         Expression<Func<TF, T>> name) => new(query.Name, FieldPath.Of(rows), FieldPath.Of(name));
+
+    /// <summary>
+    /// The recipients of a composer's «To» (catalog 4), each row's <paramref name="value"/> and <paramref name="label"/>:
+    /// <c>Ui.Recipients(agents, f =&gt; f.Name, f =&gt; f.Title).Tile(f =&gt; f.Icon, f =&gt; f.Engine)</c>.
+    /// </summary>
+    public static RecipientsDirectory<TF> Recipients<TRes, TF, TV, TL>(Q<TRes, TF> rows, Expression<Func<TF, TV>> value,
+        Expression<Func<TF, TL>> label) => new(rows.Name, null, FieldPath.Of(value), FieldPath.Of(label));
+
+    /// <summary>The same over a repeated field of the query's answer other than its rows.</summary>
+    public static RecipientsDirectory<TF> Recipients<TRes, TX, TF, TV, TL>(Q<TRes, TX> query,
+        Expression<Func<TRes, IEnumerable<TF>>> rows, Expression<Func<TF, TV>> value, Expression<Func<TF, TL>> label) =>
+        new(query.Name, FieldPath.Of(rows), FieldPath.Of(value), FieldPath.Of(label));
 }

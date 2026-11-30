@@ -13,7 +13,7 @@
 //       a.Update(author.When(Filter<Note>.Eq(n => n.State, State.Draft)) | Roles.Manager);
 //       a.Permit("publish", Roles.Manager);
 //       a.Guard(n => n.State).To(State.Published, Grant.Holds("publish"));
-//       a.Mask(n => n.Secret, Roles.Manager);
+//       a.Mask(n => n.Secret, Roles.Manager).Scope(Sensitive);   // .Scope(..) only adds a requirement
 //   })
 using System.Linq.Expressions;
 using System.Text.Json;
@@ -179,6 +179,7 @@ public sealed class Access<T> where T : class
     private readonly JsonArray _guards = [];
     private readonly JsonArray _masks = [];
     private readonly JsonArray _export = [];
+    private readonly Dictionary<string, List<string>> _scopes = [];
     private bool _admin = true;
 
     private static string Name(LambdaExpression field) => Ui.FieldPath.Of(field);
@@ -206,19 +207,48 @@ public sealed class Access<T> where T : class
         return new Relation(name);
     }
 
-    public void Read(Grant g) => _read = g.Node.DeepClone();
+    public AccessRule Read(Grant g)
+    {
+        _read = g.Node.DeepClone();
+        return Rule("read");
+    }
 
     /// <summary>Checks the new row (an owner relation must name the caller).</summary>
-    public void Create(Grant g) => _create = g.Node.DeepClone();
+    public AccessRule Create(Grant g)
+    {
+        _create = g.Node.DeepClone();
+        return Rule("create");
+    }
 
     /// <summary>Checks the row as it was; the row as it becomes must stay readable to the writer.</summary>
-    public void Update(Grant g) => _update = g.Node.DeepClone();
+    public AccessRule Update(Grant g)
+    {
+        _update = g.Node.DeepClone();
+        return Rule("update");
+    }
 
-    public void Delete(Grant g) => _delete = g.Node.DeepClone();
+    public AccessRule Delete(Grant g)
+    {
+        _delete = g.Node.DeepClone();
+        return Rule("delete");
+    }
 
     /// <summary>A custom action and its grant (what <see cref="Grant.Holds"/> names).</summary>
-    public void Permit(string action, Grant g) =>
+    public AccessRule Permit(string action, Grant g)
+    {
         _permits.Add(new JsonObject { ["action"] = action, ["grant"] = g.Node.DeepClone() });
+        return Rule(action);
+    }
+
+    private AccessRule Rule(string perm)
+    {
+        _scopes.Remove(perm);
+        return new AccessRule(scopes =>
+        {
+            if (!_scopes.TryGetValue(perm, out var list)) _scopes[perm] = list = [];
+            list.AddRange(scopes);
+        });
+    }
 
     /// <summary>Who may change a column, on update: <c>.To(value, grant)</c>, <c>.ToAny(grant)</c>.</summary>
     public Guard<TV> Guard<TV>(Expression<Func<T, TV>> field) => new(Add([Name(field)]));
@@ -233,13 +263,20 @@ public sealed class Access<T> where T : class
         return rules;
     }
 
-    /// <summary>Only these roles read the column (an optional one: others read it as absent).</summary>
-    public void Mask<TV>(Expression<Func<T, TV>> field, params Role[] roles) =>
-        _masks.Add(new JsonObject
+    /// <summary>
+    /// Only these roles read the column (an optional one: others read it as absent); <c>.Scope(..)</c> also needs the
+    /// scopes.
+    /// </summary>
+    public MaskRule Mask<TV>(Expression<Func<T, TV>> field, params Role[] roles)
+    {
+        var mask = new JsonObject
         {
             ["field"] = Name(field),
             ["roles"] = new JsonArray([.. roles.Select(r => (JsonNode)r.Name)]),
-        });
+        };
+        _masks.Add(mask);
+        return new MaskRule(mask);
+    }
 
     /// <summary>Permissions other plugins may inherit with <c>Via</c>.</summary>
     public void Export(params Perm[] perms)
@@ -250,7 +287,7 @@ public sealed class Access<T> where T : class
     /// <summary><c>workspace.admin</c> stands in for the roles that are not strict (the default); <c>false</c> for rows admins must not see.</summary>
     public void AdminBypass(bool yes) => _admin = yes;
 
-    internal JsonObject ToJson() => new()
+    internal JsonObject ToJson() => new JsonObject
     {
         ["relations"] = _relations.DeepClone(),
         ["read"] = _read?.DeepClone(),
@@ -262,7 +299,64 @@ public sealed class Access<T> where T : class
         ["masks"] = _masks.DeepClone(),
         ["export"] = _export.DeepClone(),
         ["admin"] = _admin,
-    };
+    }.WithScopes(_scopes);
+}
+
+/// <summary>
+/// An operation's or a custom action's rule (<see cref="Access{T}.Read"/>, <c>Create</c>, <c>Update</c>,
+/// <c>Delete</c>, <c>Permit</c>): <c>.Scope(Sensitive)</c> adds a requirement to its grant.
+/// </summary>
+public sealed class AccessRule
+{
+    private readonly Action<IEnumerable<string>> _add;
+
+    internal AccessRule(Action<IEnumerable<string>> add) { _add = add; }
+
+    /// <summary>
+    /// The rule also needs these scopes of the plugin, every one held: a person holds every scope; a call from an
+    /// agent's run holds only the run's. It never admits anyone by itself. A read without them sees no rows.
+    /// </summary>
+    public AccessRule Scope(params Scope[] scopes)
+    {
+        _add(scopes.Select(s => s.Name));
+        return this;
+    }
+}
+
+/// <summary>A mask (<see cref="Access{T}.Mask{TV}"/>): <c>.Scope(Sensitive)</c> adds a requirement to reading the column.</summary>
+public sealed class MaskRule
+{
+    private readonly JsonObject _mask;
+
+    internal MaskRule(JsonObject mask) { _mask = mask; }
+
+    /// <summary>A reader of one of the mask's roles reads the column only while also holding every one of these scopes.</summary>
+    public MaskRule Scope(params Scope[] scopes)
+    {
+        AccessScopes.Add(_mask, scopes);
+        return this;
+    }
+}
+
+internal static class AccessScopes
+{
+    /// <summary>Adds the scopes to a rule's <c>scopes</c> list (written only when there are some).</summary>
+    public static void Add(JsonObject rule, Scope[] scopes)
+    {
+        if (scopes.Length == 0) return;
+        if (rule["scopes"] is not JsonArray list) rule["scopes"] = list = [];
+        foreach (var s in scopes) list.Add(s.Name);
+    }
+
+    /// <summary>The <c>scopes</c> map of the operations and actions, written only when there are some.</summary>
+    public static JsonObject WithScopes(this JsonObject access, Dictionary<string, List<string>> scopes)
+    {
+        var map = new JsonObject();
+        foreach (var (perm, list) in scopes)
+            if (list.Count > 0) map[perm] = new JsonArray([.. list.Select(s => (JsonNode)s)]);
+        if (map.Count > 0) access["scopes"] = map;
+        return access;
+    }
 }
 
 /// <summary>The rules of a guard (see <see cref="Access{T}.Guard{TV}"/>).</summary>
@@ -284,6 +378,18 @@ public sealed class Guard<TV>
     public Guard<TV> ToAny(Grant g)
     {
         _rules.Add(new JsonObject { ["value"] = null, ["grant"] = g.Node.DeepClone() });
+        return this;
+    }
+
+    /// <summary>
+    /// The rule just declared (by <see cref="To"/> or <see cref="ToAny"/>) admits the change only while the writer also
+    /// holds every one of these scopes of the plugin.
+    /// </summary>
+    public Guard<TV> Scope(params Scope[] scopes)
+    {
+        if (_rules.Count == 0 || _rules[^1] is not JsonObject rule)
+            throw new InvalidOperationException("Scope(..) follows To(..) or ToAny(..): it adds a requirement to that rule");
+        AccessScopes.Add(rule, scopes);
         return this;
     }
 }

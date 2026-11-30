@@ -5,17 +5,19 @@
 //
 // Each list is an object literal typed by its options' interface: a key the interface gains and the list lacks, or a
 // key the list has that the interface does not, is a type error here, so the lists follow the interfaces.
-import type { AgentOptions, BypassScope, ConnectionOptions, Dependency, DependencyRead, EndpointOptions, JobOptions, JobRetry, PluginOptions, RoleOptions, ScopeOptions } from "./declare.js";
+import type { AgentOptions, BypassScope, ConnectionOptions, OAuthOptions, Dependency, DependencyRead, EndpointOptions, JobOptions, JobRetry, PluginOptions, RawOptions, RoleOptions, ScopeOptions } from "./declare.js";
 import type { LakeTableOptions, LayerOptions } from "./lake.js";
 import type { NotificationOptions } from "./notify.js";
 import type { EntityOptions, FileOptions, ForeignEntityOptions, HistoryOptions, MessageOptions, RefOptions, Shape, ViewOptions } from "./schema.js";
 import type { SettingsOptions } from "./settings.js";
 import type { UiOptions } from "./ui.js";
 import type { AgentRunOptions, AgentSendOptions, EnqueueOptions, TransactionOptions } from "./ctx.js";
+import type { WorkspaceCallOptions } from "./workspace.js";
 import type { CreateOptions, OpenOptions } from "./files.js";
 import type { TxGetOptions } from "./db.js";
 import type { AppendOptions, RefreshOptions } from "./lake.js";
 import type { Ask, Follow, Notice } from "./notify.js";
+import type { WhoOptions } from "./introspect.js";
 import { internal } from "./errors.js";
 
 /** Every key of `T`, each once: the object literal must name them all and nothing else. */
@@ -24,8 +26,8 @@ const all = <T>(keys: { [K in keyof Required<T>]: true }): readonly string[] => 
 export const KEYS = {
   plugin: all<PluginOptions>({
     id: true, version: true, title: true, description: true, roles: true, scopes: true, capabilities: true,
-    permissions: true, agents: true, connections: true, dependencies: true, entities: true, views: true, layers: true,
-    lakeTables: true, lakeDependencies: true, historyDependencies: true, endpoints: true, notifications: true, jobs: true,
+    permissions: true, agents: true, connections: true, usesConnections: true, workspaceOperations: true, dependencies: true, entities: true, views: true, layers: true,
+    lakeTables: true, lakeDependencies: true, historyDependencies: true, endpoints: true, raw: true, notifications: true, jobs: true,
     jobSlots: true, messages: true, enums: true, topics: true, ui: true, onRunChange: true, settings: true,
   }),
   role: all<RoleOptions>({ title: true, description: true, strict: true, defaultFor: true }),
@@ -33,10 +35,12 @@ export const KEYS = {
   capability: all<{ reason: string; on?: readonly BypassScope[] }>({ reason: true, on: true }),
   bypass: all<BypassScope>({ entity: true, ops: true }),
   agent: all<AgentOptions>({
-    roles: true, workspace: true, delegates: true, connection: true, sshKey: true, admin: true, title: true,
-    description: true, icon: true, engine: true, model: true, session: true, timeout: true, skills: true, topic: true,
+    roles: true, workspace: true, connection: true, sshKey: true, admin: true, callers: true, modes: true,
+    scopes: true, callScopes: true, title: true, description: true, icon: true, engine: true, model: true, session: true,
+    timeout: true, skills: true, topic: true,
   }),
-  connection: all<ConnectionOptions>({ kind: true, title: true, description: true }),
+  connection: all<ConnectionOptions>({ kind: true, title: true, description: true, baseUrl: true, oauth: true, roles: true }),
+  oauth: all<OAuthOptions>({ grant: true, scopes: true, audience: true }),
   dependency: all<Dependency>({ plugin: true, calls: true, reads: true }),
   dependencyRead: all<DependencyRead>({ entity: true, fields: true }),
   entity: all<EntityOptions<Shape>>({
@@ -58,9 +62,12 @@ export const KEYS = {
     description: true, input: true, output: true, roles: true, scopes: true, readOnly: true, auth: true,
     idempotency: true, timeout: true, ui: true, invalidates: true, handler: true,
   }),
+  raw: all<RawOptions>({
+    description: true, auth: true, roles: true, scopes: true, methods: true, timeout: true, handler: true,
+  }),
   job: all<JobOptions<any>>({
-    payload: true, description: true, cron: true, as: true, retry: true, timeout: true, concurrency: true, name: true,
-    handler: true,
+    payload: true, description: true, cron: true, as: true, roles: true, retry: true, timeout: true, concurrency: true,
+    name: true, handler: true,
   }),
   retry: all<JobRetry>({ retries: true, delay: true, backoff: true }),
   notification: all<NotificationOptions>({ title: true, description: true, tab: true, digest: true }),
@@ -77,10 +84,10 @@ export type Helper = keyof typeof KEYS;
 const CALLS: Record<Helper, string> = {
   plugin: "plugin()", role: "role()", scope: "a scope of plugin({ scopes })", capability: "a capability of plugin({ capabilities })",
   bypass: "a bypass scope (capabilities['authz:bypass'].on)", agent: "an agent of plugin({ agents })",
-  connection: "a connection of plugin({ connections })", dependency: "a dependency of plugin({ dependencies })",
+  connection: "a connection of plugin({ connections })", oauth: "a connection's oauth", dependency: "a dependency of plugin({ dependencies })",
   dependencyRead: "a dependency's reads", entity: "entity()", foreignEntity: "entity() of another plugin",
   index: "an index of entity({ indexes })", history: "entity({ history })", view: "view()", layer: "layer()",
-  lakeTable: "lakeTable()", endpoint: "endpoint()", job: "job()", retry: "job({ retry })", notification: "notification()",
+  lakeTable: "lakeTable()", endpoint: "endpoint()", raw: "raw()", job: "job()", retry: "job({ retry })", notification: "notification()",
   ref: "t.ref()", file: "t.file()", message: "t.message()", settings: "settingsDef()", ui: "ui.define()",
 };
 
@@ -120,9 +127,10 @@ export const CALL_KEYS = {
   "ctx.jobs.enqueue()": all<EnqueueOptions>({ delay: true, at: true, singleton: true }),
   "ctx.agents.run()": all<AgentRunOptions>({
     engine: true, model: true, session: true, timeout: true, group: true, notify: true, notifyLink: true, topic: true, topicKey: true,
-    files: true,
+    files: true, onBehalfOf: true, mode: true,
   }),
-  "ctx.agents.send()": all<AgentSendOptions>({ files: true }),
+  "ctx.agents.send()": all<AgentSendOptions>({ files: true, onBehalfOf: true }),
+  "ctx.workspace.call()": all<WorkspaceCallOptions>({ idempotencyKey: true }),
   "ctx.files.open()": all<OpenOptions>({ offset: true }),
   "ctx.files.create()": all<CreateOptions>({ size: true }),
   "ctx.agents.events()": all<{ after?: number; limit?: number }>({ after: true, limit: true }),
@@ -137,6 +145,7 @@ export const CALL_KEYS = {
   }),
   "ctx.notifications.follow()": all<Follow>({ reason: true, noun: true, users: true }),
   "notify.button()": all<{ primary?: boolean; icon?: string }>({ primary: true, icon: true }),
+  "ctx.access.who()": all<WhoOptions>({ search: true, limit: true }),
 } as const;
 
 /** Refuses a call given an option it does not know: throws, naming the key and the call. */

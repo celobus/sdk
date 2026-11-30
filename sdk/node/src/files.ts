@@ -65,7 +65,12 @@ export interface FileWriter {
 /**
  * The plugin's files (`ctx.files`). There is no delete: a file goes when nothing holds it (remove it from the record).
  * Errors: 404 `not_found` (not a file of this plugin), 410 `file_gone` (it was collected), 413 `file_too_large`, 507
- * `quota_exceeded`, 409 `file_size_mismatch`, 409 `read_only` (`create` in a read-only endpoint), 503 `unavailable`.
+ * `quota_exceeded` (the workspace's storage is full: the next write fails with it), 409 `file_size_mismatch` (the bytes
+ * written are not the size declared), 409 `file_not_uploaded` (nothing was written), 409 `read_only` (`create` in a
+ * read-only endpoint), 400 `bad_request` (an empty or invalid name), 503 `unavailable` (the store cannot be reached),
+ * 429 `too_many_unattached` (`create` inside a request when the caller's pending or unattached files are at their
+ * cap), 507 `too_much_unattached` (the workspace's unattached bytes are at a quarter of its quota). A `File` the
+ * plugin puts in a row, an answer, a call, a job or a run that it does not hold is 409 `file_unknown`.
  */
 export interface Files {
   /**
@@ -123,6 +128,8 @@ export interface FilesLink {
   syscall(call: Record<string, unknown>): Promise<FilesResult>;
   requestId: string;
   signal: AbortSignal;
+  /** the reason of a system context (`ctx.asSystem`); "" for the caller's */
+  asSystem: string;
 }
 
 /** How long before its expiry a URL is renewed rather than used. */
@@ -223,6 +230,7 @@ export class PlatformFiles implements Files {
         contentType: type,
         ...(size === undefined ? {} : { size: String(size) }),
         requestId: this.link.requestId,
+        asSystem: this.link.asSystem,
       },
     });
     if (!r.filesUpload) throw internal(new Error("the platform answered a create with something else"));
@@ -312,7 +320,7 @@ class PlatformWriter implements FileWriter {
     if (this.buffered > 0 || this.part === 1) await this.send(this.take(this.buffered));
     const known = this.etags.length === this.part - 1 && this.etags.every((e) => e !== "");
     const r = await this.link.syscall({
-      filesFinish: { id: this.id, etags: known ? this.etags : [], requestId: this.link.requestId },
+      filesFinish: { id: this.id, etags: known ? this.etags : [], requestId: this.link.requestId, asSystem: this.link.asSystem },
     });
     return fileOf(r.file);
   }
@@ -381,7 +389,9 @@ class PlatformWriter implements FileWriter {
     };
     let url = inPage();
     if (fresh || url === undefined || Date.now() >= this.expiresAt - RENEW_MS) {
-      const r = await this.link.syscall({ filesParts: { id: this.id, from: n, requestId: this.link.requestId } });
+      const r = await this.link.syscall({
+        filesParts: { id: this.id, from: n, requestId: this.link.requestId, asSystem: this.link.asSystem },
+      });
       if (!r.filesUpload) throw internal(new Error("the platform answered a parts call with something else"));
       this.page = r.filesUpload;
       this.expiresAt = Number(r.filesUpload.expiresAtMs);

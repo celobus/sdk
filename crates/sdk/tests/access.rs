@@ -106,6 +106,78 @@ fn rules_are_described_as_the_platform_reads_them() {
     assert_eq!(celobus_descriptor::validate(&parsed), vec![]);
 }
 
+pub const EDIT: Scope = Scope::new("edit");
+pub const SENSITIVE: Scope = Scope::new("sensitive").sensitive();
+
+/// `.scope(..)` adds a requirement to an operation, an action, a guard rule and a mask; nothing is written for the
+/// rules that name none.
+#[test]
+fn scopes_in_the_rules_are_described_only_where_declared() {
+    let d: serde_json::Value = serde_json::from_str(
+        &Plugin::new("notes", "1.0.0")
+            .role(MANAGER)
+            .scope(EDIT)
+            .scope(SENSITIVE)
+            .entity::<Book>()
+            .entity::<Page>()
+            .access::<Book>(Access::build(|a| {
+                a.read(MANAGER);
+            }))
+            .access::<Page>(Access::build(|a| {
+                let author = a.relation("author", Rel::column(Page::author_id));
+                a.read(author.clone() | MANAGER).scope(SENSITIVE);
+                a.create(author.clone());
+                a.update(author.clone()).scope(EDIT).scope(SENSITIVE);
+                a.delete(MANAGER).scope(EDIT);
+                a.permit(PUBLISH, MANAGER).scope(EDIT);
+                a.guard(Page::state)
+                    .to(State::Published, Grant::holds(PUBLISH))
+                    .scope(EDIT)
+                    .to_any(Role::WORKSPACE_ADMIN);
+                a.mask(Page::secret, [MANAGER]).scope(SENSITIVE);
+            }))
+            .describe_json()
+            .unwrap(),
+    )
+    .unwrap();
+    let page = &d["entities"][1]["access"];
+    assert_eq!(
+        page["scopes"],
+        json!({ "read": ["sensitive"], "update": ["edit", "sensitive"], "delete": ["edit"], "publish": ["edit"] })
+    );
+    assert_eq!(
+        page["guards"],
+        json!([{ "fields": ["state"], "rules": [
+            { "value": "published", "grant": { "holds": "publish" }, "scopes": ["edit"] },
+            { "value": null, "grant": { "role": "workspace.admin" } }] }])
+    );
+    assert_eq!(
+        page["masks"],
+        json!([{ "field": "secret", "roles": ["manager"], "scopes": ["sensitive"] }])
+    );
+    // none declared: no key
+    assert!(d["entities"][0]["access"].get("scopes").is_none());
+    let parsed = celobus_descriptor::parse(d.to_string().as_bytes()).unwrap();
+    assert_eq!(celobus_descriptor::validate(&parsed), vec![]);
+    // a scope the plugin does not declare is refused by the check
+    let undeclared = Plugin::new("notes", "1.0.0")
+        .entity::<Book>()
+        .access::<Book>(Access::build(|a| {
+            a.read(MANAGER).scope(EDIT);
+        }))
+        .role(MANAGER)
+        .describe_json()
+        .unwrap();
+    let parsed = celobus_descriptor::parse(undeclared.as_bytes()).unwrap();
+    let errors = celobus_descriptor::validate(&parsed);
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.code == "E_ACCESS_SCOPE" && e.path.ends_with("scopes.read[0]")),
+        "{errors:?}"
+    );
+}
+
 #[test]
 fn an_entity_without_rules_writes_none_and_misplaced_rules_are_errors() {
     let d: serde_json::Value = serde_json::from_str(
@@ -117,7 +189,9 @@ fn an_entity_without_rules_writes_none_and_misplaced_rules_are_errors() {
     .unwrap();
     assert!(d["entities"][0].get("access").is_none());
     let errors = Plugin::new("notes", "1.0.0")
-        .access::<Book>(Access::build(|a| a.read(Grant::public())))
+        .access::<Book>(Access::build(|a| {
+            a.read(Grant::public());
+        }))
         .bypass::<Book>([Perm::READ])
         .check();
     let codes: Vec<&str> = errors.iter().map(|e| e.code).collect();

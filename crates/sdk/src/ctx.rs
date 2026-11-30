@@ -36,7 +36,13 @@ pub(crate) const DENIALS: &[&str] = &[
 
 /// What the platform refuses an `agent_*` syscall with, and the status each code answers: an agent, a run or a group
 /// the plugin does not have is 404, a run that ended the platform's `run_ended` conflict, and so are a group that
-/// has a live run of the agent already (`agent_in_group`) or its eight live runs (`group_full`).
+/// has a live run of the agent already (`agent_in_group`) or its eight live runs (`group_full`). A caller short of one
+/// of the agent's `call_scopes` is `missing_scope`. Delegated mode adds a
+/// mode the agent does not declare (`mode_not_declared`), a start or message with no person to act for
+/// (`speaker_required`), a person who may not drive the agent (`speaker_not_allowed`) or who left the workspace
+/// (`speaker_left`), a call of a turn that has ended (`turn_ended`), a start across modes (`mode_not_supported`), a
+/// message between runs that serve different people (`mode_mismatch`), and a run with 50 waiting inputs
+/// (`run_busy`).
 pub(crate) const AGENT_REFUSALS: &[(&str, u16)] = &[
     ("unknown_agent", 404),
     ("not_found", 404),
@@ -46,6 +52,15 @@ pub(crate) const AGENT_REFUSALS: &[(&str, u16)] = &[
     ("group_full", 409),
     ("bad_request", 400),
     ("forbidden", 403),
+    ("missing_scope", 403),
+    ("mode_not_declared", 400),
+    ("speaker_required", 400),
+    ("speaker_not_allowed", 403),
+    ("speaker_left", 403),
+    ("turn_ended", 409),
+    ("mode_not_supported", 409),
+    ("mode_mismatch", 409),
+    ("run_busy", 429),
 ];
 
 /// What the platform refuses a `Db*` or `Tx*` syscall with, and the status each code answers.
@@ -104,8 +119,14 @@ fn db_refusal(error: &str, details: Option<&pb::DbErrorDetails>) -> Option<Error
 /// What the platform refuses a `notify_*` syscall with besides the db codes (`invalid`, `capability_missing`).
 pub(crate) const NOTIFY_REFUSALS: &[(&str, u16)] = &[("follow_limit", 409), ("rate_limited", 429)];
 
-/// What the platform refuses a job call with besides the db codes (`invalid`, `not_found`).
-pub(crate) const JOB_REFUSALS: &[(&str, u16)] = &[("queue_full", 429), ("payload_too_large", 413)];
+/// What the platform refuses a job call with besides the db codes (`invalid`, `not_found`): a full queue, a payload
+/// over 64 KiB, and a call whose request or run has ended or was stopped (`cancelled`, as are role-checked calls such
+/// as `ctx.connection`).
+pub(crate) const JOB_REFUSALS: &[(&str, u16)] = &[
+    ("queue_full", 429),
+    ("payload_too_large", 413),
+    ("cancelled", 503),
+];
 
 /// What the platform refuses a `files_*` call (and a `File` the plugin puts in a call, a job or a run) with besides
 /// `not_found` and `bad_request`.
@@ -131,6 +152,7 @@ fn denied(error: &str) -> Option<Error> {
         .chain(NOTIFY_REFUSALS)
         .chain(JOB_REFUSALS)
         .chain(FILE_REFUSALS)
+        .chain(crate::connections::CONNECTION_REFUSALS)
         .find(|(c, _)| *c == code)?;
     Some(Error::new(*status, *code, message))
 }
@@ -308,6 +330,9 @@ pub struct RequestInfo {
     id: u64,
     deadline: Instant,
     idempotency_key: Option<String>,
+    client_address: String,
+    url: String,
+    body_format: crate::http::BodyFormat,
 }
 
 impl RequestInfo {
@@ -316,7 +341,41 @@ impl RequestInfo {
             id,
             deadline: Instant::now() + timeout,
             idempotency_key,
+            client_address: String::new(),
+            url: String::new(),
+            body_format: crate::http::BodyFormat::Unspecified,
         }
+    }
+
+    /// With what the platform's edge saw of the request: the client's address, the public URL, the body's format.
+    pub(crate) fn with_http(
+        mut self,
+        client_address: String,
+        url: String,
+        body_format: crate::http::BodyFormat,
+    ) -> Self {
+        self.client_address = client_address;
+        self.url = url;
+        self.body_format = body_format;
+        self
+    }
+
+    /// The client's address as the platform's edge saw it; forwarding headers never reach the handler, so this is
+    /// the one to trust. `None` for a call from inside the platform and in unit tests.
+    pub fn client_address(&self) -> Option<&str> {
+        (!self.client_address.is_empty()).then_some(self.client_address.as_str())
+    }
+
+    /// The public URL the request was made to (scheme, host, path and query); `None` for a call from inside the
+    /// platform and in unit tests.
+    pub fn url(&self) -> Option<&str> {
+        (!self.url.is_empty()).then_some(self.url.as_str())
+    }
+
+    /// What the caller sent: JSON, or a form the platform turned into the request message's JSON
+    /// (`application/x-www-form-urlencoded`, or the plain parts of `multipart/form-data`).
+    pub fn body_format(&self) -> crate::http::BodyFormat {
+        self.body_format
     }
 
     /// The platform's id of the request (dependency calls carry it).
@@ -335,13 +394,37 @@ impl RequestInfo {
     }
 }
 
-/// What kind of principal calls: a person, a service account, or the system (no member).
+/// What kind of principal calls: a person, a service account, the system (no member), a person through an agent's
+/// delegated run, or the anonymous caller of a public endpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CallerKind {
     User,
     Service,
     #[default]
     System,
+    /// A person, through an agent's run in delegated mode ([`crate::AgentMode::Delegated`]): `user_id`,
+    /// `display_name`, the roles and the groups are the person's the call acts for (the speaker: who wrote the turn
+    /// the run serves), all of their roles; [`Caller::actors`] the agents it came through, the last one making it;
+    /// the scopes only those the run holds. Never taken for `User`: a check that admits people only
+    /// ([`Caller::is_person`]) refuses it.
+    Delegated,
+    /// The caller of a public endpoint ([`crate::Auth::Public`]) who sent no token: no user, roles, groups or scopes.
+    /// Never the system: its reads see only what is granted `public`, and its writes (entities, the lake, files),
+    /// jobs and workspace operations are refused (403 `forbidden`) until the handler switches to
+    /// `ctx.as_system(reason)`, which records the reason and the client's address. Calls to other plugins carry it,
+    /// and reach only their public endpoints.
+    Anonymous,
+}
+
+/// An agent a call came through (`Caller::actors`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallerActor {
+    /// The agent's account.
+    pub user_id: Id<User>,
+    /// The agent's title.
+    pub display_name: String,
+    /// `<plugin>.<name>`.
+    pub agent: String,
 }
 
 /// Who calls, resolved by the platform from the workspace's members (never by the plugin).
@@ -355,6 +438,7 @@ pub struct Caller {
     scopes: Vec<String>,
     plugin: String,
     agent_run: Option<String>,
+    actors: Vec<CallerActor>,
 }
 
 impl Caller {
@@ -366,8 +450,11 @@ impl Caller {
             };
         };
         let kind = match pb::principal::Kind::try_from(p.kind) {
+            // whatever else it carries, an anonymous caller has no user, roles, groups or scopes
+            Ok(pb::principal::Kind::Anonymous) => return Self::anonymous(plugin),
             Ok(pb::principal::Kind::Person) => CallerKind::User,
             Ok(pb::principal::Kind::Service) => CallerKind::Service,
+            Ok(pb::principal::Kind::Delegated) => CallerKind::Delegated,
             _ if p.user_id.is_empty() => CallerKind::System,
             _ => CallerKind::User,
         };
@@ -380,10 +467,33 @@ impl Caller {
             scopes: p.scopes,
             plugin: plugin.into(),
             agent_run: (!p.agent_run.is_empty()).then_some(p.agent_run),
+            actors: p
+                .actors
+                .into_iter()
+                .map(|a| CallerActor {
+                    user_id: Id::new(a.user_id),
+                    display_name: a.display_name,
+                    agent: a.agent,
+                })
+                .collect(),
         }
     }
 
-    /// A caller for unit tests of handlers: a person with this id and no roles.
+    fn anonymous(plugin: &str) -> Self {
+        Self {
+            kind: CallerKind::Anonymous,
+            plugin: plugin.into(),
+            ..Default::default()
+        }
+    }
+
+    /// The anonymous caller of a public endpoint, for unit tests of handlers.
+    pub fn test_anonymous() -> Self {
+        Self::anonymous("")
+    }
+
+    /// A caller for unit tests of handlers: a person with this id, no roles and no scopes. On the platform a person
+    /// holds every scope; give a test caller the ones a handler tests with [`Caller::with_scopes`].
     pub fn test_user(user_id: impl Into<String>) -> Self {
         Self {
             user_id: Some(Id::new(user_id.into())),
@@ -420,6 +530,47 @@ impl Caller {
         self.kind
     }
 
+    /// The caller is a person calling themselves (kind `User`): false for a service account, the system, and a person
+    /// through an agent's delegated run (`Delegated`), so a check meant for people acting in person refuses an agent
+    /// acting for them.
+    pub fn is_person(&self) -> bool {
+        self.kind == CallerKind::User
+    }
+
+    /// The caller of a public endpoint who sent no token (kind `Anonymous`): no user, roles, groups or scopes.
+    pub fn is_anonymous(&self) -> bool {
+        self.kind == CallerKind::Anonymous
+    }
+
+    /// The agents the call came through, in delegation order: the first is the agent the person (or the plugin)
+    /// started first, the last the agent making this call. In a delegated call (kind `Delegated`) `user_id` is the
+    /// person the call acts for (the speaker: who wrote the turn the run serves); in a call of a run in service mode
+    /// the last actor is the agent itself, whose account is also `user_id`. Empty for a call that does not come from
+    /// an agent's run.
+    pub fn actors(&self) -> &[CallerActor] {
+        &self.actors
+    }
+
+    /// The same caller as this person through agents' delegated runs; for tests. `agents` are `<plugin>.<name>` in
+    /// delegation order, the last one making the call (each actor's account id and title are its name). The roles
+    /// stay the person's; narrow the scopes with [`Caller::with_scopes`].
+    /// `Caller::test_user("u1").with_roles(["crm.broker"]).via_agents(["crm.assistant"]).with_scopes(["crm:read"])`.
+    pub fn via_agents<S: Into<String>>(mut self, agents: impl IntoIterator<Item = S>) -> Self {
+        self.kind = CallerKind::Delegated;
+        self.actors = agents
+            .into_iter()
+            .map(|a| {
+                let agent: String = a.into();
+                CallerActor {
+                    user_id: Id::new(agent.clone()),
+                    display_name: agent.clone(),
+                    agent,
+                }
+            })
+            .collect();
+        self
+    }
+
     pub fn display_name(&self) -> &str {
         &self.display_name
     }
@@ -442,7 +593,8 @@ impl Caller {
         &self.roles
     }
 
-    /// Holds the role: one of this plugin's (`MANAGER` → `<plugin>.manager`) or `Role::WORKSPACE_*`.
+    /// Holds the role: one of this plugin's (`MANAGER` → `<plugin>.manager`) or `Role::WORKSPACE_*`. Through an
+    /// agent's delegated run, a role of the person the call acts for.
     pub fn has(&self, role: &Role) -> bool {
         let full = role.full_name(&self.plugin);
         self.roles.contains(&full)
@@ -452,11 +604,13 @@ impl Caller {
         &self.groups
     }
 
-    /// The token's scopes for this plugin, `<plugin>:<scope>`.
+    /// The caller's scopes for this plugin, `<plugin>:<scope>`: a person holds every scope, a service account its
+    /// token's, a call from an agent's run (either mode) only those both the run's caller and the agent hold.
     pub fn scopes(&self) -> &[String] {
         &self.scopes
     }
 
+    /// Holds the scope: one of this plugin's (`PROPOSE` → `<plugin>:propose`).
     pub fn has_scope(&self, scope: &Scope) -> bool {
         let full = scope.full_name(&self.plugin);
         self.scopes.contains(&full)
@@ -563,7 +717,8 @@ impl Ctx {
     /// The same context with the system's rights on the plugin's own entities: its repository calls (and the
     /// transactions it begins) bypass the access rules within the scope the plugin declares for `authz:bypass`
     /// (`plugin.bypass::<E>([..])`; outside it, 403 `capability_missing`), read masked columns, and are recorded in
-    /// the workspace's audit with the caller, the request and `reason`.
+    /// the workspace's audit with the caller, the request and `reason`. Its `agents().run`/`send` act as the plugin
+    /// itself, on its own agents (`RunOptions::on_behalf_of`).
     pub fn as_system(&self, reason: &str) -> Self {
         Self {
             inner: self.inner.clone(),
@@ -791,6 +946,11 @@ impl Ctx {
     /// The runs of this plugin's agents: start one, read it and its events, write to it, stop it.
     pub fn agents(&self) -> crate::agents::Agents<'_> {
         crate::agents::Agents::new(self)
+    }
+
+    /// Workspace operations done as this request's caller (`crate::workspace`): invitations, groups, role grants.
+    pub fn workspace(&self) -> crate::workspace::Workspace<'_> {
+        crate::workspace::Workspace::new(self)
     }
 
     /// A syscall of this request's session.

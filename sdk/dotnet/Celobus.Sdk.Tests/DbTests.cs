@@ -29,13 +29,13 @@ public class DbTests
     [Fact]
     public async Task CreatesReadsAndKeepsTheSystemColumns()
     {
-        var cell = new FakeSyscalls(call => call.CallCase switch
+        var platform = new FakeSyscalls(call => call.CallCase switch
         {
             Syscall.CallOneofCase.DbCreate => Rows(Stored(1, "a", 1)),
             Syscall.CallOneofCase.DbGet when call.DbGet.Id == "1" => Rows(Stored(1, "a", 1)),
             _ => new SyscallResult { Error = "not_found: no memo 9" },
         });
-        var db = Context(cell).Db<Memo>();
+        var db = Context(platform).Db<Memo>();
         var row = await db.Create(new Memo(default, "a", null));
         Assert.Equal((1L, "a", 1L), (row.Value.Id.ToInt64(), row.Value.Title, row.Version));
         Assert.Equal(new DateTimeOffset(2026, 11, 12, 10, 0, 0, TimeSpan.Zero), row.CreatedAt);
@@ -45,7 +45,7 @@ public class DbTests
         var missing = await Assert.ThrowsAsync<PluginError>(() => db.Get(new Id<Memo>(9)));
         Assert.Equal((404, "not_found"), (missing.Status, missing.Code));
 
-        var create = cell.Calls[0].DbCreate;
+        var create = platform.Calls[0].DbCreate;
         Assert.Equal((77UL, 0UL, "memo"), (create.RequestId, create.Tx, create.Entity));
         Assert.Equal("""{"id":"0","title":"a"}""", create.Rows[0].ToStringUtf8());
     }
@@ -53,7 +53,7 @@ public class DbTests
     [Fact]
     public async Task FindsWithFiltersOrdersAndPages()
     {
-        var cell = new FakeSyscalls(call => call.CallCase switch
+        var platform = new FakeSyscalls(call => call.CallCase switch
         {
             Syscall.CallOneofCase.DbFind when call.DbFind.All => Rows(Stored(1, "a", 1), Stored(2, "b", 1)),
             Syscall.CallOneofCase.DbFind => new SyscallResult
@@ -63,7 +63,7 @@ public class DbTests
             Syscall.CallOneofCase.DbCount => new SyscallResult { DbCount = new DbCountResult { Count = 3 } },
             _ => new SyscallResult { Error = "invalid: no" },
         });
-        var db = Context(cell).Db<Memo>();
+        var db = Context(platform).Db<Memo>();
         var page = await db.Find(Filter<Memo>.Eq(m => m.Title, "a") & !Filter<Memo>.IsNull(m => m.Body))
             .OrderByDescending(m => m.Title)
             .OrderBy(SystemColumn.CreatedAt)
@@ -77,21 +77,21 @@ public class DbTests
         Assert.Equal(3, await db.Count());
         Assert.True(await db.Exists(Filter<Memo>.Ne(m => m.Title, "z")));
 
-        var find = cell.Calls[0].DbFind;
+        var find = platform.Calls[0].DbFind;
         Assert.Equal((10U, true, false), (find.Limit, find.WithDeleted, find.All));
         Assert.Equal([("title", true), ("created_at", false)], find.Order.Select(o => (o.Field, o.Desc)).ToArray());
         var and = find.Filter.And.Items;
         Assert.Equal(("title", DbCondition.Types.Op.Eq, "a"), (and[0].Condition.Field, and[0].Condition.Op, and[0].Condition.Values[0].StringValue));
         Assert.Equal(("body", DbCondition.Types.Op.IsNull), (and[1].Not.Condition.Field, and[1].Not.Condition.Op));
-        Assert.True(cell.Calls[1].DbFind.All);
-        Assert.Equal(2, cell.Calls[1].DbFind.Filter.Condition.Values.Count);
-        Assert.Equal(1U, cell.Calls[3].DbFind.Limit);
+        Assert.True(platform.Calls[1].DbFind.All);
+        Assert.Equal(2, platform.Calls[1].DbFind.Filter.Condition.Values.Count);
+        Assert.Equal(1U, platform.Calls[3].DbFind.Limit);
     }
 
     [Fact]
     public async Task UpdatesDeletesAndTheirRefusals()
     {
-        var cell = new FakeSyscalls(call => call.CallCase switch
+        var platform = new FakeSyscalls(call => call.CallCase switch
         {
             Syscall.CallOneofCase.DbUpdate when call.DbUpdate.ExpectedVersion == 1 => new SyscallResult
             {
@@ -108,7 +108,7 @@ public class DbTests
             Syscall.CallOneofCase.DbRestore => Rows(Stored(1, "b", 4)),
             _ => new SyscallResult { Error = "query_rows_limit: more than 1000 rows" },
         });
-        var db = Context(cell).Db<Memo>();
+        var db = Context(platform).Db<Memo>();
         var patch = Patch<Memo>.Set(m => m.Title, "b").Clear(m => m.Body);
         var row = await db.Update(new Id<Memo>(1), patch).ExpectVersion(2);
         Assert.Equal(3L, row.Version);
@@ -121,22 +121,22 @@ public class DbTests
         var limit = await Assert.ThrowsAsync<PluginError>(() => db.All());
         Assert.Equal((422, "query_rows_limit"), (limit.Status, limit.Code));
 
-        var update = cell.Calls[0].DbUpdate;
+        var update = platform.Calls[0].DbUpdate;
         Assert.Equal(("1", 2L), (update.Id, update.ExpectedVersion));
         Assert.Equal("""{"title":"b","body":null}""", update.Patch.ToStringUtf8());
-        Assert.True(cell.Calls[3].DbDelete.Force);
+        Assert.True(platform.Calls[3].DbDelete.Force);
     }
 
     [Fact]
     public async Task TransactionsCarryTheirIdAndEndAsTheirBlockDoes()
     {
-        var cell = new FakeSyscalls(call => call.CallCase switch
+        var platform = new FakeSyscalls(call => call.CallCase switch
         {
             Syscall.CallOneofCase.TxBegin => new SyscallResult { TxBegun = new TxBegun { Tx = call.TxBegin.Tx == 0 ? 5UL : 6UL } },
             Syscall.CallOneofCase.DbCreate => Rows(Stored(1, "a", 1)),
             _ => new SyscallResult { Ok = new Empty() },
         });
-        var ctx = Context(cell);
+        var ctx = Context(platform);
         var made = await ctx.Transaction(async tx =>
         {
             await tx.Db<Memo>().Create(new Memo(default, "a", null));
@@ -153,7 +153,7 @@ public class DbTests
             _ => throw PluginError.Invalid("nope"),
             new TxOptions { Isolation = TxIsolation.Serializable, ReadOnly = true }));
 
-        var seen = cell.Calls.Select(c => c.CallCase switch
+        var seen = platform.Calls.Select(c => c.CallCase switch
         {
             Syscall.CallOneofCase.TxBegin => $"begin {c.TxBegin.Tx} {c.TxBegin.Isolation} {c.TxBegin.ReadOnly}",
             Syscall.CallOneofCase.TxCommit => $"commit {c.TxCommit.Tx}",
@@ -165,6 +165,6 @@ public class DbTests
             ["begin 0 ReadCommitted False", "create 5", "begin 5 ReadCommitted False", "create 6", "rollback 6", "commit 5",
              "begin 0 Serializable True", "rollback 5"],
             seen);
-        Assert.Equal(77UL, cell.Calls[0].TxBegin.RequestId);
+        Assert.Equal(77UL, platform.Calls[0].TxBegin.RequestId);
     }
 }

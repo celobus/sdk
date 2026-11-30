@@ -4,9 +4,9 @@ use std::collections::HashSet;
 
 use crate::{
     AGENT_ENGINES, CAPABILITIES, Descriptor, Entity, Error, Field, FieldType, IMPLICIT_SCOPES,
-    MAX_ACCEPT, MAX_FILE_SIZE, MAX_NOTIFICATION_KINDS, MAX_SEARCHABLE, RESERVED_NOTIFICATION_KINDS,
-    RESERVED_NOTIFICATION_PREFIX, SEARCH_LANGUAGES, SYSTEM_COLUMNS, accept_pattern_ok,
-    key_field_type,
+    MAX_ACCEPT, MAX_FILE_SIZE, MAX_NOTIFICATION_KINDS, MAX_SEARCHABLE, RAW_METHODS,
+    RESERVED_NOTIFICATION_KINDS, RESERVED_NOTIFICATION_PREFIX, SEARCH_LANGUAGES, SYSTEM_COLUMNS,
+    accept_pattern_ok, key_field_type,
 };
 
 /// The longest endpoint timeout (600 s).
@@ -14,6 +14,32 @@ pub const MAX_TIMEOUT_MS: u64 = 600_000;
 
 /// The shortest and the longest time an agent's declaration may give its runs (one minute, six hours).
 pub const AGENT_TIMEOUT_S: std::ops::RangeInclusive<u32> = 60..=6 * 3600;
+
+/// The workspace operations a plugin may declare in `workspace_operations` (and do as its callers): the workspace, its
+/// members, invitations, groups and access. Any other operation of the workspace API is not a plugin's to do.
+pub const WORKSPACE_OPERATIONS: &[&str] = &[
+    "workspace_show",
+    "members_list",
+    "members_set_role",
+    "members_remove",
+    "members_reinstate",
+    "members_access",
+    "invitations_create",
+    "invitations_list",
+    "invitations_resend",
+    "invitations_revoke",
+    "groups_list",
+    "groups_create",
+    "groups_rename",
+    "groups_delete",
+    "groups_add_member",
+    "groups_remove_member",
+    "access_list",
+    "access_list_roles",
+    "access_list_grants",
+    "access_grant",
+    "access_revoke",
+];
 
 /// Every problem of the descriptor (empty when it is valid).
 pub fn validate(d: &Descriptor) -> Vec<Error> {
@@ -178,7 +204,88 @@ impl V {
         self.errors.push(e);
     }
 
+    /// `code` for a role list at `path` (a connection's `roles`, an agent's `callers`, a job's `roles`): at most
+    /// 32 entries, each a role of the plugin by its bare name or a base role, once.
+    fn role_refs(&mut self, d: &Descriptor, roles: &[String], path: &str, code: &'static str) {
+        const HELP: &str = "a role of this plugin by its name, or workspace.owner, workspace.admin, workspace.member, each once";
+        if roles.len() > celobus_manifest::MAX_ROLE_REFS {
+            self.push(
+                Error::new(
+                    code,
+                    path,
+                    format!(
+                        "{} roles; a list holds at most {}",
+                        roles.len(),
+                        celobus_manifest::MAX_ROLE_REFS
+                    ),
+                )
+                .help(HELP),
+            );
+        }
+        for (j, r) in roles.iter().enumerate() {
+            if let Some(why) = celobus_manifest::role_ref_error(roles, j, |x| {
+                d.roles.iter().any(|dr| dr.name == x)
+            }) {
+                self.push(
+                    Error::new(code, format!("{path}[{j}]"), format!("role {r:?} {why}"))
+                        .help(HELP),
+                );
+            }
+        }
+    }
+
+    /// An agent's `scopes` (`E_AGENT_SCOPES`) and `call_scopes` (`E_AGENT_CALL_SCOPES`). Whether a dependency
+    /// declares a scope it names is checked against the dependency's contract in the lock
+    /// ([`crate::lock::agent_dependency_scopes`]).
+    fn agent_scopes(&mut self, d: &Descriptor, a: &crate::Agent, p: &str) {
+        let own = |s: &str| d.scopes.iter().any(|x| x.name == s) || IMPLICIT_SCOPES.contains(&s);
+        let dependency = |plugin: &str| d.dependencies.iter().any(|x| x.plugin == plugin);
+        if a.scopes.len() > celobus_manifest::MAX_AGENT_SCOPES {
+            self.push(
+                Error::new(
+                    "E_AGENT_SCOPES",
+                    format!("{p}.scopes"),
+                    format!(
+                        "an agent declares at most {} scopes, and {} declares {}",
+                        celobus_manifest::MAX_AGENT_SCOPES,
+                        a.name,
+                        a.scopes.len()
+                    ),
+                )
+                .help("scopes are coarse capabilities (read, write, set up): name the few its runs need"),
+            );
+        }
+        for (j, s) in a.scopes.iter().enumerate() {
+            if let Some(why) = celobus_manifest::agent_scope_error(&a.scopes, j, own, dependency) {
+                self.push(
+                    Error::new("E_AGENT_SCOPES", format!("{p}.scopes[{j}]"), format!("{s:?} {why}"))
+                        .help("a scope of this plugin by its bare name (read, write or a declared scope), or a dependency's as <dependency>:<scope>, each once"),
+                );
+            }
+        }
+        if a.scopes.is_empty() && a.modes.iter().any(|m| m == "delegated") {
+            self.push(
+                Error::new(
+                    "E_AGENT_SCOPES",
+                    format!("{p}.scopes"),
+                    format!("{} acts in delegated mode and declares no scopes", a.name),
+                )
+                .help("a delegated agent names the scopes its runs may use (read, a declared scope, <dependency>:<scope>): a run never holds more"),
+            );
+        }
+        for (j, s) in a.call_scopes.iter().enumerate() {
+            if let Some(why) = celobus_manifest::call_scope_error(&a.call_scopes, j, own) {
+                self.push(
+                    Error::new("E_AGENT_CALL_SCOPES", format!("{p}.call_scopes[{j}]"), format!("{s:?} {why}"))
+                        .help("a scope of this plugin by its bare name (read, write or a declared scope), each once"),
+                );
+            }
+        }
+    }
+
     fn identity(&mut self, d: &Descriptor) {
+        // the manifest's own rules for the connections an agent uses and the plugin reads
+        let manifest = crate::to_manifest(d);
         let mut seen = HashSet::new();
         for (i, r) in d.roles.iter().enumerate() {
             let p = format!("roles[{}]", at(&r.name, i));
@@ -281,34 +388,7 @@ impl V {
                     );
                 }
             }
-            for (j, x) in a.delegates.iter().enumerate() {
-                let why = match x.split_once('.') {
-                    _ if a.delegates[..j].contains(x) => Some("is listed twice"),
-                    None if *x == a.name => Some("is the agent itself"),
-                    None if !d.agents.iter().any(|b| &b.name == x) => {
-                        Some("is not an agent of this plugin")
-                    }
-                    Some((plugin, name))
-                        if !snake_ok(name) || !celobus_manifest::plugin_name_shape_ok(plugin) =>
-                    {
-                        Some("is not <dependency>.<agent>")
-                    }
-                    Some((plugin, _)) if !d.dependencies.iter().any(|dep| dep.plugin == plugin) => {
-                        Some("names a plugin that is not a dependency")
-                    }
-                    _ => None,
-                };
-                if let Some(why) = why {
-                    self.push(
-                        Error::new(
-                            "E_AGENT_DELEGATE",
-                            format!("{p}.delegates[{j}]"),
-                            format!("{x:?} {why}"),
-                        )
-                        .help("an agent of this plugin by its name, or <dependency>.<agent> of a plugin in dependencies, each once"),
-                    );
-                }
-            }
+            self.agent_scopes(d, a, &p);
             if !a.connection.is_empty() {
                 let why = match a.connection.split_once('.') {
                     None => match d.connections.iter().find(|c| c.name == a.connection) {
@@ -338,6 +418,7 @@ impl V {
                     );
                 }
             }
+            self.role_refs(d, &a.callers, &format!("{p}.callers"), "E_AGENT_CALLERS");
             if !a.icon.is_empty() && !crate::agent_files::skill_name_ok(&a.icon) {
                 self.push(
                     Error::new(
@@ -390,6 +471,21 @@ impl V {
                     );
                 }
             }
+            for (j, m) in a.modes.iter().enumerate() {
+                let why = if !celobus_manifest::AGENT_MODES.contains(&m.as_str()) {
+                    Some("is not a mode")
+                } else if a.modes[..j].contains(m) {
+                    Some("is listed twice")
+                } else {
+                    None
+                };
+                if let Some(why) = why {
+                    self.push(
+                        Error::new("E_AGENT_MODE_UNKNOWN", format!("{p}.modes[{j}]"), format!("{m:?} {why}"))
+                            .help("service (the agent acts as its own account, with its roles) and/or delegated (it acts for the person who wrote each turn, with their roles), each once; its scopes narrow both"),
+                    );
+                }
+            }
             if !a.topic.is_empty() && !d.topics.iter().any(|t| t.name == a.topic) {
                 self.push(
                     Error::new(
@@ -426,8 +522,55 @@ impl V {
                         format!("{p}.kind"),
                         format!("there is no connection kind {:?}", c.kind),
                     )
-                    .help("llm (a language model provider for agents), stt (speech recognition for dictation) or maps (a basemap provider for maps)"),
+                    .help("llm (a language model provider for agents), stt (speech recognition for dictation), maps (a basemap provider for maps) or api (an outside API)"),
                 );
+            }
+            if !c.base_url.is_empty()
+                && (c.kind != "api" || !celobus_manifest::http_url_ok(&c.base_url))
+            {
+                self.push(
+                    Error::new(
+                        "E_CONNECTION_BASE_URL",
+                        format!("{p}.base_url"),
+                        format!("{:?} is not the URL of an api connection", c.base_url),
+                    )
+                    .help("only an api connection has one: an http(s) URL without a query, such as https://api.github.com"),
+                );
+            }
+            if let Some(o) = &c.oauth {
+                let why = if c.kind != "api" {
+                    Err("only an api connection declares oauth".to_string())
+                } else {
+                    celobus_manifest::oauth_check(o)
+                };
+                if let Err(why) = why {
+                    self.push(
+                        Error::new("E_CONNECTION_OAUTH", format!("{p}.oauth"), why).help(
+                            "a grant (authorization_code, device_code or client_credentials), each scope once, an audience without spaces",
+                        ),
+                    );
+                }
+            }
+            if c.kind == "api" && c.roles.is_empty() {
+                self.push(
+                    Error::new(
+                        "E_CONNECTION_ROLES",
+                        format!("{p}.roles"),
+                        "an api connection names the roles that may use it",
+                    )
+                    .help("list the roles whose holders may use its credentials: a role of this plugin, or workspace.owner, workspace.admin, workspace.member"),
+                );
+            } else if c.kind != "api" && !c.roles.is_empty() {
+                self.push(
+                    Error::new(
+                        "E_CONNECTION_ROLES",
+                        format!("{p}.roles"),
+                        "only an api connection takes roles",
+                    )
+                    .help("drop the roles: the platform itself uses a connection of this kind"),
+                );
+            } else {
+                self.role_refs(d, &c.roles, &format!("{p}.roles"), "E_CONNECTION_ROLES");
             }
             if c.title.chars().count() > 80 || c.description.chars().count() > 500 {
                 self.push(
@@ -437,6 +580,34 @@ impl V {
                         "a connection's title is at most 80 characters, its description 500",
                     )
                     .help("shorten the title or the description"),
+                );
+            }
+        }
+        for (i, u) in d.uses_connections.iter().enumerate() {
+            let why = if d.uses_connections[..i].contains(u) {
+                Some("is listed twice")
+            } else {
+                manifest.api_connection_ok(u, false).err()
+            };
+            if let Some(why) = why {
+                self.push(
+                    Error::new("E_USES_CONNECTION", format!("uses_connections[{i}]"), format!("{u:?} {why}"))
+                        .help("<dependency>.<connection> of an api connection of a plugin in dependencies, each once"),
+                );
+            }
+        }
+        for (i, o) in d.workspace_operations.iter().enumerate() {
+            let why = if !WORKSPACE_OPERATIONS.contains(&o.as_str()) {
+                Some("is not a workspace operation a plugin may do")
+            } else if d.workspace_operations[..i].contains(o) {
+                Some("is listed twice")
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                self.push(
+                    Error::new("E_WORKSPACE_OPERATION_UNKNOWN", format!("workspace_operations[{i}]"), format!("{o:?} {why}"))
+                        .help("an operation on the workspace's members, invitations, groups or access, each once: invitations_create, groups_add_member, access_grant, …"),
                 );
             }
         }
@@ -657,6 +828,7 @@ impl V {
                     .help("make the field optional, or start the job by enqueueing it instead of a schedule"),
                 );
             }
+            self.role_refs(d, &j.roles, &format!("{p}.roles"), "E_JOB_ROLES");
             if let Some(r) = &j.retry {
                 if r.retries > crate::JOB_MAX_RETRIES {
                     self.push(Error::new(
@@ -1563,7 +1735,22 @@ impl V {
                 ));
             }
             for (what, name) in [("input", &e.input), ("output", &e.output)] {
-                if !t.messages.contains(name) {
+                if e.raw {
+                    // a raw endpoint takes the HTTP request and answers an HTTP response
+                    if !name.is_empty() {
+                        self.push(
+                            Error::new(
+                                "E_ENDPOINT_RAW_SHAPE",
+                                format!("{p}.{what}"),
+                                format!(
+                                    "a raw endpoint has no {what} message, and {:?} names one",
+                                    name
+                                ),
+                            )
+                            .help("leave input and output empty, or make it a typed endpoint"),
+                        );
+                    }
+                } else if !t.messages.contains(name) {
                     self.push(
                         Error::new(
                             "E_ENDPOINT_MESSAGE",
@@ -1609,6 +1796,7 @@ impl V {
                     .help("keep one scope (the default is write)"),
                 );
             }
+            self.endpoint_shape(d, e, &p);
             if let Some(ms) = e.timeout_ms
                 && !(1..=MAX_TIMEOUT_MS).contains(&ms)
             {
@@ -1623,6 +1811,92 @@ impl V {
             }
         }
     }
+}
+
+impl V {
+    /// `E_ENDPOINT_RAW_SHAPE` for a raw endpoint's methods and what it may not be, `E_ENDPOINT_PUBLIC_ACCESS` and
+    /// `E_ENDPOINT_PUBLIC_FILES` for a public one.
+    fn endpoint_shape(&mut self, d: &Descriptor, e: &crate::Endpoint, p: &str) {
+        if e.raw {
+            let mut seen = HashSet::new();
+            for (j, m) in e.methods.iter().enumerate() {
+                if !RAW_METHODS.contains(&m.as_str()) || !seen.insert(m.as_str()) {
+                    self.push(
+                        Error::new(
+                            "E_ENDPOINT_RAW_SHAPE",
+                            format!("{p}.methods[{j}]"),
+                            format!("{m:?} is not an HTTP method a raw endpoint takes, or is listed twice"),
+                        )
+                        .help("upper case, once each: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS"),
+                    );
+                }
+            }
+            if e.ui {
+                self.push(
+                    Error::new(
+                        "E_ENDPOINT_RAW_SHAPE",
+                        format!("{p}.ui"),
+                        "a raw endpoint is not called from screens",
+                    )
+                    .help("screens call typed endpoints; drop ui, or make it a typed endpoint"),
+                );
+            }
+        } else if !e.methods.is_empty() {
+            self.push(
+                Error::new(
+                    "E_ENDPOINT_RAW_SHAPE",
+                    format!("{p}.methods"),
+                    "only a raw endpoint names its HTTP methods; a typed endpoint takes POST",
+                )
+                .help("drop methods, or make it a raw endpoint"),
+            );
+        }
+        if !e.is_public() {
+            return;
+        }
+        for (what, list) in [("roles", &e.roles), ("scopes", &e.scopes)] {
+            if !list.is_empty() {
+                self.push(
+                    Error::new(
+                        "E_ENDPOINT_PUBLIC_ACCESS",
+                        format!("{p}.{what}"),
+                        format!(
+                            "a public endpoint declares no {what}, and it names {}",
+                            list.join(", ")
+                        ),
+                    )
+                    .help("anyone may call a public endpoint: drop its roles and scopes, or make it user"),
+                );
+            }
+        }
+        if !e.raw
+            && message_fields(d, &e.input)
+                .is_some_and(|fs| fs.iter().any(|f| holds_file(d, f, &mut vec![])))
+        {
+            self.push(
+                Error::new(
+                    "E_ENDPOINT_PUBLIC_FILES",
+                    format!("{p}.input"),
+                    format!("{} holds files: a public endpoint takes no uploads", e.input),
+                )
+                .help("take the fields without the file and ask for it later, or read the bytes in a raw endpoint"),
+            );
+        }
+    }
+}
+
+/// The fields of a message by its name: a declared message, or an entity's row message.
+fn message_fields<'a>(d: &'a Descriptor, name: &str) -> Option<&'a [Field]> {
+    d.messages
+        .iter()
+        .find(|m| m.name == name)
+        .map(|m| m.fields.as_slice())
+        .or_else(|| {
+            d.entities
+                .iter()
+                .find(|e| e.message == name)
+                .map(|e| e.fields.as_slice())
+        })
 }
 
 /// Whether a field holds files: a `file` field, or a message with one at any depth.

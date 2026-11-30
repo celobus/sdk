@@ -154,6 +154,17 @@ test("an append carries its key, and a run's default one", async () => {
   assert.deepEqual([seen.at(-1).lakeWrite.mode, seen.at(-1).lakeWrite.key], ["MERGE", ""]);
 });
 
+test("a system context's write carries its reason on the wire", async () => {
+  const { celldDefinition } = await import("../dist/serve.js");
+  const session = celldDefinition().service.Session;
+  const encoded = (call) => session.requestDeserialize(session.requestSerialize({ syscall: { id: "1", ...call } })).syscall;
+  const { ctx, seen } = lakeCtx();
+  const row = { day: "2026-01-01", sku: "a", onHand: Decimal.from("1.5") };
+  await ctx.lake().table(stock).append([row], { key: "k1" });
+  await ctx.asSystem("payment webhook").lake().table(stock).append([row], { key: "k2" });
+  assert.deepEqual(seen.map((c) => encoded(c).lakeWrite.asSystem), ["", "payment webhook"]);
+});
+
 test("a lake query reads lake tables by name, on the lake", async () => {
   const { ctx, seen } = lakeCtx();
   const rows = await ctx.lake().query(stock).where(stock.f.sku.eq("a")).all();

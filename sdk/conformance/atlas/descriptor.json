@@ -1,0 +1,1970 @@
+{
+  "agents": [
+    {
+      "call_scopes": [
+        "propose"
+      ],
+      "callers": [
+        "workspace.member"
+      ],
+      "description": "Answers in a session with the rights of whoever wrote.",
+      "icon": "sparkles",
+      "modes": [
+        "delegated"
+      ],
+      "name": "assistant",
+      "roles": [],
+      "scopes": [
+        "read",
+        "propose",
+        "crm:read"
+      ],
+      "session": true,
+      "title": "Assistant"
+    }
+  ],
+  "capabilities": [],
+  "connections": [
+    {
+      "description": "The basemap of the deals.",
+      "kind": "maps",
+      "name": "maps",
+      "title": "Maps"
+    }
+  ],
+  "contract": 2,
+  "dependencies": [
+    {
+      "calls": [
+        "UpdateLead"
+      ],
+      "plugin": "crm"
+    }
+  ],
+  "description": "The SDK conformance plugin of time travel and maps.",
+  "endpoints": [
+    {
+      "auth": "user",
+      "description": "The quarters, oldest first.",
+      "idempotency": "off",
+      "input": "QuartersRequest",
+      "name": "Quarters",
+      "output": "QuartersResponse",
+      "read_only": true,
+      "roles": [],
+      "scopes": [
+        "read"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "The deals of a quarter.",
+      "idempotency": "off",
+      "input": "DealsRequest",
+      "name": "Deals",
+      "output": "DealsResponse",
+      "read_only": true,
+      "roles": [],
+      "scopes": [
+        "read"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "The revenue of a quarter by day.",
+      "idempotency": "off",
+      "input": "DaysRequest",
+      "name": "Days",
+      "output": "DaysResponse",
+      "read_only": true,
+      "roles": [],
+      "scopes": [
+        "read"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "The caller's sessions, newest first.",
+      "idempotency": "off",
+      "input": "SessionsRequest",
+      "name": "Sessions",
+      "output": "SessionsResponse",
+      "read_only": true,
+      "roles": [],
+      "scopes": [
+        "read"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "A session's head, members and agents.",
+      "idempotency": "off",
+      "input": "SessionRequest",
+      "name": "Session",
+      "output": "SessionView",
+      "read_only": true,
+      "roles": [],
+      "scopes": [
+        "read"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "Posts a message to a session.",
+      "idempotency": "off",
+      "input": "PostRequest",
+      "name": "Post",
+      "output": "Posted",
+      "roles": [],
+      "scopes": [
+        "write"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "Copies an offer to the CRM as a lead.",
+      "idempotency": "off",
+      "input": "ForwardRequest",
+      "name": "Forward",
+      "output": "Forwarded",
+      "roles": [],
+      "scopes": [
+        "propose"
+      ],
+      "timeout_ms": 30000
+    }
+  ],
+  "entities": [
+    {
+      "access": {
+        "admin": true,
+        "create": {
+          "any": [
+            {
+              "rel": "owner"
+            },
+            {
+              "role": "manager"
+            }
+          ]
+        },
+        "delete": null,
+        "export": [],
+        "guards": [
+          {
+            "fields": [
+              "stage"
+            ],
+            "rules": [
+              {
+                "grant": {
+                  "role": "manager"
+                },
+                "scopes": [
+                  "propose"
+                ],
+                "value": "won"
+              }
+            ]
+          }
+        ],
+        "masks": [
+          {
+            "field": "commission",
+            "roles": [
+              "manager"
+            ],
+            "scopes": [
+              "sensitive"
+            ]
+          }
+        ],
+        "permits": [],
+        "read": {
+          "any": [
+            {
+              "rel": "owner"
+            },
+            {
+              "role": "manager"
+            }
+          ]
+        },
+        "relations": [
+          {
+            "field": "owner_id",
+            "kind": "column",
+            "name": "owner"
+          }
+        ],
+        "scopes": {
+          "update": [
+            "propose"
+          ]
+        },
+        "update": {
+          "any": [
+            {
+              "rel": "owner"
+            },
+            {
+              "role": "manager"
+            }
+          ]
+        }
+      },
+      "append_only": false,
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:atlas.offer"
+        },
+        {
+          "description": "",
+          "name": "owner_id",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:platform.user"
+        },
+        {
+          "description": "",
+          "name": "name",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "stage",
+          "number": 4,
+          "optional": false,
+          "repeated": false,
+          "type": "enum:OfferStage"
+        },
+        {
+          "description": "",
+          "name": "commission",
+          "number": 5,
+          "optional": true,
+          "repeated": false,
+          "type": "decimal"
+        }
+      ],
+      "key": "uuid",
+      "label": "name",
+      "message": "Offer",
+      "name": "offer",
+      "soft_delete": false,
+      "version": false
+    }
+  ],
+  "enums": [
+    {
+      "name": "OfferStage",
+      "values": [
+        "open",
+        "won",
+        "lost"
+      ]
+    }
+  ],
+  "id": "atlas",
+  "messages": [
+    {
+      "description": "",
+      "fields": [],
+      "kind": "message",
+      "name": "QuartersRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "quarters",
+          "number": 1,
+          "optional": false,
+          "repeated": true,
+          "type": "message:Quarter"
+        }
+      ],
+      "kind": "message",
+      "name": "QuartersResponse"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "key",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "label",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "ends",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "total",
+          "number": 4,
+          "optional": false,
+          "repeated": false,
+          "type": "decimal"
+        },
+        {
+          "description": "",
+          "name": "running",
+          "number": 5,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        }
+      ],
+      "kind": "message",
+      "name": "Quarter"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "quarter",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "window",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "int32"
+        },
+        {
+          "description": "",
+          "name": "area",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "upto",
+          "number": 4,
+          "optional": false,
+          "repeated": false,
+          "type": "int32"
+        }
+      ],
+      "kind": "message",
+      "name": "DealsRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "deals",
+          "number": 1,
+          "optional": false,
+          "repeated": true,
+          "type": "message:Deal"
+        }
+      ],
+      "kind": "message",
+      "name": "DealsResponse"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "name",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "lat",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "double"
+        },
+        {
+          "description": "",
+          "name": "lon",
+          "number": 4,
+          "optional": false,
+          "repeated": false,
+          "type": "double"
+        },
+        {
+          "description": "",
+          "name": "to_lat",
+          "number": 5,
+          "optional": false,
+          "repeated": false,
+          "type": "double"
+        },
+        {
+          "description": "",
+          "name": "to_lon",
+          "number": 6,
+          "optional": false,
+          "repeated": false,
+          "type": "double"
+        },
+        {
+          "description": "",
+          "name": "price",
+          "number": 7,
+          "optional": false,
+          "repeated": false,
+          "type": "decimal"
+        },
+        {
+          "description": "",
+          "name": "outline",
+          "number": 8,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "ours",
+          "number": 9,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        },
+        {
+          "description": "",
+          "name": "group",
+          "number": 10,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "stage",
+          "number": 11,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "flag",
+          "number": 12,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        },
+        {
+          "description": "",
+          "name": "frame",
+          "number": 13,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "state",
+          "number": 14,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "Deal"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "quarter",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "upto",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "int32"
+        }
+      ],
+      "kind": "message",
+      "name": "DaysRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "days",
+          "number": 1,
+          "optional": false,
+          "repeated": true,
+          "type": "message:DaySales"
+        },
+        {
+          "description": "",
+          "name": "total",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "decimal"
+        }
+      ],
+      "kind": "message",
+      "name": "DaysResponse"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "day",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "date"
+        },
+        {
+          "description": "",
+          "name": "total",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "decimal"
+        }
+      ],
+      "kind": "message",
+      "name": "DaySales"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "q",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "page_token",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "page_size",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "int32"
+        }
+      ],
+      "kind": "message",
+      "name": "SessionsRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "sessions",
+          "number": 1,
+          "optional": false,
+          "repeated": true,
+          "type": "message:Session"
+        },
+        {
+          "description": "",
+          "name": "next_page_token",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "SessionsResponse"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "title",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "line",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "when",
+          "number": 4,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "icon",
+          "number": 5,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "engine",
+          "number": 6,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "section",
+          "number": 7,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "Session"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "SessionRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "title",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "icon",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "engine",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "members",
+          "number": 4,
+          "optional": false,
+          "repeated": true,
+          "type": "message:Member"
+        },
+        {
+          "description": "",
+          "name": "agents",
+          "number": 5,
+          "optional": false,
+          "repeated": true,
+          "type": "message:Member"
+        },
+        {
+          "description": "",
+          "name": "rights",
+          "number": 6,
+          "optional": false,
+          "repeated": true,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "SessionView"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "name",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "title",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "avatar",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "icon",
+          "number": 4,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "engine",
+          "number": 5,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "Member"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "to",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "text",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "PostRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "ok",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        }
+      ],
+      "kind": "message",
+      "name": "Posted"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "ForwardRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "ok",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        }
+      ],
+      "kind": "message",
+      "name": "Forwarded"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:atlas.offer"
+        },
+        {
+          "description": "",
+          "name": "owner_id",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:platform.user"
+        },
+        {
+          "description": "",
+          "name": "name",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "stage",
+          "number": 4,
+          "optional": false,
+          "repeated": false,
+          "type": "enum:OfferStage"
+        },
+        {
+          "description": "",
+          "name": "commission",
+          "number": 5,
+          "optional": true,
+          "repeated": false,
+          "type": "decimal"
+        }
+      ],
+      "kind": "message",
+      "name": "Offer"
+    }
+  ],
+  "permissions": [],
+  "roles": [
+    {
+      "default_for": "none",
+      "description": "",
+      "name": "manager",
+      "strict": false,
+      "title": "Deal manager"
+    }
+  ],
+  "schema": 1,
+  "scopes": [
+    {
+      "description": "",
+      "name": "propose",
+      "sensitive": false,
+      "title": "Propose and change offers"
+    },
+    {
+      "description": "",
+      "name": "sensitive",
+      "sensitive": true,
+      "title": "See commissions"
+    }
+  ],
+  "title": "Atlas",
+  "ui": {
+    "catalog": 4,
+    "screens": [
+      {
+        "id": "atlas",
+        "layout": {
+          "board": {
+            "children": [
+              {
+                "node": {
+                  "viz": {
+                    "bind": [
+                      {
+                        "from": {
+                          "rows": {
+                            "map": {
+                              "name": "name",
+                              "value": "price"
+                            },
+                            "query": "deals"
+                          }
+                        },
+                        "to": "rows"
+                      }
+                    ],
+                    "family": "bar",
+                    "kind": "bar",
+                    "time": {
+                      "at": {
+                        "param": "quarter"
+                      },
+                      "compare": "year",
+                      "control": "brush",
+                      "grain": "quarter",
+                      "periods": {
+                        "date": "ends",
+                        "label": "label",
+                        "partial": "running",
+                        "query": "quarters",
+                        "track": "total",
+                        "value": "key"
+                      },
+                      "read": "flow",
+                      "then": {
+                        "param": "then"
+                      },
+                      "upto": {
+                        "param": "upto"
+                      },
+                      "window": {
+                        "param": "window"
+                      }
+                    },
+                    "title": "Top deals"
+                  }
+                },
+                "span": 6
+              },
+              {
+                "node": {
+                  "viz": {
+                    "bind": [
+                      {
+                        "from": {
+                          "rows": {
+                            "map": {
+                              "name": "name",
+                              "value": "price"
+                            },
+                            "query": "stock"
+                          }
+                        },
+                        "to": "rows"
+                      }
+                    ],
+                    "family": "table",
+                    "kind": "grid",
+                    "time": {
+                      "at": {
+                        "state": "on"
+                      },
+                      "compare": "previous",
+                      "control": "stepper",
+                      "grain": "month",
+                      "key": 1,
+                      "periods": {
+                        "date": "ends",
+                        "label": "label",
+                        "query": "quarters",
+                        "value": "key"
+                      },
+                      "read": "state",
+                      "then": {
+                        "param": "then"
+                      }
+                    },
+                    "title": "Stock"
+                  }
+                },
+                "span": 6
+              },
+              {
+                "node": {
+                  "viz": {
+                    "bind": [
+                      {
+                        "from": {
+                          "column": {
+                            "as": "date",
+                            "field": "day",
+                            "query": "days"
+                          }
+                        },
+                        "to": "labels"
+                      },
+                      {
+                        "from": {
+                          "column": {
+                            "field": "total",
+                            "query": "days"
+                          }
+                        },
+                        "to": "values"
+                      }
+                    ],
+                    "family": "line",
+                    "kind": "line",
+                    "time": {
+                      "at": {
+                        "param": "quarter"
+                      },
+                      "compare": "year",
+                      "control": "strip",
+                      "grain": "quarter",
+                      "periods": {
+                        "label": "label",
+                        "partial": "running",
+                        "query": "quarters",
+                        "value": "key"
+                      },
+                      "read": "flow",
+                      "then": {
+                        "param": "then"
+                      },
+                      "upto": {
+                        "param": "upto"
+                      }
+                    },
+                    "title": "Revenue"
+                  }
+                },
+                "span": 6
+              },
+              {
+                "node": {
+                  "viz": {
+                    "bind": [
+                      {
+                        "from": {
+                          "column": {
+                            "as": "date",
+                            "field": "day",
+                            "query": "days"
+                          }
+                        },
+                        "to": "labels"
+                      },
+                      {
+                        "from": {
+                          "column": {
+                            "field": "total",
+                            "query": "days"
+                          }
+                        },
+                        "to": "values"
+                      }
+                    ],
+                    "family": "bar",
+                    "kind": "column",
+                    "time": {
+                      "at": {
+                        "param": "quarter"
+                      },
+                      "control": "axis",
+                      "grain": "day",
+                      "periods": {
+                        "label": "label",
+                        "query": "quarters",
+                        "value": "key"
+                      },
+                      "read": "flow"
+                    },
+                    "title": "By day"
+                  }
+                },
+                "span": 6
+              },
+              {
+                "node": {
+                  "viz": {
+                    "bind": [
+                      {
+                        "from": {
+                          "value": {
+                            "data": {
+                              "field": "total",
+                              "query": "days"
+                            }
+                          }
+                        },
+                        "to": "value"
+                      },
+                      {
+                        "from": {
+                          "value": {
+                            "lit": "this quarter"
+                          }
+                        },
+                        "to": "caption"
+                      }
+                    ],
+                    "family": "figure",
+                    "kind": "metric",
+                    "time": {
+                      "at": {
+                        "param": "quarter"
+                      },
+                      "control": "screen",
+                      "periods": {
+                        "label": "label",
+                        "query": "quarters",
+                        "value": "key"
+                      },
+                      "read": "flow"
+                    },
+                    "title": "Revenue"
+                  }
+                },
+                "span": 6
+              },
+              {
+                "node": {
+                  "viz": {
+                    "connection": "maps",
+                    "family": "geo",
+                    "kind": "map",
+                    "layers": [
+                      {
+                        "fields": {
+                          "flag": "flag",
+                          "frame": "frame",
+                          "group": "group",
+                          "id": "id",
+                          "lat": "lat",
+                          "lon": "lon",
+                          "name": "name",
+                          "stage": "stage",
+                          "value": "price"
+                        },
+                        "options": {
+                          "fmt": "money",
+                          "labels": 5,
+                          "size": true
+                        },
+                        "query": "deals",
+                        "select": {
+                          "state": "picked"
+                        },
+                        "title": "Deals",
+                        "type": "points"
+                      },
+                      {
+                        "fields": {
+                          "frame": "frame",
+                          "lat": "lat",
+                          "lon": "lon",
+                          "value": "price"
+                        },
+                        "options": {
+                          "max": 12,
+                          "radius": 20,
+                          "steps": [
+                            1,
+                            3,
+                            6,
+                            10
+                          ]
+                        },
+                        "query": "deals",
+                        "type": "hex"
+                      },
+                      {
+                        "fields": {
+                          "frame": "frame",
+                          "group": "group",
+                          "id": "id",
+                          "name": "name",
+                          "shape": "outline",
+                          "value": "price"
+                        },
+                        "options": {
+                          "fmt": "money",
+                          "mode": "diverging"
+                        },
+                        "query": "deals",
+                        "select": {
+                          "param": "district"
+                        },
+                        "type": "regions"
+                      },
+                      {
+                        "fields": {
+                          "frame": "frame",
+                          "id": "id",
+                          "lat": "lat",
+                          "lon": "lon",
+                          "name": "name",
+                          "value": "price"
+                        },
+                        "options": {
+                          "shape": "square"
+                        },
+                        "query": "deals",
+                        "type": "marks"
+                      },
+                      {
+                        "fields": {
+                          "frame": "frame",
+                          "from_lat": "lat",
+                          "from_lon": "lon",
+                          "name": "name",
+                          "to_lat": "to_lat",
+                          "to_lon": "to_lon",
+                          "value": "price"
+                        },
+                        "options": {
+                          "fmt": "money"
+                        },
+                        "query": "deals",
+                        "type": "flows"
+                      }
+                    ],
+                    "options": {
+                      "view": {
+                        "center": [
+                          -118.28,
+                          33.97
+                        ],
+                        "zoom": 10
+                      }
+                    },
+                    "time": {
+                      "at": {
+                        "param": "quarter"
+                      },
+                      "control": "slider",
+                      "grain": "week",
+                      "periods": {
+                        "label": "label",
+                        "partial": "running",
+                        "query": "quarters",
+                        "value": "key"
+                      },
+                      "read": "scheduled"
+                    },
+                    "title": "Pipeline"
+                  }
+                },
+                "span": 6
+              },
+              {
+                "node": {
+                  "viz": {
+                    "connection": "maps",
+                    "family": "geo",
+                    "kind": "map",
+                    "layers": [
+                      {
+                        "fields": {
+                          "lat": "lat",
+                          "lon": "lon",
+                          "name": "name"
+                        },
+                        "options": {
+                          "distances": [
+                            1,
+                            2,
+                            3
+                          ],
+                          "unit": "mi"
+                        },
+                        "query": "deals",
+                        "type": "rings"
+                      },
+                      {
+                        "select": {
+                          "param": "area"
+                        },
+                        "title": "Drawn area",
+                        "type": "area"
+                      },
+                      {
+                        "fields": {
+                          "frame": "frame",
+                          "id": "id",
+                          "lat": "lat",
+                          "lon": "lon",
+                          "name": "name",
+                          "state": "state",
+                          "value": "price"
+                        },
+                        "options": {
+                          "labels": {
+                            "gone": "Sold",
+                            "new": "Listed",
+                            "still": "Still listed"
+                          }
+                        },
+                        "query": "deals",
+                        "select": {
+                          "state": "picked"
+                        },
+                        "type": "change"
+                      },
+                      {
+                        "fields": {
+                          "frame": "frame",
+                          "lat": "lat",
+                          "lon": "lon",
+                          "ours": "ours"
+                        },
+                        "options": {
+                          "min": 3,
+                          "steps": [
+                            0.25,
+                            0.5,
+                            0.75
+                          ]
+                        },
+                        "query": "deals",
+                        "type": "share"
+                      },
+                      {
+                        "fields": {
+                          "lat": "lat",
+                          "lon": "lon"
+                        },
+                        "options": {
+                          "labels": {
+                            "gone": "Closed",
+                            "new": "Opened",
+                            "still": "Open"
+                          }
+                        },
+                        "query": "deals",
+                        "type": "points"
+                      }
+                    ],
+                    "options": {
+                      "fmt": "money"
+                    },
+                    "time": {
+                      "at": {
+                        "param": "quarter"
+                      },
+                      "compare": "previous",
+                      "control": "ruler",
+                      "grain": "year",
+                      "periods": {
+                        "label": "label",
+                        "query": "quarters",
+                        "value": "key"
+                      },
+                      "read": "flow",
+                      "then": {
+                        "param": "then"
+                      }
+                    },
+                    "title": "Changes"
+                  }
+                },
+                "span": 6
+              }
+            ]
+          }
+        },
+        "params": [
+          {
+            "name": "quarter",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "window",
+            "required": false,
+            "type": "int32"
+          },
+          {
+            "name": "then",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "area",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "district",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "upto",
+            "required": false,
+            "type": "int32"
+          }
+        ],
+        "queries": [
+          {
+            "endpoint": "Quarters",
+            "name": "quarters",
+            "rows": "quarters"
+          },
+          {
+            "args": [
+              {
+                "field": "quarter",
+                "value": {
+                  "param": "quarter"
+                }
+              },
+              {
+                "field": "window",
+                "value": {
+                  "param": "window"
+                }
+              },
+              {
+                "field": "area",
+                "value": {
+                  "param": "area"
+                }
+              },
+              {
+                "field": "upto",
+                "value": {
+                  "param": "upto"
+                }
+              }
+            ],
+            "endpoint": "Deals",
+            "name": "deals",
+            "rows": "deals"
+          },
+          {
+            "args": [
+              {
+                "field": "quarter",
+                "value": {
+                  "state": "on"
+                }
+              }
+            ],
+            "endpoint": "Deals",
+            "name": "stock",
+            "rows": "deals"
+          },
+          {
+            "args": [
+              {
+                "field": "quarter",
+                "value": {
+                  "param": "quarter"
+                }
+              },
+              {
+                "field": "upto",
+                "value": {
+                  "param": "upto"
+                }
+              }
+            ],
+            "endpoint": "Days",
+            "name": "days",
+            "rows": "days"
+          }
+        ],
+        "state": [
+          {
+            "default": "",
+            "name": "picked",
+            "type": "string"
+          },
+          {
+            "default": "",
+            "name": "on",
+            "type": "string"
+          }
+        ],
+        "title": "Atlas"
+      },
+      {
+        "actions": [
+          {
+            "name": "open",
+            "steps": [
+              {
+                "set": {
+                  "param": "id",
+                  "value": {
+                    "row": "id"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "rename",
+            "steps": [
+              {
+                "toast": {
+                  "text": "Renamed"
+                }
+              }
+            ]
+          },
+          {
+            "name": "archive",
+            "steps": [
+              {
+                "toast": {
+                  "text": "Archived"
+                }
+              }
+            ]
+          },
+          {
+            "name": "start",
+            "steps": [
+              {
+                "set": {
+                  "param": "id",
+                  "value": {
+                    "lit": null
+                  }
+                }
+              },
+              {
+                "set": {
+                  "state": "fresh",
+                  "value": {
+                    "lit": true
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "close",
+            "steps": [
+              {
+                "set": {
+                  "param": "id",
+                  "value": {
+                    "lit": null
+                  }
+                }
+              },
+              {
+                "set": {
+                  "state": "fresh",
+                  "value": {
+                    "lit": false
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "share",
+            "steps": [
+              {
+                "toast": {
+                  "text": "Shared"
+                }
+              }
+            ]
+          },
+          {
+            "name": "send",
+            "steps": [
+              {
+                "call": {
+                  "args": [
+                    {
+                      "field": "id",
+                      "value": {
+                        "param": "id"
+                      }
+                    },
+                    {
+                      "field": "to",
+                      "value": {
+                        "form": "to"
+                      }
+                    },
+                    {
+                      "field": "text",
+                      "value": {
+                        "form": "text"
+                      }
+                    }
+                  ],
+                  "endpoint": "Post"
+                }
+              }
+            ]
+          }
+        ],
+        "id": "sessions",
+        "layout": {
+          "split": {
+            "detail": {
+              "stack": {
+                "children": [
+                  {
+                    "header": {
+                      "back": "Sessions",
+                      "buttons": [
+                        {
+                          "action": "share",
+                          "label": "Share"
+                        }
+                      ],
+                      "close": "close",
+                      "expand": true,
+                      "faces": {
+                        "action": "share",
+                        "label": "Members",
+                        "value": {
+                          "data": {
+                            "field": "members",
+                            "query": "session"
+                          }
+                        }
+                      },
+                      "leading": {
+                        "tile": {
+                          "engine": {
+                            "data": {
+                              "field": "engine",
+                              "query": "session"
+                            }
+                          },
+                          "icon": {
+                            "data": {
+                              "field": "icon",
+                              "query": "session"
+                            }
+                          }
+                        }
+                      },
+                      "menu": {
+                        "items": [
+                          {
+                            "action": "share",
+                            "label": "Rename"
+                          }
+                        ]
+                      },
+                      "rights": {
+                        "data": {
+                          "field": "rights",
+                          "query": "session"
+                        }
+                      },
+                      "title": {
+                        "data": {
+                          "field": "title",
+                          "query": "session"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "composer": {
+                      "placeholder": "Ask anything",
+                      "send": "send",
+                      "to": {
+                        "avatar": "avatar",
+                        "default": {
+                          "state": "to"
+                        },
+                        "engine": "engine",
+                        "icon": "icon",
+                        "label": "title",
+                        "query": "agents",
+                        "state": "to",
+                        "title": "To",
+                        "value": "name"
+                      }
+                    }
+                  }
+                ],
+                "direction": "vertical",
+                "gap": "normal"
+              },
+              "visible": {
+                "or": [
+                  {
+                    "not": {
+                      "empty": {
+                        "param": "id"
+                      }
+                    }
+                  },
+                  {
+                    "eq": [
+                      {
+                        "state": "fresh"
+                      },
+                      {
+                        "lit": true
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "expand": {
+              "state": "wide"
+            },
+            "fill": true,
+            "list": {
+              "stack": {
+                "children": [
+                  {
+                    "header": {
+                      "icons": [
+                        {
+                          "icon_button": {
+                            "action": "start",
+                            "icon": "plus",
+                            "label": "New session"
+                          }
+                        }
+                      ],
+                      "title": "Sessions"
+                    }
+                  },
+                  {
+                    "list": {
+                      "empty": "No sessions yet",
+                      "meta": "when",
+                      "open": "open",
+                      "query": "sessions",
+                      "row_actions": [
+                        {
+                          "menu": {
+                            "icon": "more-horizontal",
+                            "items": [
+                              {
+                                "action": "rename",
+                                "label": "Rename"
+                              },
+                              {
+                                "action": "archive",
+                                "label": "Archive"
+                              }
+                            ]
+                          }
+                        }
+                      ],
+                      "search": "Find a session",
+                      "search_state": "q",
+                      "section": "section",
+                      "select": {
+                        "key": "id",
+                        "state": "id"
+                      },
+                      "subtitle": "line",
+                      "tile": {
+                        "engine": "engine",
+                        "icon": "icon"
+                      },
+                      "title": "title"
+                    }
+                  }
+                ],
+                "direction": "vertical",
+                "gap": "normal"
+              }
+            },
+            "sidebar": {
+              "max": 400,
+              "min": 240,
+              "width": 280
+            }
+          }
+        },
+        "params": [
+          {
+            "name": "id",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "queries": [
+          {
+            "args": [
+              {
+                "field": "q",
+                "value": {
+                  "state": "q"
+                }
+              }
+            ],
+            "debounce_ms": 300,
+            "endpoint": "Sessions",
+            "name": "sessions",
+            "paged": true,
+            "rows": "sessions"
+          },
+          {
+            "args": [
+              {
+                "field": "id",
+                "value": {
+                  "param": "id"
+                }
+              }
+            ],
+            "endpoint": "Session",
+            "name": "session",
+            "when": {
+              "not": {
+                "empty": {
+                  "param": "id"
+                }
+              }
+            }
+          },
+          {
+            "args": [
+              {
+                "field": "id",
+                "value": {
+                  "param": "id"
+                }
+              }
+            ],
+            "endpoint": "Session",
+            "name": "agents",
+            "rows": "agents"
+          }
+        ],
+        "state": [
+          {
+            "default": true,
+            "name": "fresh",
+            "phone_default": false,
+            "type": "bool"
+          },
+          {
+            "default": false,
+            "name": "wide",
+            "type": "bool"
+          },
+          {
+            "default": "",
+            "name": "q",
+            "type": "string"
+          },
+          {
+            "default": "",
+            "name": "to",
+            "type": "string"
+          }
+        ],
+        "title": "Sessions"
+      }
+    ]
+  },
+  "version": "0.1.0"
+}

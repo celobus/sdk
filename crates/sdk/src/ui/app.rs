@@ -290,7 +290,11 @@ pub mod form {
     pub fn emoji() -> Val<String> {
         v("emoji")
     }
-    /// The name an identity card's button is for.
+    /// The key of the proposal a post's Confirm or Decline was pressed on.
+    pub fn proposal() -> Val<String> {
+        v("proposal")
+    }
+    /// The name an identity card's button is for; a composer's chosen recipient (`.to(..)`, catalog 4).
     pub fn to() -> Val<String> {
         v("to")
     }
@@ -365,6 +369,31 @@ impl N {
         self
     }
 
+    /// A fill split's list side as a narrow left sidebar `width` px wide (200 to 480), the detail a column taking the
+    /// rest (catalog 4): a chat with an assistant. With `expand`, its state collapses the sidebar.
+    pub fn sidebar(mut self, width: u32) -> Self {
+        if let Kind::Split(s) = &mut self.0.kind {
+            s.sidebar = Some(d::Sidebar {
+                width,
+                min: None,
+                max: None,
+            });
+        }
+        self
+    }
+
+    /// A sidebar whose border drags its width from `min` to `max` px, `width` at first (kept per viewer).
+    pub fn sidebar_range(mut self, width: u32, min: u32, max: u32) -> Self {
+        if let Kind::Split(s) = &mut self.0.kind {
+            s.sidebar = Some(d::Sidebar {
+                width,
+                min: Some(min),
+                max: Some(max),
+            });
+        }
+        self
+    }
+
     /// The bool state the detail's header's expand button toggles.
     pub fn expand(mut self, state: &StateRef<bool>) -> Self {
         if let Kind::Split(s) = &mut self.0.kind {
@@ -409,6 +438,48 @@ impl<R> ListB<R> {
     /// On a phone, a label over the rows in a card (`People · 9`).
     pub fn group_label(mut self, t: impl Into<Txt>) -> Self {
         self.l.group_label = Some(txt(t));
+        self
+    }
+
+    /// A leading agent tile per row: the glyph's field and the engine's (`claude`, `codex`, `pi`; catalog 4). A row
+    /// without the glyph shows its avatar.
+    pub fn tile<A, B>(mut self, icon: Field<R, A>, engine: Option<Field<R, B>>) -> Self {
+        self.l.tile = Some(d::ListTile {
+            icon: icon.name.into(),
+            engine: engine.map(|e| e.name.into()),
+        });
+        self
+    }
+
+    /// The row whose `key` equals this state is drawn selected; opening a row sets it first (catalog 4).
+    pub fn selected<K, T>(mut self, state: &StateRef<K>, key: Field<R, T>) -> Self {
+        self.l.select = Some(d::Selection {
+            state: state.name.clone(),
+            key: key.name.into(),
+        });
+        self
+    }
+
+    /// The row whose `key` equals this screen param is drawn selected (the selection is in the link); opening a row
+    /// sets it first (catalog 4).
+    pub fn selected_param<K, T>(mut self, param: &ParamRef<K>, key: Field<R, T>) -> Self {
+        self.l.select = Some(d::Selection {
+            state: param.name.into(),
+            key: key.name.into(),
+        });
+        self
+    }
+
+    /// Consecutive rows with the same value of this field go under its label (`Today`, `Earlier`; catalog 4).
+    pub fn section<T>(mut self, f: Field<R, T>) -> Self {
+        self.l.section = Some(f.name.into());
+        self
+    }
+
+    /// What the `search` box holds goes into this string state, for the query to read (with `debounce_ms`); the
+    /// loaded rows are not filtered (catalog 4).
+    pub fn search_state(mut self, state: &StateRef<String>) -> Self {
+        self.l.search_state = Some(state.name.clone());
         self
     }
 }
@@ -476,6 +547,13 @@ impl AgentRunB {
 
     pub fn step_lines<S, T>(mut self, f: Field<S, T>) -> Self {
         self.0.step_lines = Some(f.name.into());
+        self
+    }
+
+    /// Whose rights the run acts with (catalog 4): a response field holding the names, a list or one text. A
+    /// delegated run shows a chip "acts with the rights of: Sarah" (its speaker); an empty value shows none.
+    pub fn rights<Resp, T>(mut self, f: Field<Resp, T>) -> Self {
+        self.0.rights = Some(f.name.into());
         self
     }
 }
@@ -612,6 +690,7 @@ pub fn header(title: impl Into<Txt>) -> HeaderB {
         subtitle: vec![],
         subtitle_action: None,
         context: None,
+        rights: None,
         faces: None,
         buttons: vec![],
         icons: vec![],
@@ -780,6 +859,13 @@ impl HeaderB {
     /// The muted text after the title (`# returns`).
     pub fn context(mut self, t: impl Into<Txt>) -> Self {
         self.0.context = Some(txt(t));
+        self
+    }
+
+    /// Whose rights the session's run acts with (catalog 4): the people's names, a list or one text, drawn as a chip
+    /// "acts with the rights of: Sarah" (a delegated run's speaker); an empty value shows none.
+    pub fn rights<T>(mut self, v: Val<T>) -> Self {
+        self.0.rights = Some(v.v);
         self
     }
 
@@ -953,6 +1039,7 @@ pub fn stream<Resp, R>(q: &Q<Resp, R>) -> StreamB<Resp, R> {
             on_seen: None,
             id: None,
             label: None,
+            carry: None,
         },
         _p: PhantomData,
     }
@@ -1088,6 +1175,14 @@ impl<Resp, R> StreamB<Resp, R> {
     /// The list's accessible name.
     pub fn label(mut self, t: impl Into<Txt>) -> Self {
         self.s.label = Some(txt(t));
+        self
+    }
+
+    /// The conversation follows the person: a link or a `navigate` step from inside the stream opens the other page
+    /// and keeps this stream and its composer alive in a floating panel titled `title` (where it comes from) until
+    /// they close it or come back. Needs `id`; one per screen.
+    pub fn carry(mut self, title: impl Into<Txt>) -> Self {
+        self.s.carry = Some(d::Carry { title: txt(title) });
         self
     }
 
@@ -1366,6 +1461,65 @@ impl<R> PostB<R> {
     pub fn quick<const K: usize>(mut self, emoji: [&str; K]) -> Self {
         if let Some(r) = &mut self.p.reactions {
             r.quick = emoji.iter().map(|e| e.to_string()).collect();
+        }
+        self
+    }
+
+    /// Proposed actions a person confirms, as cards under the text: the repeated field, each proposal's key, title,
+    /// lines (a list of messages with the string fields `label` and `value`) and state (`open`, `done`, `declined`,
+    /// `failed`); Confirm runs `confirm` with `form::proposal()` (the key). A proposal is decided once: the confirm
+    /// endpoint writes as the caller in one transaction with the state change and never runs a decided one again.
+    pub fn proposals<X, K, T, L, S>(
+        mut self,
+        field: impl RowPath<R, T = Vec<X>>,
+        key: Field<X, K>,
+        title: Field<X, T>,
+        lines: Field<X, Vec<L>>,
+        state: Field<X, S>,
+        confirm: &ActionRef,
+    ) -> Self {
+        self.p.proposals = Some(d::PostProposals {
+            field: field.row_path(),
+            key: key.name.into(),
+            title: title.name.into(),
+            lines: lines.name.into(),
+            state: state.name.into(),
+            confirm: confirm.0.clone(),
+            ..Default::default()
+        });
+        self
+    }
+
+    /// Decline on an open proposal: runs `a` with `form::proposal()`.
+    pub fn proposals_decline(mut self, a: &ActionRef) -> Self {
+        if let Some(x) = &mut self.p.proposals {
+            x.decline = Some(a.0.clone());
+        }
+        self
+    }
+
+    /// The field of a proposal with the line under its card (who decided and when, the error).
+    pub fn proposals_note<X, N>(mut self, f: Field<X, N>) -> Self {
+        if let Some(x) = &mut self.p.proposals {
+            x.note = Some(f.name.into());
+        }
+        self
+    }
+
+    /// The bool field of a proposal: the viewer may press Confirm and Decline (default true; the endpoint still
+    /// checks).
+    pub fn proposals_can<X>(mut self, f: Field<X, bool>) -> Self {
+        if let Some(x) = &mut self.p.proposals {
+            x.can = Some(f.name.into());
+        }
+        self
+    }
+
+    /// The labels of Confirm and Decline.
+    pub fn proposals_labels(mut self, confirm: impl Into<Txt>, decline: impl Into<Txt>) -> Self {
+        if let Some(x) = &mut self.p.proposals {
+            x.confirm_label = Some(txt(confirm));
+            x.decline_label = Some(txt(decline));
         }
         self
     }
@@ -1947,7 +2101,66 @@ impl<F> MentionsB<F> {
     }
 }
 
+/// The composer's recipients (catalog 4): `recipients(&agents, Agent::name, Agent::title).tile(Agent::icon,
+/// Agent::engine).state(&to)`; the chosen row's value is the send action's `form::to()`.
+pub struct RecipientsB<F>(d::Recipients, PhantomData<fn() -> F>);
+
+pub fn recipients<Resp, F, V, L>(
+    q: &Q<Resp, F>,
+    value: Field<F, V>,
+    label: Field<F, L>,
+) -> RecipientsB<F> {
+    RecipientsB(
+        d::Recipients {
+            query: q.name.clone(),
+            value: value.name.into(),
+            label: label.name.into(),
+            ..Default::default()
+        },
+        PhantomData,
+    )
+}
+
+impl<F> RecipientsB<F> {
+    /// An agent tile per row: the glyph's field and the engine's.
+    pub fn tile<A, B>(mut self, icon: Field<F, A>, engine: Field<F, B>) -> Self {
+        self.0.icon = Some(icon.name.into());
+        self.0.engine = Some(engine.name.into());
+        self
+    }
+
+    pub fn avatar<T>(mut self, f: Field<F, T>) -> Self {
+        self.0.avatar = Some(f.name.into());
+        self
+    }
+
+    /// The first choice: a value of the screen (absent: the state's value, else the first row).
+    pub fn default<T>(mut self, v: Val<T>) -> Self {
+        self.0.default = Some(IntoVal::<T>::into_value(v));
+        self
+    }
+
+    /// A string state the choice is mirrored into.
+    pub fn state(mut self, s: &StateRef<String>) -> Self {
+        self.0.state = Some(s.name.clone());
+        self
+    }
+
+    /// The chip's label (absent: `To`).
+    pub fn title(mut self, t: impl Into<Txt>) -> Self {
+        self.0.title = Some(txt(t));
+        self
+    }
+}
+
 impl ComposerB {
+    /// Whom the message goes to: a chip choosing one of the recipients; the send action reads `form::to()`
+    /// (catalog 4).
+    pub fn to<F>(mut self, r: RecipientsB<F>) -> Self {
+        self.0.to = Some(r.0);
+        self
+    }
+
     /// The `id` of the stream it belongs to.
     pub fn for_stream(mut self, id: &str) -> Self {
         self.0.stream = Some(id.into());

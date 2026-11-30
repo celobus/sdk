@@ -375,6 +375,7 @@ async fn send<T: LakeTable>(
             rows: part,
             write,
             last: i + 1 == count,
+            as_system: ctx.system(),
         };
         match ctx.syscall(syscall::Call::LakeWrite(w)).await? {
             Some(syscall_result::Result::LakeWritten(out)) => {
@@ -441,6 +442,7 @@ impl<T: LakeTable + Send + 'static> IntoFuture for Refresh<T> {
                 request_id: self.ctx.request().id(),
                 table: T::TABLE.into(),
                 filter: self.filter,
+                as_system: self.ctx.system(),
             };
             match self.ctx.syscall(syscall::Call::LakeRefresh(r)).await? {
                 Some(syscall_result::Result::LakeRefreshed(out)) => Ok(Refreshed {
@@ -479,7 +481,7 @@ impl<T: LakeTable + Send + 'static> IntoFuture for Refresh<T> {
 /// A model over entities or views reads them as the plugin's system context: the plugin's bypass of `read` must
 /// cover every entity under it (`Plugin::bypass`), it names no encrypted field, and a masked field only when it says
 /// [`Model::unmasked`] (whoever reads the lake table reads every row of it). It reads the workspace's analytic copy as
-/// it is on the replica that runs the refresh ([`Refreshed::as_of`]). `celobus plugin check` refuses a model over an
+/// it is where the refresh runs ([`Refreshed::as_of`]). `celobus plugin check` refuses a model over an
 /// unknown table or column, of another type than its field, mixing lake tables with entities or views, reading its
 /// own table (directly or through other models), or larger than a view may be.
 pub struct Model<T> {
@@ -830,7 +832,7 @@ impl Snapshot {
     }
 
     /// Asks for the snapshot: answers at once with its [`Ticket`] (a request while the plugin has one waiting is
-    /// merged into that one). The snapshot is made in the background; every replica of the workspace then reads from
+    /// merged into that one). The snapshot is made in the background; then the whole workspace reads from
     /// it. Between two snapshots that load an entity its rows do not change, whatever happens in the lake.
     pub async fn request(self) -> Result<Ticket> {
         if let Some(e) = self.error {
@@ -846,6 +848,7 @@ impl Snapshot {
         let r = pb::AnalyticsLoad {
             request_id: self.ctx.request().id(),
             entities: self.entities.iter().map(|e| e.to_string()).collect(),
+            as_system: self.ctx.system(),
         };
         match self.ctx.syscall(syscall::Call::AnalyticsLoad(r)).await? {
             Some(syscall_result::Result::AnalyticsTicket(t)) => Ok(Ticket {

@@ -4,9 +4,13 @@
 // document-level dialog form (a note, an alternate button), a sidebar group with a live alert badge, two commands (one
 // opens the report with args), a palette search source with an action and topics; an activity screen of catalog 3 (a
 // fill split with a header, a stream of note posts with a packing job's process, a strip of live jobs, a composer, a
-// side panel with a toggle and a searchable list) and an assign dialog with a pick input. `--describe` must print the
+// side panel with a toggle and a searchable list) and an assign dialog with a pick input; a scheduled job that starts its
+// agent for each clerk (the plugin itself, for a member); the helper acts in service or delegated mode, narrowed by
+// its scopes and taking calls with `read`, the packer in service mode with no scopes (no narrowing); a public endpoint
+// `Subscribe` (anyone, JSON or a form) and a public raw endpoint `PaymentHook` (a webhook checked with an HMAC, and a GET that echoes its URL check's challenge).
+// `--describe` must print the
 // same canonical descriptor as the Rust and C# versions (sdk/conformance/shop/descriptor.json).
-import { Decimal, endpoint, plugin, role, t, topic, ui } from '@celobus/sdk';
+import { Decimal, HttpResponse, endpoint, invalid, job as backgroundJob, plugin, raw, role, t, topic, ui, verifyHmac, workspace } from '@celobus/sdk';
 
 // --- identity -------------------------------------------------------------------------------------
 
@@ -75,6 +79,15 @@ export const person = t.message('Person', {
   online: t.bool(),
 });
 export const reaction = t.message('Reaction', { emoji: t.text(), count: t.int(), mine: t.bool() });
+export const proposalLine = t.message('ProposalLine', { label: t.text(), value: t.text() });
+export const proposal = t.message('Proposal', {
+  id: t.text(),
+  title: t.text(),
+  lines: t.array(proposalLine),
+  state: t.text(),
+  note: t.text(),
+  can: t.bool(),
+});
 export const jobStep = t.message('JobStep', { kind: t.text(), title: t.text(), detail: t.text() });
 export const job = t.message('Job', {
   state: t.text(),
@@ -102,6 +115,7 @@ export const note = t.message('Note', {
   job: job.optional(),
   jobId: t.text(),
   files: t.array(t.file()),
+  proposals: t.array(proposal),
 });
 export const packing = t.message('Packing', {
   job: t.text(),
@@ -144,9 +158,10 @@ export const getJobRequest = t.message('GetJobRequest', { id: t.text(), call: t.
 export const jobView = t.message('JobView', { title: t.text(), call: jobStep.optional() });
 export const addNoteRequest = t.message('AddNoteRequest', { order: t.text(), text: t.text(), reply: t.text(), urgent: t.bool() });
 export const addNoteResponse = t.message('AddNoteResponse', { note: note.optional() });
-export const noteActionRequest = t.message('NoteActionRequest', { note: t.text(), action: t.text(), text: t.text(), emoji: t.text() });
+export const noteActionRequest = t.message('NoteActionRequest', { note: t.text(), action: t.text(), text: t.text(), emoji: t.text(), proposal: t.text() });
 export const watchRequest = t.message('WatchRequest', { order: t.text(), watch: t.bool() });
 export const assignRequest = t.message('AssignRequest', { order: t.text(), people: t.text() });
+export const subscribeRequest = t.message('SubscribeRequest', { email: t.text(), consent: t.bool(), source: t.text().optional() });
 export const done = t.message('Done', { ok: t.bool() });
 
 export const orderKey = t.message('OrderKey', { id: t.uuid() });
@@ -247,6 +262,42 @@ export const noteAction = endpoint({ input: noteActionRequest, output: done, ide
 export const watch = endpoint({ input: watchRequest, output: done, idempotency: 'optional', handler: () => ({ ok: true }) });
 export const assign = endpoint({ input: assignRequest, output: done, idempotency: 'optional', handler: () => ({ ok: true }) });
 
+// A newsletter sign-up: anyone may call it, with JSON or a form; it writes nothing.
+export const subscribe = endpoint({
+  input: subscribeRequest,
+  output: done,
+  auth: 'public',
+  description: 'Signs up for the newsletter.',
+  handler: (ctx, req) => {
+    if (ctx.caller.isAnonymous && !req.consent) throw invalid('consent required');
+    return { ok: true };
+  },
+});
+
+// The payment provider's signing secret (a test constant: the plugin has no settings).
+const PAYMENT_SECRET = 'shop-conformance-secret';
+
+// The payment provider's webhook: a GET echoes its URL check's `challenge`; a POST is checked against the
+// `x-signature` header (`sha256=` and the hex HMAC-SHA-256 of the body) and answers 400 when it does not match.
+export const paymentHook = raw({
+  auth: 'public',
+  methods: ['POST', 'GET'],
+  description: "Takes the payment provider's events.",
+  handler: (_ctx, req) => {
+    if (req.method === 'GET') return HttpResponse.ok().text(req.queryValue('challenge') ?? '');
+    const ok = verifyHmac({
+      alg: 'sha256',
+      secret: PAYMENT_SECRET,
+      body: req.body,
+      signature: req.header('x-signature'),
+      encoding: 'hex',
+      prefix: 'sha256=',
+    });
+    if (!ok) return HttpResponse.status(400).text('bad signature');
+    return HttpResponse.ok();
+  },
+});
+
 // --- UI -------------------------------------------------------------------------------------------
 
 export const ordersScreen = ui.screen(ORDERS_SCREEN, (s) => {
@@ -330,6 +381,12 @@ export const orderScreen = ui.screen(ORDER_SCREEN, (s) => {
   const edit = s.action('cancel', (a) => a.open(CANCEL, { id }));
   const back = s.action('back', (a) => a.back());
   const remind = s.action('remind', (a) => a.toast('Reminder sent'));
+  const notes = s.query('notes', ui.call(getActivity, { order: record.field(order.f.number) }).rows(activityView.f.notes));
+  const add = s.action('add', (a) =>
+    a
+      .call(addNote, { order: record.field(order.f.number), text: ui.form.text() })
+      .merge(notes, ui.result(addNoteResponse.f.note)),
+  );
   s.title(record.field(order.f.number));
   return ui.stack([
     ui.breadcrumbs([
@@ -356,6 +413,19 @@ export const orderScreen = ui.screen(ORDER_SCREEN, (s) => {
           .moneyIn('USD'),
       ])
       .ratios([2, 1]),
+    // the order's discussion goes beside the record on a wide page
+    ui
+      .stack([
+        ui.label('Discussion'),
+        ui
+          .stream(notes)
+          .key(note.f.id)
+          .post((p) => p.author(note.f.by).time(note.f.time).markdown(note.f.text))
+          .empty('No notes yet.')
+          .id('discussion'),
+        ui.composer(add).forStream('discussion').placeholder('Write a note'),
+      ])
+      .side(),
   ]);
 });
 
@@ -472,12 +542,17 @@ export const activityScreen = ui.screen(ACTIVITY_SCREEN, (s) => {
       .call(addNote, { order, text: ui.form.text(), reply: ui.form.reply(), urgent: ui.form.option('urgent') })
       .merge(notes, ui.result(addNoteResponse.f.note)),
   );
-  const onNote = (name: string, extra: { emoji?: ReturnType<typeof ui.form.emoji>; text?: ReturnType<typeof ui.form.text> } = {}) =>
+  const onNote = (
+    name: string,
+    extra: { emoji?: ReturnType<typeof ui.form.emoji>; text?: ReturnType<typeof ui.form.text>; proposal?: ReturnType<typeof ui.form.proposal> } = {},
+  ) =>
     s.rowAction(name, notes, (a, r) => a.call(noteAction, { note: r.get(note.f.id), action: name, ...extra }));
   const seen = onNote('seen');
   const react = onNote('react', { emoji: ui.form.emoji() });
   const edit = onNote('edit', { text: ui.form.text() });
   const retry = onNote('retry');
+  const confirm = onNote('confirm_proposal', { proposal: ui.form.proposal() });
+  const decline = onNote('decline_proposal', { proposal: ui.form.proposal() });
   const openJob = s.rowAction('open_job', notes, (a, r) => a.setParam(jobParam, r.get(note.f.jobId)));
   const closeJob = s.action('close_job', (a) => a.setParam(jobParam, ui.none()));
   const quote = s.rowAction('quote', notes, (a, r) =>
@@ -509,6 +584,11 @@ export const activityScreen = ui.screen(ACTIVITY_SCREEN, (s) => {
     .reactions(note.f.reactions, reaction.f.emoji, reaction.f.count, react)
     .reactionsMine(reaction.f.mine)
     .quick(['👍', '✅'])
+    .proposals(note.f.proposals, proposal.f.id, proposal.f.title, proposal.f.lines, proposal.f.state, confirm)
+    .proposalsDecline(decline)
+    .proposalsNote(proposal.f.note)
+    .proposalsCan(proposal.f.can)
+    .proposalsLabels('Confirm', 'Decline')
     .summary(ui.path(note.f.replies, replies.f.count), openJob)
     .summaryLabel(
       ui
@@ -582,6 +662,7 @@ export const activityScreen = ui.screen(ACTIVITY_SCREEN, (s) => {
       .onSeenWhen(ui.rowValue(note.f.mine).ne(true))
       .id('notes')
       .label('Notes')
+      .carry('Order notes')
       .visible(tab.val().eq('notes')),
     ui
       .stream(notes)
@@ -679,6 +760,21 @@ export const assignDialog = ui.dialog(ASSIGN, (o) => {
   );
 });
 
+// Every weekday morning (a schedule: no caller) the plugin itself asks its helper about yesterday's open orders, once
+// for each clerk: a run of its own agent that works for that clerk, who is told when it ends.
+export const morningDigest = backgroundJob({
+  description: 'Asks the helper about open orders for each clerk',
+  payload: {},
+  cron: '0 8 * * 1-5',
+  as: 'system',
+  async handler(ctx) {
+    for (const member of await ctx.members.list()) {
+      if (member.kind !== 'user' || !member.roles.includes('shop.clerk')) continue;
+      await ctx.agents.run('helper', 'Which orders from yesterday are still open?', { onBehalfOf: member.userId, notify: true });
+    }
+  },
+});
+
 export default plugin({
   id: 'shop', // the version is package.json's
   roles: { clerk },
@@ -694,16 +790,21 @@ export default plugin({
       timeout: '15m',
       skills: ['order-notes'],
       topic: ORDERS,
-      delegates: ['packer'],
       connection: 'models',
       sshKey: true,
+      callers: [clerk, workspace.admin],
+      modes: ['service', 'delegated'],
+      scopes: ['read', 'write'],
+      callScopes: ['read'],
     },
-    packer: { description: 'Says how an order is packed.', admin: true },
+    packer: { description: 'Says how an order is packed.', admin: true, callers: [workspace.admin] },
   },
   connections: {
     models: { kind: 'llm', title: 'Order models', description: 'The model provider the order helper runs on.' },
     speech: { kind: 'stt' },
   },
+  workspaceOperations: ['groups_add_member', 'invitations_create'],
+  jobs: { morningDigest },
   endpoints: {
     listOrders: listOrders.ui(),
     getOrder: getOrder.ui(),
@@ -721,7 +822,9 @@ export default plugin({
     noteAction: noteAction.ui(),
     watch: watch.ui(),
     assign: assign.ui(),
+    subscribe,
   },
+  raw: { paymentHook },
   topics: [ORDERS.roles([clerk]), ORDER.authorize(getOrder)],
   ui: ui.define({
     nav: [

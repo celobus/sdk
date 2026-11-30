@@ -4,7 +4,8 @@
 //! its identity and endpoints, and `async fn(Ctx, XRequest) -> Result<Y>` handlers. `serve()` prints the
 //! descriptor with `--describe`, otherwise keeps a session with the platform
 //! (at `$CELOBUS_ADDR`) and serves the endpoints as `POST /<id>.v1.<Service>/<Name>`
-//! with JSON bodies in the protobuf JSON mapping.
+//! with JSON bodies in the protobuf JSON mapping, and the raw endpoints (`Plugin::raw`) at the same kind of path
+//! with the HTTP request as it came.
 //!
 //! ```no_run
 //! use celobus_sdk::prelude::*;
@@ -33,6 +34,9 @@ extern crate self as celobus_sdk;
 
 pub mod access;
 pub mod agents;
+pub mod connections;
+#[cfg(test)]
+mod connections_tests;
 pub mod ctx;
 pub mod db;
 #[cfg(test)]
@@ -45,7 +49,9 @@ pub mod files;
 mod files_tests;
 #[cfg(test)]
 mod history_tests;
+pub mod http;
 pub mod identity;
+pub mod introspect;
 pub mod jobs;
 #[cfg(test)]
 mod jobs_tests;
@@ -71,23 +77,30 @@ mod settings_tests;
 pub mod sql;
 pub mod types;
 pub mod ui;
+pub mod webhook;
+pub mod workspace;
+#[cfg(test)]
+mod workspace_tests;
 
 pub use agents::{
     AgentActor, AgentEvent, AgentEvents, AgentPartial, AgentPartialMessage, AgentRun,
     AgentRunError, AgentRunStatus, AvailableAgent, RunChange, RunOptions, SendInput, StartRun,
 };
 pub use celobus_sdk_derive::{Entity, LakeTable, Message, View};
-pub use ctx::{Caller, CallerKind, Ctx, PluginInfo, RequestInfo};
+pub use connections::ConnectionAuth;
+pub use ctx::{Caller, CallerActor, CallerKind, Ctx, PluginInfo, RequestInfo};
 pub use db::{
     Aggregate, Db, Filter, Find, Get, Grouped, Include, Inverse, Nav, Order, Page, Patch, Row, Tx,
     TxDb, TxOptions,
 };
 pub use descriptor::{DescribeError, DescribeErrors, Descriptor};
-pub use endpoint::{Auth, Endpoint, Idempotency};
+pub use endpoint::{Auth, Endpoint, Idempotency, Method, Raw};
 pub use error::{Error, ErrorCode, Result};
 pub use files::{FileInfo, FileReader, FileWriter, Files};
+pub use http::{BodyFormat, Form, HttpRequest, HttpResponse};
 pub use identity::{
-    Agent, AgentEngine, Capability, Connection, ConnectionKind, DefaultFor, Role, Scope,
+    Agent, AgentEngine, AgentMode, Capability, Connection, ConnectionKind, DefaultFor, OAuth, Role,
+    Scope,
 };
 pub use jobs::{Enqueued, Job, JobInfo, Jobs, Retry, RunState};
 pub use lake::{
@@ -102,6 +115,9 @@ pub use runlog::run_log_layer;
 pub use settings::{Secret, Settings, SettingsChange};
 pub use sql::{Exported, Read, Sql};
 pub use types::{Date, Decimal, File, Id, Json, Timestamp, Uuid};
+pub use workspace::{
+    CreatedGroup, Invitation, InvitationsCreated, SkippedInvitation, Workspace, WorkspaceReply,
+};
 
 /// `use celobus_sdk::prelude::*;`: everything a plugin file needs.
 pub mod prelude {
@@ -109,13 +125,20 @@ pub mod prelude {
     pub use crate::agents::{
         AgentEvent, AgentEvents, AgentRun, AgentRunStatus, AvailableAgent, RunChange, RunOptions,
     };
-    pub use crate::ctx::{Caller, CallerKind, Ctx};
+    pub use crate::connections::ConnectionAuth;
+    pub use crate::ctx::{Caller, CallerActor, CallerKind, Ctx};
     pub use crate::db::{Filter, Page, Patch, Row, Tx, TxOptions};
-    pub use crate::endpoint::{Auth, Endpoint, Idempotency};
+    pub use crate::endpoint::{Auth, Endpoint, Idempotency, Method, Raw};
     pub use crate::error::{Error, ErrorCode, Result};
     pub use crate::files::{FileInfo, FileReader, FileWriter};
+    pub use crate::http::{BodyFormat, Form, HttpRequest, HttpResponse};
     pub use crate::identity::{
-        Agent, AgentEngine, Capability, Connection, ConnectionKind, DefaultFor, Role, Scope,
+        Agent, AgentEngine, AgentMode, Capability, Connection, ConnectionKind, DefaultFor, OAuth,
+        Role, Scope,
+    };
+    pub use crate::introspect::{
+        AccessExplain, AccessHolder, AccessList, AccessPerm, AccessReason, HolderKind, ReasonKind,
+        Who,
     };
     pub use crate::jobs::{Job, Retry};
     pub use crate::lake::{LakeTable, Layer, Load, Model};

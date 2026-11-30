@@ -12,7 +12,7 @@
 //! In the lake the history is `<layer>.<plugin>_<entity>`: the row's `id`, `valid_from`, `valid_to` (the row's next
 //! change; none for the current version, equal to `valid_from` on a delete), `change` (`baseline`, `insert`,
 //! `update`, `delete`, `restore`), `changed_by` and `changed_by_kind` (`person`, `service`, `job`, `system`,
-//! `platform`, `anonymous`), `changed_by_plugin` (the plugin whose call made it), and the kept columns. A source of a query or a model is the entity with `history` set;
+//! `platform`, `anonymous`), `changed_by_plugin` (the plugin whose call made it), `via_user_id` (the agent it was made via, when an agent acted on behalf of `changed_by`), and the kept columns. A source of a query or a model is the entity with `history` set;
 //! with `each_day` also, one row per day the version was in force at the day's end ([`DAY`]).
 //!
 //! Between versions the history only grows: its layer stays, a kept column keeps its type ([`changes`]); a column no
@@ -59,6 +59,8 @@ pub const CHANGE: &str = "change";
 pub const CHANGED_BY: &str = "changed_by";
 pub const CHANGED_BY_KIND: &str = "changed_by_kind";
 pub const CHANGED_BY_PLUGIN: &str = "changed_by_plugin";
+/// The agent a change was made via (an agent's run on behalf of its people: `changed_by` is the person).
+pub const VIA_USER_ID: &str = "via_user_id";
 /// The day of a history read per day (`each_day`).
 pub const DAY: &str = "day";
 /// The position of a change in the history (internal: never a column of a query).
@@ -70,6 +72,7 @@ pub const RESERVED: &[&str] = &[
     CHANGED_BY,
     CHANGED_BY_KIND,
     CHANGED_BY_PLUGIN,
+    VIA_USER_ID,
     DAY,
     SEQ,
 ];
@@ -230,6 +233,7 @@ pub fn source_fields(owner: &str, d: &Descriptor, e: &Entity, each_day: bool) ->
     out.push(f(CHANGED_BY, "ref:platform.user".into(), true));
     out.push(f(CHANGED_BY_KIND, "string".into(), false));
     out.push(f(CHANGED_BY_PLUGIN, "string".into(), true));
+    out.push(f(VIA_USER_ID, "ref:platform.user".into(), true));
     if each_day {
         out.push(f(DAY, "date".into(), false));
     }

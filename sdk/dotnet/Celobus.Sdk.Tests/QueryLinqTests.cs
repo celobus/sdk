@@ -153,7 +153,7 @@ public class QueryLinqTests
     public async Task RowsComeBackTypedAndReadsSayTheirMode()
     {
         const string clerk = "0190f3c2-0000-7000-8000-000000000011";
-        var cell = new FakeSyscalls(call => call.Query.Mode == QueryRead.Types.Mode.Count
+        var platform = new FakeSyscalls(call => call.Query.Mode == QueryRead.Types.Mode.Count
             ? new SyscallResult { DbCount = new DbCountResult { Count = 2 } }
             : new SyscallResult
             {
@@ -167,7 +167,7 @@ public class QueryLinqTests
                     NextPageToken = "next",
                 },
             });
-        var q = Revenue.Build(Context(cell));
+        var q = Revenue.Build(Context(platform));
         var rows = await q.ToListAsync();
         Assert.Equal(new Revenue.Row(new Label(clerk, "Sarah", "https://a"), "Ada", 30.00m, 3), rows[0]);
         Assert.Equal(new Revenue.Row(null, null, 0m, 2), rows[1]);
@@ -177,15 +177,15 @@ public class QueryLinqTests
         Assert.Equal(2, await q.CountAsync());
         Assert.Equal(
             [(QueryRead.Types.Mode.All, ""), (QueryRead.Types.Mode.Page, "t1"), (QueryRead.Types.Mode.First, ""), (QueryRead.Types.Mode.Count, "")],
-            cell.Calls.Select(c => (c.Query.Mode, c.Query.PageToken)));
-        Assert.All(cell.Calls, c => Assert.Equal(77UL, c.Query.RequestId));
-        Assert.Matches(@"QueryLinqTests\.cs:\d+$", cell.Calls[0].Query.Source);
+            platform.Calls.Select(c => (c.Query.Mode, c.Query.PageToken)));
+        Assert.All(platform.Calls, c => Assert.Equal(77UL, c.Query.RequestId));
+        Assert.Matches(@"QueryLinqTests\.cs:\d+$", platform.Calls[0].Query.Source);
     }
 
     [Fact]
     public async Task ARootsRowsAndADirectoryQuery()
     {
-        var cell = new FakeSyscalls(_ => new SyscallResult
+        var platform = new FakeSyscalls(_ => new SyscallResult
         {
             DbRows = new DbRows
             {
@@ -195,7 +195,7 @@ public class QueryLinqTests
                 },
             },
         });
-        var ctx = Context(cell);
+        var ctx = Context(platform);
         var paid = await ctx.Query<Revenue.Order>().Where(o => o.Status == Revenue.OrderStatus.Paid).ToListAsync();
         Assert.Equal(("SO-1", Revenue.OrderStatus.Paid, null), (paid[0].Number, paid[0].Status, paid[0].CustomerId));
 
@@ -235,20 +235,20 @@ public class QueryLinqTests
     [Fact]
     public async Task WhatTheTranslationRefusesIsQueryInvalidAndNothingIsSent()
     {
-        var cell = new FakeSyscalls(_ => new SyscallResult { Ok = new Empty() });
-        var ctx = Context(cell);
+        var platform = new FakeSyscalls(_ => new SyscallResult { Ok = new Empty() });
+        var ctx = Context(platform);
         var q = ctx.Query<Revenue.Order>().Where(o => o.Number.ToUpperInvariant() == "X");
         var e = await Assert.ThrowsAsync<PluginError>(() => q.ToListAsync());
         Assert.Equal((500, "query_invalid"), (e.Status, e.Code));
-        Assert.Empty(cell.Calls);
+        Assert.Empty(platform.Calls);
         Assert.Throws<NotSupportedException>(() => ctx.Query<Revenue.Order>().ToList());
     }
 
     [Fact]
     public async Task ThePlatformsQueryRefusalsComeBackTyped()
     {
-        var cell = new FakeSyscalls(_ => new SyscallResult { Error = "query_join_limit: at most 8 entities" });
-        var e = await Assert.ThrowsAsync<PluginError>(() => Context(cell).Query<Revenue.Order>().CountAsync());
+        var platform = new FakeSyscalls(_ => new SyscallResult { Error = "query_join_limit: at most 8 entities" });
+        var e = await Assert.ThrowsAsync<PluginError>(() => Context(platform).Query<Revenue.Order>().CountAsync());
         Assert.Equal((422, "query_join_limit"), (e.Status, e.Code));
     }
 }

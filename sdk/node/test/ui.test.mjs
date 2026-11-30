@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Decimal, VIZ_KINDS, endpoint, entity, plugin, role, t, topic, ui } from "../dist/index.js";
-import shop, { cancelOrder, countOpen, getOrder, listOrders } from "./fixtures/shop.mjs";
+import shop, { cancelOrder, countOpen, getOrder, listOrders, order } from "./fixtures/shop.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -41,6 +41,9 @@ test(".ui(), .readOnly() and .invalidates() return new endpoints that UI referen
       ["NoteAction", true, undefined, undefined],
       ["Watch", true, undefined, undefined],
       ["Assign", true, undefined, undefined],
+      // the public endpoints have no UI
+      ["Subscribe", undefined, undefined, undefined],
+      ["PaymentHook", undefined, undefined, undefined],
     ],
   );
   void [cancelOrder, countOpen, getOrder];
@@ -694,7 +697,41 @@ test("dashboards: a board of spans on the 12-column grid, with a fallback", () =
     },
     fallback: { text: { text: "Open the dashboard in a newer app", style: "body" } },
   });
-  assert.deepEqual(ui.board().json(), { board: { children: [] }, visible: undefined, enabled: undefined, fallback: undefined });
+  assert.deepEqual(ui.board().json(), {
+    board: { children: [] },
+    visible: undefined,
+    enabled: undefined,
+    fallback: undefined,
+    side: undefined,
+  });
+});
+
+test("a record's side part: .side() on a child of the record's stack, written only when set", () => {
+  const sideParams = t.message("SideParams", { id: t.uuid() });
+  const ORDER = ui.screenKey("order", sideParams);
+  const d = plugin({
+    id: "orders",
+    version: "1.0.0",
+    endpoints: { getOrder: getOrder.ui() },
+    ui: ui.define({
+      screens: [
+        ui.screen(ORDER, (s) => {
+          const id = s.param(sideParams.f.id);
+          const o = s.query("order", ui.call(getOrder, { id }));
+          return ui.stack([
+            ui.recordHeader(o.field(order.f.number)),
+            ui.fields([ui.item("Customer", o.field(order.f.customer))]),
+            ui.stack([ui.label("Discussion"), ui.text(o.field(order.f.customer))]).side(),
+          ]);
+        }),
+      ],
+    }),
+  }).describe();
+  const kids = d.ui.screens[0].layout.stack.children;
+  assert.equal(kids[2].side, true);
+  assert.equal(kids[2].stack.children[0].text.style, "label");
+  assert.equal("side" in kids[1], false);
+  assert.equal(JSON.stringify(d).match(/"side"/g).length, 1);
 });
 
 test("forms: sections, controls, options from enums and queries, the submit chain", () => {

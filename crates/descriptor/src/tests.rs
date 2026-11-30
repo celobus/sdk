@@ -311,21 +311,12 @@ fn agents() {
     expect!("E_AGENT_SKILL", "agents[sync].skills[1]", |v| v["agents"]
         [0]["skills"] =
         json!(["money", "money"]));
-    // an agent brings in agents of its plugin and of its dependencies, never itself, each once
-    for (delegates, path) in [
-        (json!(["sync"]), "agents[sync].delegates[0]"),
-        (json!(["ghost"]), "agents[sync].delegates[0]"),
-        (json!(["crm.scout"]), "agents[sync].delegates[0]"),
-        (json!(["customers."]), "agents[sync].delegates[0]"),
-        (
-            json!(["customers.scout", "customers.scout"]),
-            "agents[sync].delegates[1]",
-        ),
-    ] {
-        let errs = codes_after(|v| v["agents"][0]["delegates"] = delegates.clone());
+    // delegates and a2a_callers are gone: callers and call_scopes decide who calls an agent on every path
+    for field in ["delegates", "a2a_callers"] {
+        let errs = codes_after(|v| v["agents"][0][field] = json!([]));
         assert!(
-            has(&errs, "E_AGENT_DELEGATE", path),
-            "{delegates}: {errs:?}"
+            errs.iter().any(|(c, _)| *c == "E_SCHEMA"),
+            "{field}: {errs:?}"
         );
     }
     // the topic an agent's runs invalidate is one the plugin declares
@@ -405,22 +396,397 @@ fn connections_are_declared_and_named_by_agents() {
 }
 
 #[test]
-fn an_agent_s_delegates_are_in_the_manifest() {
+fn agent_modes_and_workspace_operations() {
     let mut v = orders();
-    v["agents"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({ "name": "packer" }));
-    v["agents"][0]["delegates"] = json!(["packer", "customers.scout"]);
+    v["agents"][0]["modes"] = json!(["service", "delegated"]);
+    v["agents"][0]["scopes"] = json!(["read"]);
+    v["workspace_operations"] = json!(["groups_add_member", "invitations_create"]);
     let d: Descriptor = serde_json::from_value(v).unwrap();
     assert_eq!(validate(&d), vec![]);
-    // whom an agent may bring in is what it may do: whoever installs the plugin reviews it with the manifest
+    // whoever installs the plugin sees both
     let m = to_manifest(&d);
-    assert_eq!(m.agents[0].delegates, ["packer", "customers.scout"]);
     assert!(m.validate().is_ok());
+    assert_eq!(m.agents[0].modes, ["service", "delegated"]);
+    assert_eq!(
+        m.workspace_operations,
+        ["groups_add_member", "invitations_create"]
+    );
+    expect!(
+        "E_AGENT_MODE_UNKNOWN",
+        "agents[sync].modes[0]",
+        |v| v["agents"][0]["modes"] = json!(["own"])
+    );
+    expect!(
+        "E_AGENT_MODE_UNKNOWN",
+        "agents[sync].modes[1]",
+        |v| v["agents"][0]["modes"] = json!(["service", "service"])
+    );
+    expect!(
+        "E_WORKSPACE_OPERATION_UNKNOWN",
+        "workspace_operations[0]",
+        |v| v["workspace_operations"] = json!(["groups_purge"])
+    );
+    expect!(
+        "E_WORKSPACE_OPERATION_UNKNOWN",
+        "workspace_operations[1]",
+        |v| v["workspace_operations"] = json!(["access_grant", "access_grant"])
+    );
+    for op in [
+        "invitations_create",
+        "invitations_revoke",
+        "groups_create",
+        "groups_rename",
+        "groups_delete",
+        "groups_add_member",
+        "groups_remove_member",
+        "access_grant",
+        "access_revoke",
+    ] {
+        assert!(crate::WORKSPACE_OPERATIONS.contains(&op), "{op}");
+    }
+}
+
+#[test]
+fn api_connections_their_oauth_and_who_uses_them() {
+    let api = |v: &mut Value| {
+        v["connections"] = json!([
+            { "name": "research", "kind": "llm" },
+            { "name": "github", "kind": "api", "base_url": "https://api.github.com",
+              "oauth": { "grant": "device_code", "scopes": ["repo"] }, "roles": ["manager", "workspace.admin"] },
+        ]);
+        v["agents"][0]["callers"] = json!(["clerk", "workspace.admin"]);
+        v["uses_connections"] = json!(["customers.crm"]);
+    };
+    let mut v = orders();
+    api(&mut v);
+    let d: Descriptor = serde_json::from_value(v).unwrap();
+    assert_eq!(validate(&d), vec![]);
+    // what whoever installs the plugin reviews is in the manifest
+    let m = to_manifest(&d);
+    assert!(m.validate().is_ok());
+    assert_eq!(m.agents[0].callers, ["clerk", "workspace.admin"]);
+    assert_eq!(m.connections[1].roles, ["manager", "workspace.admin"]);
+    assert_eq!(m.uses_connections, ["customers.crm"]);
+    assert_eq!(m.connections[1].base_url, "https://api.github.com");
+    assert_eq!(
+        m.connections[1].oauth.as_ref().unwrap().grant,
+        "device_code"
+    );
+
+    let with = |f: &dyn Fn(&mut Value)| {
+        codes_after(|v| {
+            api(v);
+            f(v)
+        })
+    };
+    // an api connection names who may use it; the other kinds take no roles
+    let errs = with(&|v| v["connections"][1]["roles"] = json!([]));
+    assert!(
+        has(&errs, "E_CONNECTION_ROLES", "connections[github].roles"),
+        "{errs:?}"
+    );
+    let errs = with(&|v| v["connections"][0]["roles"] = json!(["clerk"]));
+    assert!(
+        has(&errs, "E_CONNECTION_ROLES", "connections[research].roles"),
+        "{errs:?}"
+    );
+    for (role, why) in [
+        ("ghost", "not declared"),
+        ("workspace.guest", "not a base role"),
+        ("customers.clerk", "another plugin's"),
+    ] {
+        let errs = with(&|v| v["connections"][1]["roles"] = json!([role]));
+        assert!(
+            has(&errs, "E_CONNECTION_ROLES", "connections[github].roles[0]"),
+            "{why}: {errs:?}"
+        );
+    }
+    let errs = with(&|v| v["connections"][1]["roles"] = json!(["clerk", "clerk"]));
+    assert!(
+        has(&errs, "E_CONNECTION_ROLES", "connections[github].roles[1]"),
+        "{errs:?}"
+    );
+    // who may start an agent, on every path
+    let errs = with(&|v| v["agents"][0]["callers"] = json!(["ghost"]));
+    assert!(
+        has(&errs, "E_AGENT_CALLERS", "agents[sync].callers[0]"),
+        "{errs:?}"
+    );
+    let errs = with(&|v| v["agents"][0]["callers"] = json!(["manager", "manager"]));
+    assert!(
+        has(&errs, "E_AGENT_CALLERS", "agents[sync].callers[1]"),
+        "{errs:?}"
+    );
+    let errs = with(&|v| {
+        let roles: Vec<Value> = (0..33)
+            .map(|i| json!({ "name": format!("r{i}") }))
+            .collect();
+        v["roles"] = json!(roles);
+        v["agents"][0]["roles"] = json!([]);
+        v["agents"][0]["callers"] = json!((0..33).map(|i| format!("r{i}")).collect::<Vec<_>>());
+        v["connections"][1]["roles"] = json!(["workspace.admin"]);
+    });
+    assert!(
+        has(&errs, "E_AGENT_CALLERS", "agents[sync].callers"),
+        "{errs:?}"
+    );
+    // uses is gone: the agent reaches the plugin's api connections and those of uses_connections
+    let errs = with(&|v| v["agents"][0]["uses"] = json!(["github"]));
+    assert!(errs.iter().any(|(c, _)| *c == "E_SCHEMA"), "{errs:?}");
+    for (uses, why) in [
+        ("github", "own: no entry"),
+        ("crm.github", "no dependency"),
+        ("customers.", "bad shape"),
+    ] {
+        let errs = with(&|v| v["uses_connections"] = json!([uses]));
+        assert!(
+            has(&errs, "E_USES_CONNECTION", "uses_connections[0]"),
+            "{why}: {errs:?}"
+        );
+    }
+    let errs = with(&|v| v["uses_connections"] = json!(["customers.crm", "customers.crm"]));
+    assert!(
+        has(&errs, "E_USES_CONNECTION", "uses_connections[1]"),
+        "{errs:?}"
+    );
+    for (base_url, why) in [
+        (json!("api.github.com"), "no scheme"),
+        (json!("https://api.github.com?x=1"), "a query"),
+    ] {
+        let errs = with(&|v| v["connections"][1]["base_url"] = base_url.clone());
+        assert!(
+            has(
+                &errs,
+                "E_CONNECTION_BASE_URL",
+                "connections[github].base_url"
+            ),
+            "{why}: {errs:?}"
+        );
+    }
+    let errs = with(&|v| v["connections"][0]["base_url"] = json!("https://api.example.com"));
+    assert!(
+        has(
+            &errs,
+            "E_CONNECTION_BASE_URL",
+            "connections[research].base_url"
+        ),
+        "{errs:?}"
+    );
+    let errs = with(&|v| v["connections"][0]["oauth"] = json!({ "grant": "device_code" }));
+    assert!(
+        has(&errs, "E_CONNECTION_OAUTH", "connections[research].oauth"),
+        "{errs:?}"
+    );
+    for (oauth, why) in [
+        (json!({ "grant": "password" }), "grant"),
+        (
+            json!({ "grant": "device_code", "scopes": ["repo", "repo"] }),
+            "scope twice",
+        ),
+        (
+            json!({ "grant": "device_code", "scopes": ["a b"] }),
+            "bad scope",
+        ),
+        (
+            json!({ "grant": "device_code", "audience": "a b" }),
+            "audience",
+        ),
+    ] {
+        let errs = with(&|v| v["connections"][1]["oauth"] = oauth.clone());
+        assert!(
+            has(&errs, "E_CONNECTION_OAUTH", "connections[github].oauth"),
+            "{why}: {errs:?}"
+        );
+    }
+    // where the provider is, is the workspace's: a declaration never names it
+    for field in [
+        "issuer",
+        "discovery_url",
+        "authorization_endpoint",
+        "token_endpoint",
+    ] {
+        let mut v = orders();
+        api(&mut v);
+        v["connections"][1]["oauth"][field] = json!("https://id.example.com");
+        let err = parse(v.to_string().as_bytes()).unwrap_err();
+        assert!(err.message.contains(field), "{field}: {err:?}");
+    }
+}
+
+#[test]
+fn an_agent_s_scopes_and_call_scopes_are_in_the_manifest() {
+    let scoped = |v: &mut Value| {
+        v["scopes"].as_array_mut().unwrap().push(
+            json!({ "name": "propose", "title": "Propose", "description": "", "sensitive": false }),
+        );
+        v["agents"][0]["modes"] = json!(["delegated"]);
+        v["agents"][0]["scopes"] = json!(["read", "propose", "customers:read"]);
+        v["agents"][0]["call_scopes"] = json!(["propose"]);
+    };
+    let mut v = orders();
+    scoped(&mut v);
+    let d: Descriptor = serde_json::from_value(v).unwrap();
+    assert_eq!(validate(&d), vec![]);
+    // what the agent's runs may use and what its callers carry: whoever installs the plugin reviews both
+    let m = to_manifest(&d);
+    assert!(m.validate().is_ok());
+    assert_eq!(m.agents[0].scopes, ["read", "propose", "customers:read"]);
+    assert_eq!(m.agents[0].call_scopes, ["propose"]);
+    assert_eq!(
+        m.agents[0].resolved_scopes("orders"),
+        ["orders:read", "orders:propose", "customers:read"]
+    );
     let mut without = d.clone();
-    without.agents[0].delegates.clear();
+    without.agents[0].call_scopes.clear();
     assert_ne!(m.digest(), to_manifest(&without).digest());
+    // the descriptor JSON keys
+    let json = serde_json::to_value(&d).unwrap();
+    assert_eq!(
+        json["agents"][0]["scopes"],
+        json!(["read", "propose", "customers:read"])
+    );
+    assert_eq!(json["agents"][0]["call_scopes"], json!(["propose"]));
+    let with = |f: &dyn Fn(&mut Value)| {
+        codes_after(|v| {
+            scoped(v);
+            f(v)
+        })
+    };
+    for (scopes, path, why) in [
+        (json!(["ghost"]), "agents[sync].scopes[0]", "not declared"),
+        (
+            json!(["use"]),
+            "agents[sync].scopes[0]",
+            "reach is implicit",
+        ),
+        (
+            json!(["customers:use"]),
+            "agents[sync].scopes[0]",
+            "reach is implicit",
+        ),
+        (
+            json!(["crm:read"]),
+            "agents[sync].scopes[0]",
+            "not a dependency",
+        ),
+        (json!(["customers:"]), "agents[sync].scopes[0]", "bad shape"),
+        (json!(["read", "read"]), "agents[sync].scopes[1]", "twice"),
+        (json!([]), "agents[sync].scopes", "delegated without scopes"),
+        (
+            json!(
+                (0..33)
+                    .map(|i| format!("customers:s{i}"))
+                    .collect::<Vec<_>>()
+            ),
+            "agents[sync].scopes",
+            "more than 32",
+        ),
+    ] {
+        let errs = with(&|v| v["agents"][0]["scopes"] = scopes.clone());
+        assert!(has(&errs, "E_AGENT_SCOPES", path), "{why}: {errs:?}");
+    }
+    // a service agent may leave its scopes out: no narrowing
+    let errs = with(&|v| {
+        v["agents"][0]["modes"] = json!(["service"]);
+        v["agents"][0]["scopes"] = json!([]);
+    });
+    assert_eq!(errs, vec![]);
+    for (call_scopes, path, why) in [
+        (
+            json!(["ghost"]),
+            "agents[sync].call_scopes[0]",
+            "not declared",
+        ),
+        (
+            json!(["customers:read"]),
+            "agents[sync].call_scopes[0]",
+            "not the plugin's own",
+        ),
+        (
+            json!(["propose", "propose"]),
+            "agents[sync].call_scopes[1]",
+            "twice",
+        ),
+    ] {
+        let errs = with(&|v| v["agents"][0]["call_scopes"] = call_scopes.clone());
+        assert!(has(&errs, "E_AGENT_CALL_SCOPES", path), "{why}: {errs:?}");
+    }
+}
+
+#[test]
+fn an_agent_s_dependency_scopes_are_checked_against_the_lock() {
+    let mut v = orders();
+    v["agents"][0]["scopes"] = json!(["customers:read", "customers:export", "customers:write"]);
+    let d: Descriptor = serde_json::from_value(v).unwrap();
+    assert_eq!(validate(&d), vec![]);
+    let pinned = |scopes: &[&str]| crate::lock::Lock {
+        lock: crate::lock::LOCK_FORMAT,
+        plugin: "orders".into(),
+        dependencies: vec![crate::lock::LockedDependency {
+            plugin: "customers".into(),
+            name: "customers".into(),
+            version: "1.2.0".into(),
+            digest: String::new(),
+            calls: vec![],
+            reads: Default::default(),
+            lake_models: vec![],
+            olap_entities: vec![],
+            scopes: scopes.iter().map(|s| s.to_string()).collect(),
+        }],
+        ..Default::default()
+    };
+    // read and write always exist; export only when the pinned contract declares it
+    let errs = crate::lock::agent_dependency_scopes(&d, &pinned(&["read", "write"]));
+    assert_eq!(
+        errs.iter()
+            .map(|e| (e.code, e.path.as_str()))
+            .collect::<Vec<_>>(),
+        [("E_AGENT_SCOPES", "agents[sync].scopes[1]")]
+    );
+    assert!(
+        errs[0]
+            .message
+            .contains("customers 1.2.0 declares no scope \"export\""),
+        "{errs:?}"
+    );
+    assert_eq!(
+        crate::lock::agent_dependency_scopes(&d, &pinned(&["read", "write", "export"])),
+        vec![]
+    );
+    // a lock pinned before it recorded scopes knows only read and write
+    assert_eq!(
+        crate::lock::agent_dependency_scopes(&d, &pinned(&[])).len(),
+        1
+    );
+    // a dependency the lock does not pin is the dependency checks' to report
+    assert_eq!(
+        crate::lock::agent_dependency_scopes(&d, &crate::lock::Lock::default()),
+        vec![]
+    );
+}
+
+#[test]
+fn many_scopes_warn() {
+    let mut v = orders();
+    let mut scopes: Vec<Value> = (0..16)
+        .map(|i| json!({ "name": format!("s{i}"), "title": "", "description": "", "sensitive": false }))
+        .collect();
+    // the implicit read and write are not counted
+    scopes.push(json!({ "name": "read", "title": "", "description": "", "sensitive": false }));
+    v["scopes"] = json!(scopes);
+    let d: Descriptor = serde_json::from_value(v.clone()).unwrap();
+    assert_eq!(validate(&d), vec![]);
+    assert!(crate::scopes_many(&d).is_none());
+    v["scopes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "name": "s16", "title": "", "description": "", "sensitive": false }));
+    let d: Descriptor = serde_json::from_value(v).unwrap();
+    let w = crate::warnings(&d);
+    let many: Vec<_> = w.iter().filter(|e| e.code == "W_SCOPES_MANY").collect();
+    assert_eq!(many.len(), 1, "{w:?}");
+    assert_eq!(many[0].path, "scopes");
+    assert!(many[0].message.contains("declares 17 scopes"), "{w:?}");
 }
 
 #[test]
@@ -636,6 +1002,137 @@ fn endpoints() {
     );
     // workspace roles need no declaration
     assert!(codes_after(|v| v["endpoints"][0]["roles"][1] = json!("workspace.admin")).is_empty());
+}
+
+/// `orders()` with a public typed endpoint `Subscribe` and a public raw endpoint `PaymentHook`, both valid.
+fn with_public() -> Value {
+    let mut v = orders();
+    v["messages"].as_array_mut().unwrap().push(json!(
+        { "name": "SubscribeRequest", "kind": "message", "description": "",
+          "fields": [{ "name": "email", "number": 1, "type": "string", "repeated": false, "optional": false, "description": "" }] }));
+    v["endpoints"].as_array_mut().unwrap().extend([
+        json!({ "name": "Subscribe", "input": "SubscribeRequest", "output": "Line", "auth": "public",
+                "roles": [], "scopes": [] }),
+        json!({ "name": "PaymentHook", "input": "", "output": "", "auth": "public", "raw": true,
+                "methods": ["POST", "GET"], "roles": [], "scopes": [], "timeout_ms": 5000 }),
+    ]);
+    v
+}
+
+fn public_codes_after(f: impl FnOnce(&mut Value)) -> Vec<(&'static str, String)> {
+    let mut v = with_public();
+    f(&mut v);
+    errors(&v).into_iter().map(|e| (e.code, e.path)).collect()
+}
+
+#[test]
+fn public_and_raw_endpoints() {
+    assert_eq!(public_codes_after(|_| {}), vec![]);
+    // a raw endpoint may leave input and output out altogether, and its methods (POST)
+    assert_eq!(
+        public_codes_after(|v| {
+            let e = v["endpoints"][3].as_object_mut().unwrap();
+            e.remove("input");
+            e.remove("output");
+            e.remove("methods");
+        }),
+        vec![]
+    );
+    let e = |code: &'static str, path: &str| vec![(code, path.to_string())];
+    assert_eq!(
+        public_codes_after(|v| v["endpoints"][2]["roles"] = json!(["clerk"])),
+        e("E_ENDPOINT_PUBLIC_ACCESS", "endpoints[Subscribe].roles")
+    );
+    assert_eq!(
+        public_codes_after(|v| v["endpoints"][3]["scopes"] = json!(["write"])),
+        e("E_ENDPOINT_PUBLIC_ACCESS", "endpoints[PaymentHook].scopes")
+    );
+    // a file field, at any depth of the input
+    assert_eq!(
+        public_codes_after(|v| {
+            v["messages"][2]["fields"].as_array_mut().unwrap().push(json!(
+                { "name": "cv", "number": 2, "type": "file", "repeated": false, "optional": true, "description": "" }));
+        }),
+        e("E_ENDPOINT_PUBLIC_FILES", "endpoints[Subscribe].input")
+    );
+    assert_eq!(
+        public_codes_after(|v| {
+            v["messages"][1]["fields"].as_array_mut().unwrap().push(json!(
+                { "name": "photo", "number": 3, "type": "file", "repeated": false, "optional": true, "description": "" }));
+            v["endpoints"][2]["input"] = json!("PlaceOrderRequest");
+        }),
+        e("E_ENDPOINT_PUBLIC_FILES", "endpoints[Subscribe].input")
+    );
+    // the same message on an endpoint that is not public is fine
+    assert_eq!(
+        public_codes_after(|v| {
+            v["messages"][2]["fields"].as_array_mut().unwrap().push(json!(
+                { "name": "cv", "number": 2, "type": "file", "repeated": false, "optional": true, "description": "" }));
+            v["endpoints"][2]["auth"] = json!("user");
+        }),
+        vec![]
+    );
+    assert_eq!(
+        public_codes_after(|v| v["endpoints"][3]["input"] = json!("SubscribeRequest")),
+        e("E_ENDPOINT_RAW_SHAPE", "endpoints[PaymentHook].input")
+    );
+    assert_eq!(
+        public_codes_after(|v| v["endpoints"][3]["output"] = json!("Line")),
+        e("E_ENDPOINT_RAW_SHAPE", "endpoints[PaymentHook].output")
+    );
+    assert_eq!(
+        public_codes_after(|v| v["endpoints"][3]["methods"] = json!(["post", "TRACE"])),
+        vec![
+            (
+                "E_ENDPOINT_RAW_SHAPE",
+                "endpoints[PaymentHook].methods[0]".to_string()
+            ),
+            (
+                "E_ENDPOINT_RAW_SHAPE",
+                "endpoints[PaymentHook].methods[1]".to_string()
+            )
+        ]
+    );
+    assert_eq!(
+        public_codes_after(|v| v["endpoints"][3]["methods"] = json!(["GET", "GET"])),
+        e("E_ENDPOINT_RAW_SHAPE", "endpoints[PaymentHook].methods[1]")
+    );
+    assert!(has(
+        &public_codes_after(|v| v["endpoints"][3]["ui"] = json!(true)),
+        "E_ENDPOINT_RAW_SHAPE",
+        "endpoints[PaymentHook].ui"
+    ));
+    assert_eq!(
+        public_codes_after(|v| v["endpoints"][2]["methods"] = json!(["GET"])),
+        e("E_ENDPOINT_RAW_SHAPE", "endpoints[Subscribe].methods")
+    );
+    // a typed endpoint still needs its messages
+    assert_eq!(
+        public_codes_after(|v| v["endpoints"][2]["input"] = json!("")),
+        e("E_ENDPOINT_MESSAGE", "endpoints[Subscribe].input")
+    );
+}
+
+#[test]
+fn public_endpoints_need_no_scope_in_the_manifest() {
+    let c = check(with_public().to_string().as_bytes()).unwrap();
+    let d = &c.descriptor;
+    assert_eq!(d.endpoints[3].http_methods(), vec!["POST", "GET"]);
+    assert_eq!(d.endpoints[2].http_methods(), vec!["POST"]);
+    assert!(d.endpoints[3].raw && d.endpoints[3].is_public());
+    let m = to_manifest(d);
+    m.validate().unwrap();
+    let req = |method: &str| m.requires.iter().find(|r| r.method == method).unwrap();
+    assert_eq!(req("/orders.v1.Orders/Subscribe").scope, "");
+    assert_eq!(req("/orders.v1.Orders/PaymentHook").scope, "");
+    assert_eq!(req("/orders.v1.Orders/PlaceOrder").scope, "write");
+    // a raw endpoint is no rpc of the contract's proto
+    let proto = to_proto(d, None);
+    assert!(
+        proto.contains("rpc Subscribe(SubscribeRequest) returns (Line);"),
+        "{proto}"
+    );
+    assert!(!proto.contains("PaymentHook"), "{proto}");
 }
 
 #[test]
@@ -1319,7 +1816,7 @@ fn with_jobs() -> Value {
           "cron": "0 9 * * 1-5", "as_system": true,
           "retry": { "retries": 3, "delay_ms": 60000, "backoff": "exponential" },
           "timeout_ms": 120000, "concurrency": 1 },
-        { "name": "post_report", "payload": "PostReport" }
+        { "name": "post_report", "payload": "PostReport", "roles": ["clerk", "workspace.admin"] }
     ]);
     v
 }
@@ -1368,10 +1865,13 @@ fn jobs_are_valid_and_take_defaults() {
     assert_eq!((r.retries, r.delay_ms), (3, 30_000));
     // only what was declared is written back, and no jobs: no member
     let back = serde_json::to_value(&d).unwrap();
+    assert!(remind.roles.is_empty());
+    assert_eq!(report.roles, ["clerk", "workspace.admin"]);
     assert_eq!(
         back["jobs"][1],
-        json!({ "name": "post_report", "payload": "PostReport" })
+        json!({ "name": "post_report", "payload": "PostReport", "roles": ["clerk", "workspace.admin"] })
     );
+    assert!(back["jobs"][0].get("roles").is_none());
     let plain = parse(orders().to_string().as_bytes()).unwrap();
     assert!(serde_json::to_value(&plain).unwrap().get("jobs").is_none());
     // jobs are not in the manifest
@@ -1447,6 +1947,16 @@ fn job_errors() {
         "jobs[remind_unpaid].concurrency",
         |v| { v["jobs"][0]["concurrency"] = json!(65) }
     );
+    // who may enqueue: roles of the plugin or base roles, each once
+    expect_job!("E_JOB_ROLES", "jobs[post_report].roles[0]", |v| {
+        v["jobs"][1]["roles"] = json!(["ghost"])
+    });
+    expect_job!("E_JOB_ROLES", "jobs[post_report].roles[0]", |v| {
+        v["jobs"][1]["roles"] = json!(["workspace.guest"])
+    });
+    expect_job!("E_JOB_ROLES", "jobs[post_report].roles[1]", |v| {
+        v["jobs"][1]["roles"] = json!(["clerk", "clerk"])
+    });
     // an unknown backoff is a schema error
     expect_job!("E_SCHEMA", "jobs[0].retry.backoff", |v| {
         v["jobs"][0]["retry"]["backoff"] = json!("linear")

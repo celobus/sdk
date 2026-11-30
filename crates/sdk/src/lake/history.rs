@@ -29,7 +29,8 @@
 //! made), [`valid_to`] (the row's next change; none for the current version; equal to `valid_from` on a delete),
 //! [`change`] (`baseline`, `insert`, `update`, `delete`, `restore`) and who made it: [`changed_by`] (the person or
 //! service account, none for a system context or a job without one) and [`changed_by_kind`] (`person`, `service`,
-//! `job`, `system`, `platform`, `anonymous`) and [`changed_by_plugin`] (the plugin whose call made it). Two changes are never merged: two updates of a row in one transaction
+//! `job`, `system`, `platform`, `anonymous`) and [`changed_by_plugin`] (the plugin whose call made it), and
+//! [`via_user_id`] (`HistoryRow::via`), the agent through whose delegated run a person made it. Two changes are never merged: two updates of a row in one transaction
 //! are two rows. An update that changes no kept column is none; a soft delete is a `delete`, and undoing it a
 //! `restore`. When the history begins (the plugin's install, or an upgrade that keeps a new column), every row is
 //! written as it is then, as `baseline`. Changes reach the lake within seconds, in order.
@@ -84,6 +85,9 @@ pub struct HistoryRow<E: Entity> {
     pub changed_by_kind: String,
     /// the plugin whose call made it (this plugin's, or another's that wrote its rows; none for the platform's own)
     pub changed_by_plugin: Option<String>,
+    /// the agent (its account) through whose delegated run the change was made: `changed_by` is then the person it
+    /// was made for ("Sarah, via the assistant"); none for a change made otherwise
+    pub via: Option<Id<crate::platform::User>>,
     /// read per day: the day
     pub day: Option<Date>,
     values: Map<String, Value>,
@@ -111,6 +115,10 @@ impl<E: Entity> HistoryRow<E> {
             changed_by_plugin: match get("changedByPlugin") {
                 Value::Null => None,
                 x => Some(FieldValue::decode(x, "changedByPlugin")?),
+            },
+            via: match get("viaUserId") {
+                Value::Null => None,
+                x => Some(FieldValue::decode(x, "viaUserId")?),
             },
             day: match get("day") {
                 Value::Null => None,
@@ -158,6 +166,11 @@ pub const fn changed_by_kind<E>() -> Field<E, String> {
 /// The plugin whose call made it (none for the platform's own).
 pub const fn changed_by_plugin<E>() -> Field<E, Option<String>> {
     Field::new("changed_by_plugin")
+}
+
+/// The agent (its account) through whose delegated run a person made the change (none: made otherwise).
+pub const fn via_user_id<E>() -> Field<E, Option<Id<crate::platform::User>>> {
+    Field::new("via_user_id")
 }
 
 /// The day of a history read per day (`each_day()`).

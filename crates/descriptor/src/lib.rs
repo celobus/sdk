@@ -12,6 +12,7 @@ pub mod lake;
 pub mod lake_model;
 pub mod load;
 pub mod lock;
+pub mod notes;
 pub mod proto;
 pub mod settings;
 pub mod ui;
@@ -27,10 +28,20 @@ use serde_json::Value;
 pub use cron::Cron;
 pub use lock::{Bump, Change, Lock, LockedDependency, LockedEntity};
 pub use proto::to_proto;
-pub use validate::validate;
+pub use validate::{WORKSPACE_OPERATIONS, validate};
 
 /// The descriptor schema this crate reads.
 pub const SCHEMA: u32 = 1;
+/// The plugin contract revision the current SDKs write (`Descriptor::contract`).
+pub const CONTRACT: u32 = 2;
+
+fn contract_one() -> u32 {
+    1
+}
+
+fn is_contract_one(c: &u32) -> bool {
+    *c == 1
+}
 
 /// The capabilities a plugin may ask for (a reason is required for each).
 pub const CAPABILITIES: &[&str] = &[
@@ -52,10 +63,50 @@ pub const IMPLICIT_SCOPES: &[&str] = &["read", "write"];
 /// The scope an endpoint needs when it names none.
 pub const DEFAULT_SCOPE: &str = "write";
 
+/// The most scopes a plugin declares (the implicit `read` and `write` not counted) before `celobus plugin check`
+/// warns `W_SCOPES_MANY`: scopes are coarse capabilities, never one per field or action.
+pub const MANY_SCOPES: usize = 16;
+
+/// The warnings of a valid descriptor, as `celobus plugin check` prints them: the plugin UI's
+/// ([`ui_check::ui_warnings`]), the settings' ([`settings::warnings`]) and `W_SCOPES_MANY`.
+pub fn warnings(d: &Descriptor) -> Vec<Error> {
+    let mut w = ui_check::ui_warnings(d);
+    w.extend(settings::warnings(d));
+    w.extend(scopes_many(d));
+    w
+}
+
+/// `W_SCOPES_MANY`: more than [`MANY_SCOPES`] declared scopes, the implicit `read` and `write` not counted.
+pub fn scopes_many(d: &Descriptor) -> Option<Error> {
+    let n = d
+        .scopes
+        .iter()
+        .filter(|s| !IMPLICIT_SCOPES.contains(&s.name.as_str()))
+        .count();
+    (n > MANY_SCOPES).then(|| {
+        Error::new(
+            "W_SCOPES_MANY",
+            "scopes",
+            format!(
+                "{} declares {n} scopes: scopes are coarse capabilities (read sensitive data, write, set up), not one per field or action",
+                d.id
+            ),
+        )
+        .help(format!(
+            "keep at most {MANY_SCOPES} besides read and write; roles and access rules decide which rows and fields"
+        ))
+    })
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Descriptor {
     pub schema: u32,
+    /// The plugin contract revision the package was built for (absent: 1). From 2 the platform gives its public
+    /// endpoints anonymous callers and decodes forms on its typed endpoints; a package of revision 1 keeps the
+    /// earlier behaviour.
+    #[serde(default = "contract_one", skip_serializing_if = "is_contract_one")]
+    pub contract: u32,
     pub id: String,
     pub version: String,
     #[serde(default)]
@@ -76,6 +127,14 @@ pub struct Descriptor {
     /// when declared.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub connections: Vec<Connection>,
+    /// The `api` connections of its dependencies the plugin's code reads (`<dependency>.<name>`): see
+    /// `celobus_manifest::Manifest`. Written only when declared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uses_connections: Vec<String>,
+    /// The workspace operations the plugin's code does as its callers: see `celobus_manifest::Manifest`. Written
+    /// only when declared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspace_operations: Vec<String>,
     #[serde(default)]
     pub dependencies: Vec<Dependency>,
     #[serde(default)]
@@ -161,6 +220,12 @@ pub struct Job {
     /// Runs always as the plugin's system principal, whoever enqueued them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub as_system: bool,
+    /// Who may enqueue it: a caller holding one of these roles (a role of the plugin by its bare name, or
+    /// `workspace.owner`, `workspace.admin`, `workspace.member`), or the plugin's code with no caller. Empty: only
+    /// the plugin's code with no caller (a scheduled run, a run as the system). Its runs run as the caller who
+    /// enqueued them, unless `as_system`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<String>,
     /// Unset: [`JOB_DEFAULT_RETRIES`] retries [`JOB_DEFAULT_DELAY_MS`] apart, backing off exponentially.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry: Option<JobRetry>,
@@ -429,9 +494,6 @@ pub struct Agent {
     /// The workspace permissions the agent asks for (`plugins.install`): see `celobus_manifest::Agent`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace: Vec<String>,
-    /// The agents this one may bring into its group: see `celobus_manifest::Agent`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub delegates: Vec<String>,
     /// The `llm` connection its runs use, `<name>` or `<dependency>.<name>`: see `celobus_manifest::Agent`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub connection: String,
@@ -441,6 +503,20 @@ pub struct Agent {
     /// The agent's service account asks for base role admin: see `celobus_manifest::Agent`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub admin: bool,
+    /// Who may start the agent and write to its runs: see `celobus_manifest::Agent`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub callers: Vec<String>,
+    /// How its runs may act, `service` and/or `delegated`: see `celobus_manifest::Agent`. Written only when
+    /// declared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<String>,
+    /// The scopes that narrow its runs, `<scope>` or `<dependency>:<scope>`: see `celobus_manifest::Agent`. Written
+    /// only when declared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+    /// The plugin's scopes a caller must carry: see `celobus_manifest::Agent`. Written only when declared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_scopes: Vec<String>,
     // What follows describes how the agent runs. None of it is in
     // the manifest: it grants nothing. Each member is written only when declared.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -472,19 +548,28 @@ pub struct Agent {
     pub topic: String,
 }
 
-/// A connection the plugin declares: a language model provider (`llm`), speech recognition (`stt`) or a basemap
-/// provider for its maps (`maps`) the workspace's owner or admin fills in.
+/// A connection the plugin declares: a language model provider (`llm`), speech recognition (`stt`), a basemap
+/// provider for its maps (`maps`) or an outside API (`api`), filled in by the owner or an admin.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Connection {
     /// snake_case, at most 32 characters, unique in the plugin
     pub name: String,
-    /// `llm` | `stt` | `maps`
+    /// `llm` | `stt` | `maps` | `api`
     pub kind: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+    /// `api`: the outside API's URL, when the plugin knows it
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub base_url: String,
+    /// `api`: the OAuth 2.0 defaults (see `celobus_manifest::OAuth`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<celobus_manifest::OAuth>,
+    /// `api` (required): the roles that may read its credentials (see `celobus_manifest::Connection`)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -996,7 +1081,11 @@ pub enum Idempotency {
 pub struct Endpoint {
     /// PascalCase (`PlaceOrder`); the method is `/<id>.v1.<Service>/<name>`.
     pub name: String,
+    /// The request message; empty for a raw endpoint.
+    #[serde(default)]
     pub input: String,
+    /// The reply message; empty for a raw endpoint.
+    #[serde(default)]
     pub output: String,
     #[serde(default)]
     pub description: String,
@@ -1021,6 +1110,32 @@ pub struct Endpoint {
     /// Topics the platform invalidates after a 2xx answer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub invalidates: Vec<Invalidation>,
+    /// A raw endpoint: it takes the HTTP request as it came and answers an HTTP response; no input or output
+    /// message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub raw: bool,
+    /// The HTTP methods a raw endpoint takes (empty: `POST`). A typed endpoint takes `POST` only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub methods: Vec<String>,
+}
+
+/// The HTTP methods a raw endpoint may take.
+pub const RAW_METHODS: &[&str] = &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+
+impl Endpoint {
+    /// Anyone may call it, without signing in (`auth: public`).
+    pub fn is_public(&self) -> bool {
+        self.auth == Auth::Public
+    }
+
+    /// The HTTP methods it takes: a raw endpoint's `methods` (none declared: `POST`); a typed endpoint `POST`.
+    pub fn http_methods(&self) -> Vec<String> {
+        if self.raw && !self.methods.is_empty() {
+            self.methods.clone()
+        } else {
+            vec!["POST".to_string()]
+        }
+    }
 }
 
 /// A field's type, parsed from its string form.
@@ -1283,12 +1398,17 @@ pub fn to_manifest(d: &Descriptor) -> Manifest {
                 name: a.name.clone(),
                 roles: a.roles.clone(),
                 workspace: a.workspace.clone(),
-                delegates: a.delegates.clone(),
                 connection: a.connection.clone(),
                 ssh_key: a.ssh_key,
                 admin: a.admin,
+                callers: a.callers.clone(),
+                modes: a.modes.clone(),
+                scopes: a.scopes.clone(),
+                call_scopes: a.call_scopes.clone(),
             })
             .collect(),
+        uses_connections: d.uses_connections.clone(),
+        workspace_operations: d.workspace_operations.clone(),
         connections: d
             .connections
             .iter()
@@ -1297,6 +1417,9 @@ pub fn to_manifest(d: &Descriptor) -> Manifest {
                 kind: c.kind.clone(),
                 title: c.title.clone(),
                 description: c.description.clone(),
+                base_url: c.base_url.clone(),
+                oauth: c.oauth.clone(),
+                roles: c.roles.clone(),
             })
             .collect(),
         depends: d.dependencies.iter().map(|x| x.plugin.clone()).collect(),
@@ -1311,11 +1434,15 @@ pub fn to_manifest(d: &Descriptor) -> Manifest {
             .iter()
             .map(|e| celobus_manifest::Requirement {
                 method: method_path(&d.id, &e.name),
-                scope: e
-                    .scopes
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| DEFAULT_SCOPE.into()),
+                // a public endpoint needs no scope: any member passes, as does a caller with no token
+                scope: if e.is_public() {
+                    String::new()
+                } else {
+                    e.scopes
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| DEFAULT_SCOPE.into())
+                },
                 any_role: e.roles.clone(),
             })
             .collect(),
@@ -1335,6 +1462,8 @@ mod lake_model_tests;
 mod lake_tests;
 #[cfg(test)]
 mod load_tests;
+#[cfg(test)]
+mod notes_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

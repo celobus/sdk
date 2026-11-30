@@ -1,6 +1,7 @@
 {
   "agents": [],
   "capabilities": [],
+  "contract": 2,
   "dependencies": [],
   "description": "",
   "endpoints": [

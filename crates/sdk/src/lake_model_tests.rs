@@ -236,3 +236,28 @@ async fn a_refresh_s_refusals_carry_their_status() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_system_context_s_refresh_carries_its_reason() {
+    let (ctx, seen) = ctx_with(|call| match call {
+        syscall::Call::LakeRefresh(_) => Ok(syscall_result::Result::LakeRefreshed(
+            pb::LakeRefreshed::default(),
+        )),
+        _ => Err(("unavailable: not here".into(), None)),
+    });
+    ctx.lake().refresh::<Stock>().await.unwrap();
+    ctx.as_system("payment webhook")
+        .lake()
+        .refresh::<Stock>()
+        .await
+        .unwrap();
+    let calls = seen.lock().unwrap().clone();
+    let reasons: Vec<&str> = calls
+        .iter()
+        .map(|c| match c {
+            syscall::Call::LakeRefresh(r) => r.as_system.as_str(),
+            _ => panic!("{c:?}"),
+        })
+        .collect();
+    assert_eq!(reasons, ["", "payment webhook"]);
+}

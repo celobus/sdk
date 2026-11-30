@@ -1,0 +1,328 @@
+// The SDK conformance plugin `atlas`: time travel and maps (catalog revision 4) as one small plugin, the same as the
+// Rust and TypeScript versions. A board of cards over a quarters clock: every read (flow, state, scheduled), every
+// control, every grain, a window, a second pin with what Compare offers first, the cut of a running period, a state's
+// date and a grid's compared column; two maps over the plugin's `maps` connection with every layer type, their roles,
+// options and selections, one of them comparing two dates. A sessions screen with an assistant in delegated mode,
+// narrowed by its scopes (the plugin's `read` and `propose`, the dependency's `crm:read`) and taking calls only with
+// `propose`: a new session starts it for the person who writes, a message to an open one is forwarded in its writer's
+// request, and the head shows whose rights the run acts with (the speaker's). Offers whose update and win need
+// `propose` and whose commission reads only with `sensitive`, which the assistant does not hold; an endpoint that
+// writes to the dependency `crm`, which refuses the assistant's runs (`crm:write` is not among its scopes). Its
+// `--describe` must equal ../descriptor.json.
+using System.Text.Json.Nodes;
+using Celobus.Sdk;
+using Celobus.Sdk.Ui;
+using Platform = Celobus.Sdk.Platform;
+
+namespace Atlas;
+
+public static class Roles
+{
+    public static readonly Role Manager = new("manager") { Title = "Deal manager" };
+}
+
+public static class Scopes
+{
+    public static readonly Scope Propose = new("propose") { Title = "Propose and change offers" };
+    public static readonly Scope Sensitive = new("sensitive") { Title = "See commissions", Sensitive = true };
+}
+
+// Where an offer is.
+[Message] public enum OfferStage { Open, Won, Lost }
+
+// An offer on a deal: its owner, its stage and the commission only managers holding `sensitive` read.
+[Entity(Label = nameof(Name))]
+public sealed partial record Offer(Id<Offer> Id, Id<Platform.User> OwnerId, string Name, OfferStage Stage, decimal? Commission);
+
+[Message] public sealed record ForwardRequest(string Id);
+[Message] public sealed record Forwarded(bool Ok);
+
+// A period of the clock: a quarter, its total, whether it still runs.
+[Message] public sealed record Quarter(string Key, string Label, string Ends, decimal Total, bool Running);
+[Message] public sealed record QuartersRequest;
+[Message] public sealed record QuartersResponse(IReadOnlyList<Quarter> Quarters);
+
+// A deal at a place: where it is and where it goes, its price, its district's outline (GeoJSON text) and how the map
+// colours it.
+[Message] public sealed record Deal(string Id, string Name, double Lat, double Lon, double ToLat, double ToLon,
+    decimal Price, string Outline, bool Ours, string Group, string Stage, bool Flag, string Frame,
+    string State); // State: new, still or gone
+[Message] public sealed record DealsRequest(string Quarter, int Window, string Area, int Upto);
+[Message] public sealed record DealsResponse(IReadOnlyList<Deal> Deals);
+
+[Message] public sealed record DaySales(DateOnly Day, decimal Total);
+[Message] public sealed record DaysRequest(string Quarter, int Upto);
+[Message] public sealed record DaysResponse(IReadOnlyList<DaySales> Days, decimal Total);
+
+// A session with an agent in a sidebar (catalog 4): its title, line, time, agent tile and section.
+[Message] public sealed record Session(string Id, string Title, string Line, string When, string Icon, string Engine, string Section);
+[Message] public sealed record SessionsRequest(string Q, string PageToken, int PageSize);
+[Message] public sealed record SessionsResponse(IReadOnlyList<Session> Sessions, string NextPageToken);
+
+// Someone in a session: a person (avatar) or an agent (icon, engine).
+[Message] public sealed record Member(string Name, string Title, string Avatar, string Icon, string Engine);
+[Message] public sealed record SessionRequest(string Id);
+[Message] public sealed record SessionView(string Title, string Icon, string Engine, IReadOnlyList<Member> Members, IReadOnlyList<Member> Agents,
+    IReadOnlyList<string> Rights);
+[Message] public sealed record PostRequest(string Id, string To, string Text);
+[Message] public sealed record Posted(bool Ok);
+[Message] public sealed record SessionsParams(string? Id);
+
+[Message] public sealed record AtlasParams(string? Quarter, int? Window, string? Then, string? Area, string? District, int? Upto);
+
+public sealed class Quarters : Endpoint<QuartersRequest, QuartersResponse>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("The quarters, oldest first.").Ui().ReadOnly();
+    public override Task<QuartersResponse> Handle(Ctx ctx, QuartersRequest req) => Task.FromResult(new QuartersResponse([]));
+}
+
+public sealed class Deals : Endpoint<DealsRequest, DealsResponse>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("The deals of a quarter.").Ui().ReadOnly();
+    public override Task<DealsResponse> Handle(Ctx ctx, DealsRequest req) => Task.FromResult(new DealsResponse([]));
+}
+
+public sealed class Days : Endpoint<DaysRequest, DaysResponse>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("The revenue of a quarter by day.").Ui().ReadOnly();
+    public override Task<DaysResponse> Handle(Ctx ctx, DaysRequest req) => Task.FromResult(new DaysResponse([], 0m));
+}
+
+public sealed class Sessions : Endpoint<SessionsRequest, SessionsResponse>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("The caller's sessions, newest first.").Ui().ReadOnly();
+    public override Task<SessionsResponse> Handle(Ctx ctx, SessionsRequest req) => Task.FromResult(new SessionsResponse([], ""));
+}
+
+// The assistant of the sessions: it acts in delegated mode, for the person who wrote the turn it answers.
+public static class Assistant
+{
+    public const string Name = "assistant";
+    public const string Title = "Assistant";
+}
+
+/// <summary>A session (its id is its run's) and whom a message goes to; whose rights its run acts with: the speaker of
+/// the turn ("Laura"), none while no one has written.</summary>
+public sealed class SessionHead : Endpoint<SessionRequest, SessionView>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("A session's head, members and agents.").Ui().ReadOnly();
+
+    public override async Task<SessionView> Handle(Ctx ctx, SessionRequest req)
+    {
+        Member[] agents = [new Member(Assistant.Name, Assistant.Title, "", "sparkles", "")];
+        if (req.Id == "") return new SessionView("", "", "", [], agents, []);
+        var run = await ctx.Agents.Get(req.Id);
+        string[] rights = run.Speaker is { } speaker ? [speaker.DisplayName] : [];
+        return new SessionView("", "", "", [], agents, rights);
+    }
+}
+
+/// <summary>Posts the caller's message. A new session starts the assistant in delegated mode with the caller its first
+/// speaker; in an open one the message is forwarded in the caller's own request, so the turn that answers it acts for
+/// them.</summary>
+public sealed class Post : Endpoint<PostRequest, Posted>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("Posts a message to a session.").Ui();
+
+    public override async Task<Posted> Handle(Ctx ctx, PostRequest req)
+    {
+        if (req.Id == "")
+            await ctx.Agents.Run(Assistant.Name, req.Text, new AgentRunOptions { Mode = AgentMode.Delegated, Session = true });
+        else
+            await ctx.Agents.Send(req.Id, req.Text);
+        return new Posted(true);
+    }
+}
+
+/// <summary>Copies an offer to the CRM as a lead. The call carries the caller's scopes: the assistant's runs reach this
+/// endpoint (it needs <c>propose</c>), but hold only <c>crm:read</c> of the CRM, so its <c>UpdateLead</c> (a write)
+/// refuses them with 403 <c>missing_scope</c>.</summary>
+public sealed class Forward : Endpoint<ForwardRequest, Forwarded>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("Copies an offer to the CRM as a lead.").Scopes(Scopes.Propose);
+
+    public override async Task<Forwarded> Handle(Ctx ctx, ForwardRequest req)
+    {
+        await ctx.CallRaw("crm", "UpdateLead", new JsonObject { ["id"] = req.Id }.ToJsonString());
+        return new Forwarded(true);
+    }
+}
+
+public static class AtlasPlugin
+{
+    public static readonly ScreenKey<AtlasParams> Key = new("atlas");
+    public static readonly ScreenKey<SessionsParams> SessionsKey = new("sessions");
+
+    public static Plugin Define() => Plugin.Create("atlas")
+        .Title("Atlas")
+        .Describe("The SDK conformance plugin of time travel and maps.")
+        .Role(Roles.Manager)
+        .Scope(Scopes.Propose)
+        .Scope(Scopes.Sensitive)
+        .DependsOn("crm", "UpdateLead")
+        .Entity<Offer>()
+        .Access<Offer>(OfferAccess)
+        .Connection(Connection.Maps("maps").Title("Maps").Describe("The basemap of the deals."))
+        .Agent(Assistant.Name, a => a.Title(Assistant.Title).Describe("Answers in a session with the rights of whoever wrote.")
+            .Icon("sparkles").Session().Callers(Role.WorkspaceMember).Modes(AgentMode.Delegated)
+            .Scopes(Scope.Read, Scopes.Propose).DependencyScopes("crm", "read").CallScopes(Scopes.Propose))
+        .Endpoint<Quarters>()
+        .Endpoint<Deals>()
+        .Endpoint<Days>()
+        .Endpoint<Sessions>()
+        .Endpoint<SessionHead>()
+        .Endpoint<Post>()
+        .Endpoint<Forward>()
+        .Ui(new PluginUi().Screen(AtlasScreen()).Screen(SessionsScreen()));
+
+    /// <summary>The owner and managers read and create offers; changing one, and marking it won (managers only), also
+    /// needs <c>propose</c>; the commission reads for managers holding <c>sensitive</c>.</summary>
+    private static void OfferAccess(Access<Offer> a)
+    {
+        var owner = a.Relation("owner", a.Column(o => o.OwnerId));
+        a.Read(owner | Roles.Manager);
+        a.Create(owner | Roles.Manager);
+        a.Update(owner | Roles.Manager).Scope(Scopes.Propose);
+        a.Guard(o => o.Stage).To(OfferStage.Won, Roles.Manager).Scope(Scopes.Propose);
+        a.Mask(o => o.Commission, Roles.Manager).Scope(Scopes.Sensitive);
+    }
+
+    // Sessions with agents as a chat with an assistant: a sidebar of sessions (an agent tile, the time, sections, the
+    // open one, a row menu, a search the endpoint answers, pages), the open session on the right (a head with a tile,
+    // faces, whose rights its run acts with, a text button and a menu; a composer with whom it goes to); a phone opens
+    // on the list.
+    private static Screen SessionsScreen() => Screen.Build(SessionsKey, s =>
+    {
+        var id = s.Param(p => p.Id);
+        var fresh = s.State("fresh", true, phone: false);
+        var wide = s.State("wide", false);
+        var q = s.State("q", "");
+        var to = s.State("to", "");
+        var rows = s.Query("sessions", Query.Call(Sessions.Ref).Arg(r => r.Q, q).Rows(r => r.Sessions).Paged().DebounceMs(300));
+        var head = s.Query("session", Query.Call(SessionHead.Ref).Arg(r => r.Id, id.OrEmpty()).When(!id.Empty()));
+        var agents = s.Query("agents", Query.Call(SessionHead.Ref).Arg(r => r.Id, id.OrEmpty()).Rows(r => r.Agents));
+        var open = s.RowAction("open", rows, (a, r) => a.SetParam(id, r.Get<string?>(x => x.Id)));
+        var rename = s.RowAction("rename", rows, (a, _) => a.Toast("Renamed"));
+        var archive = s.RowAction("archive", rows, (a, _) => a.Toast("Archived"));
+        var start = s.Action("start", a => a.SetParam(id, Ui.None<string?>()).Set(fresh, Ui.Lit(true)));
+        var close = s.Action("close", a => a.SetParam(id, Ui.None<string?>()).Set(fresh, Ui.Lit(false)));
+        var share = s.Action("share", a => a.Toast("Shared"));
+        var send = s.Action("send", a => a.Call(Post.Ref, c => c.Arg(r => r.Id, id.OrEmpty()).Arg(r => r.To, Form.To()).Arg(r => r.Text, Form.Text())));
+        s.Title("Sessions");
+        return Ui.Split(
+                Ui.Stack(
+                    Ui.Header("Sessions").Icons(Ui.IconButton("plus", "New session", start)),
+                    Ui.List(rows, r => r.Title)
+                        .Subtitle(r => r.Line)
+                        .Meta(r => r.When)
+                        .Tile(r => r.Icon, r => r.Engine)
+                        .Selected(id, r => r.Id)
+                        .Section(r => r.Section)
+                        .Search("Find a session")
+                        .SearchState(q)
+                        .RowActions(Ui.Menu(Ui.MenuItem("Rename", rename), Ui.MenuItem("Archive", archive)))
+                        .Open(open)
+                        .Empty("No sessions yet")),
+                Ui.Stack(
+                    Ui.Header(head.Field(h => h.Title))
+                        .LeadingTile(head.Field(h => h.Icon), head.Field(h => h.Engine))
+                        .Faces(head.Field(h => h.Members), "Members", share)
+                        .Rights(head.Field(h => h.Rights))
+                        .Button("Share", share)
+                        .Menu(Ui.MenuItem("Rename", share))
+                        .Expand()
+                        .Close(close)
+                        .Back("Sessions"),
+                    Ui.Composer(send)
+                        .Placeholder("Ask anything")
+                        .To(Ui.Recipients(agents, f => f.Name, f => f.Title)
+                            .Tile(f => f.Icon, f => f.Engine)
+                            .Avatar(f => f.Avatar)
+                            .Default(to)
+                            .State(to)
+                            .Title("To")))
+                    .Visible(!id.Empty() | fresh.Eq(true)))
+            .Fill()
+            .Sidebar(280, min: 240, max: 400)
+            .Expand(wide);
+    });
+
+    private static Screen AtlasScreen() => Screen.Build(Key, s =>
+    {
+        var quarter = s.Param(p => p.Quarter);
+        var window = s.Param(p => p.Window);
+        var then = s.Param(p => p.Then);
+        var area = s.Param(p => p.Area);
+        var district = s.Param(p => p.District);
+        var upto = s.Param(p => p.Upto);
+        var picked = s.State("picked", "");
+        var on = s.State("on", "");
+        var periods = s.Query("quarters", Query.Call(Quarters.Ref).Rows(r => r.Quarters));
+        var list = s.Query("deals", Query.Call(Deals.Ref)
+            .Arg(r => r.Quarter, quarter.OrEmpty())
+            .Arg(r => r.Window, window.OrEmpty())
+            .Arg(r => r.Area, area.OrEmpty())
+            .Arg(r => r.Upto, upto.OrEmpty())
+            .Rows(r => r.Deals));
+        var stock = s.Query("stock", Query.Call(Deals.Ref).Arg(r => r.Quarter, on).Rows(r => r.Deals));
+        var byDay = s.Query("days", Query.Call(Days.Ref)
+            .Arg(r => r.Quarter, quarter.OrEmpty())
+            .Arg(r => r.Upto, upto.OrEmpty())
+            .Rows(r => r.Days));
+        s.Title("Atlas");
+        return Ui.Board()
+            // a flow over a window, compared with a year before, cut at the running day
+            .Half(Viz.Bar.Bar().Title("Top deals").Rows(list, ("name", d => d.Name), ("value", d => d.Price))
+                .Time(Time.Flow(periods, x => x.Key, x => x.Label).At(quarter).Track(x => x.Total).Partial(x => x.Running)
+                    .Date(x => x.Ends).Window(window).Compare(then).CompareBy(TimeCompare.Year).Upto(upto)
+                    .Control(TimeControl.Brush).Grain(TimeGrain.Quarter)))
+            // a level on a date, its change column against the column `key`
+            .Half(Viz.Table.Grid().Title("Stock").Rows(stock, ("name", d => d.Name), ("value", d => d.Price))
+                .Time(Time.State(periods, x => x.Key, x => x.Label).At(on).Date(x => x.Ends).Compare(then)
+                    .CompareBy(TimeCompare.Previous).Key(1).Control(TimeControl.Stepper).Grain(TimeGrain.Month)))
+            // the earlier period's line under the shown one
+            .Half(Viz.Line.Line().Title("Revenue").Dates(byDay, x => x.Day).Values(byDay, x => x.Total)
+                .Time(Time.Flow(periods, x => x.Key, x => x.Label).At(quarter).Partial(x => x.Running).Compare(then)
+                    .CompareBy(TimeCompare.Year).Upto(upto).Control(TimeControl.Strip).Grain(TimeGrain.Quarter)))
+            // the chart's own axis is the clock
+            .Half(Viz.Bar.Column().Title("By day").Dates(byDay, x => x.Day).Values(byDay, x => x.Total)
+                .Time(Time.Flow(periods, x => x.Key, x => x.Label).At(quarter).Control(TimeControl.Axis).Grain(TimeGrain.Day)))
+            // the screen's clock
+            .Half(Viz.Figure.Metric().Title("Revenue")
+                .Value("value", byDay.Field(r => r.Total))
+                .Value("caption", "this quarter")
+                .Time(Time.Flow(periods, x => x.Key, x => x.Label).At(quarter).Control(TimeControl.Screen)))
+            // dates still to come, on a map of places, hexagons, districts, sites and flows
+            .Half(Viz.Geo.Map().Title("Pipeline").Connection("maps")
+                .Option("view", new JsonObject { ["center"] = new JsonArray(-118.28, 33.97), ["zoom"] = 10 })
+                .Layer(MapLayer.Points(list).Lat(d => d.Lat).Lon(d => d.Lon).Value(d => d.Price).Name(d => d.Name).Id(d => d.Id)
+                    .Group(d => d.Group).Stage(d => d.Stage).Flag(d => d.Flag).Frame(d => d.Frame).Title("Deals")
+                    .Option("size", true).Option("labels", 5).Option("fmt", "money").SelectState(picked))
+                .Layer(MapLayer.Hex(list).Lat(d => d.Lat).Lon(d => d.Lon).Value(d => d.Price).Frame(d => d.Frame)
+                    .Option("radius", 20).Option("steps", new JsonArray(1, 3, 6, 10)).Option("max", 12))
+                .Layer(MapLayer.Regions(list).Shape(d => d.Outline).Value(d => d.Price).Name(d => d.Name).Id(d => d.Id)
+                    .Group(d => d.Group).Frame(d => d.Frame).Option("mode", "diverging").Option("fmt", "money")
+                    .SelectParam(district))
+                .Layer(MapLayer.Marks(list).Lat(d => d.Lat).Lon(d => d.Lon).Value(d => d.Price).Name(d => d.Name).Id(d => d.Id)
+                    .Frame(d => d.Frame).Option("shape", "square"))
+                .Layer(MapLayer.Flows(list).From(d => d.Lat, d => d.Lon).To(d => d.ToLat, d => d.ToLon).Value(d => d.Price)
+                    .Name(d => d.Name).Frame(d => d.Frame).Option("fmt", "money"))
+                .Time(Time.Scheduled(periods, x => x.Key, x => x.Label).At(quarter).Partial(x => x.Running)
+                    .Control(TimeControl.Slider).Grain(TimeGrain.Week)))
+            // the change between two dates: rings, a drawn area, new and gone places, our share
+            .Half(Viz.Geo.Map().Title("Changes").Connection("maps").Option("fmt", "money")
+                .Layer(MapLayer.Rings(list).Lat(d => d.Lat).Lon(d => d.Lon).Name(d => d.Name)
+                    .Option("distances", new JsonArray(1, 2, 3)).Option("unit", "mi"))
+                .Layer(MapLayer.Area().Title("Drawn area").SelectParam(area))
+                .Layer(MapLayer.Change(list).Lat(d => d.Lat).Lon(d => d.Lon).State(d => d.State).Value(d => d.Price)
+                    .Name(d => d.Name).Id(d => d.Id).Frame(d => d.Frame)
+                    .Option("labels", new JsonObject { ["new"] = "Listed", ["still"] = "Still listed", ["gone"] = "Sold" })
+                    .SelectState(picked))
+                .Layer(MapLayer.Share(list).Lat(d => d.Lat).Lon(d => d.Lon).Ours(d => d.Ours).Frame(d => d.Frame)
+                    .Option("min", 3).Option("steps", new JsonArray(0.25, 0.5, 0.75)))
+                .Layer(MapLayer.Points(list).Field("lat", d => d.Lat).Field("lon", d => d.Lon)
+                    .Option("labels", new JsonObject { ["new"] = "Opened", ["still"] = "Open", ["gone"] = "Closed" }))
+                .Time(Time.Flow(periods, x => x.Key, x => x.Label).At(quarter).Compare(then).CompareBy(TimeCompare.Previous)
+                    .Control(TimeControl.Ruler).Grain(TimeGrain.Year)));
+    });
+}

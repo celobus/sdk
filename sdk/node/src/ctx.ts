@@ -1,7 +1,8 @@
 // The context of one request: who calls, the request itself, and what the plugin may do through the platform
 // (dependency calls, its entities and declared transactions, reads of its dependencies' entities, SQL, the
 // directory, the runs of its agents, the plugin's files: `ctx.files`, files.ts; notifications: `ctx.notifications`,
-// notify.ts; background jobs: `ctx.jobs` to enqueue and cancel runs, `ctx.job` for the run a job's handler is in).
+// notify.ts; background jobs: `ctx.jobs` to enqueue and cancel runs, `ctx.job` for the run a job's handler is in;
+// workspace operations as the caller: `ctx.workspace`, workspace.ts).
 // Events are not available: those members exist and reject with `unavailable`.
 import { checkCall } from "./keys.js";
 import { decodeMessage, encodeMessage, stringify, type FieldErrors } from "./codec.js";
@@ -20,6 +21,9 @@ import { sqlParams, sqlRows, type SqlRow } from "./sql.js";
 import type { TopicDef } from "./ui.js";
 import { PlatformFiles, fileWire, type Files, type FilesResult } from "./files.js";
 import type { File } from "./schema.js";
+import { AccessIntrospection } from "./introspect.js";
+import { Workspace } from "./workspace.js";
+import type { AgentMode } from "./declare.js";
 
 /** @internal What the platform answers a syscall (`SyscallResult`, protobuf field names in camelCase). */
 export interface SyscallResult extends DbResult, FilesResult {
@@ -32,6 +36,7 @@ export interface SyscallResult extends DbResult, FilesResult {
   member?: WireMember | null;
   groupsPage?: { groups: Group[]; nextPageToken: string } | null;
   agentRun?: WireRun | null;
+  connection?: { name: string; baseUrl: string; headers?: Record<string, string> | null; expiresAtMs: string | number } | null;
   agentEvents?: {
     run?: WireRun | null;
     events?: { seq: string | number; at: string | number; type: string; json: Buffer }[];
@@ -43,6 +48,7 @@ export interface SyscallResult extends DbResult, FilesResult {
   notifyFollowState?: { following: boolean } | null;
   jobEnqueued?: { runId: string; existing: boolean; state: string } | null;
   jobCancelled?: { cancelled: boolean } | null;
+  workspaceCall?: { status: number; bodyJson: string } | null;
 }
 
 /** `AvailableAgent` as the platform sends it. */
@@ -82,6 +88,9 @@ interface WireRun {
   parent: string;
   parentAgent: string;
   onBehalfOf?: { userId: string; displayName: string } | null;
+  mode?: string;
+  speaker?: { userId: string; displayName: string } | null;
+  chain?: string[];
 }
 
 /** @internal A syscall that the platform answered with an error string (and the details some db refusals have). */
@@ -118,6 +127,7 @@ export interface WirePrincipal {
   groups: string[];
   scopes: string[];
   agentRun?: string;
+  actors?: { userId: string; displayName: string; agent: string }[] | null;
 }
 
 interface WireMember {
@@ -135,19 +145,40 @@ interface WireMember {
 /** A role a check can name: a role object of this plugin, or a full name (`workspace.admin`, `orders.clerk`). */
 export type RoleLike = string | { readonly __role: true };
 
-/** `user`: a person; `service`: a service account; `system`: a call without a caller. */
-export type CallerKind = "user" | "service" | "system";
+/**
+ * `user`: a person; `service`: a service account; `system`: a call without a caller; `delegated`: a person, through an
+ * agent's run in delegated mode (`Caller.actors` names the agents); `anonymous`: the caller of a public endpoint who
+ * sent no token (no user id, roles, groups or scopes; never the system). Never take `delegated` for `user`: test
+ * `kind === "user"` (or `isPerson`) where only a person themselves may act.
+ */
+export type CallerKind = "user" | "service" | "system" | "delegated" | "anonymous";
+
+/** An agent a call came through (`Caller.actors`). */
+export interface CallerActor {
+  /** The agent's account. */
+  userId: string;
+  /** The agent's title. */
+  displayName: string;
+  /** `<plugin>.<name>`. */
+  agent: string;
+}
 
 /** Who calls the request, resolved by the platform from the workspace's members. */
 export class Caller {
   readonly userId: string | undefined;
   readonly kind: CallerKind;
   readonly displayName: string;
-  /** Effective roles, full names: `workspace.*` (expanded) and `<plugin>.<role>`. */
+  /**
+   * Effective roles, full names: `workspace.*` (expanded) and `<plugin>.<role>`. Through an agent's delegated run, all
+   * the roles of the person the call acts for.
+   */
   readonly roles: readonly string[];
   /** Group ids. */
   readonly groups: readonly string[];
-  /** The token's scopes for this plugin, full names `<plugin>:<scope>`. */
+  /**
+   * The caller's scopes for this plugin, full names `<plugin>:<scope>`. A person holds every scope; a call from an
+   * agent's run (either mode) only those both the agent and whoever wrote into the turn hold.
+   */
   readonly scopes: readonly string[];
   /**
    * When the caller is an agent working on a run: that run's id. An agent calls the endpoints of the plugin whose
@@ -155,6 +186,21 @@ export class Caller {
    * started for.
    */
   readonly agentRun: string | undefined;
+  /**
+   * The agents the call came through, in delegation order: the first is the agent the person (or the plugin) started
+   * first, the last the agent making this call; empty for a call that does not come from an agent's run. In delegated
+   * mode (kind `delegated`) `userId`, `displayName`, `roles` and `groups` are the person the call acts for (the
+   * speaker: who wrote the turn the run serves); in service mode the last actor is the agent itself, whose account is
+   * also `userId`.
+   */
+  readonly actors: readonly CallerActor[];
+  /** The caller is a person acting themselves (kind `user`): false for an agent acting for one (`delegated`). */
+  readonly isPerson: boolean;
+  /**
+   * The caller of a public endpoint who sent no token (kind `anonymous`): it reads only what is granted `public` and
+   * writes nothing itself; the handler writes with `ctx.asSystem(reason)` when it means to.
+   */
+  readonly isAnonymous: boolean;
 
   constructor(
     principal: WirePrincipal | null | undefined,
@@ -162,12 +208,30 @@ export class Caller {
     private readonly roleName: (role: RoleLike) => string | undefined = () => undefined,
   ) {
     this.userId = principal?.userId || undefined;
-    this.kind = !principal ? "system" : principal.kind === "SERVICE" ? "service" : "user";
+    this.kind = !principal
+      ? "system"
+      : principal.kind === "SERVICE"
+        ? "service"
+        : principal.kind === "DELEGATED"
+          ? "delegated"
+          : principal.kind === "ANONYMOUS"
+            ? "anonymous"
+            : "user";
     this.displayName = principal?.displayName ?? "";
     this.roles = principal?.roles ?? [];
     this.groups = principal?.groups ?? [];
     this.scopes = principal?.scopes ?? [];
     this.agentRun = principal?.agentRun || undefined;
+    this.actors = (principal?.actors ?? []).map((a) => ({ userId: a.userId ?? "", displayName: a.displayName ?? "", agent: a.agent ?? "" }));
+    this.isPerson = this.kind === "user";
+    this.isAnonymous = this.kind === "anonymous";
+  }
+
+  /** @internal A role as its full name (`<plugin>.<role>`); `undefined`: a role object this plugin does not declare. */
+  roleFullName(role: RoleLike): string | undefined {
+    const name = typeof role === "string" ? role : this.roleName(role);
+    if (!name) return undefined;
+    return name.includes(".") ? name : `${this.pluginId}.${name}`;
   }
 
   /** The calling user's id; throws 401 `unauthenticated` when the request has none. */
@@ -183,7 +247,7 @@ export class Caller {
     return this.roles.includes(name.includes(".") ? name : `${this.pluginId}.${name}`);
   }
 
-  /** The token allows the scope: short (`read`) or full (`orders:read`). */
+  /** The caller carries the scope: short (`read`) or full (`orders:read`). */
   hasScope(scope: string): boolean {
     return this.scopes.includes(scope.includes(":") ? scope : `${this.pluginId}:${scope}`);
   }
@@ -224,7 +288,20 @@ export interface RequestInfo {
   readonly signal: AbortSignal;
   /** The `Idempotency-Key` header, when the caller sent one. */
   readonly idempotencyKey?: string;
+  /** The caller's address as the platform saw it; empty for a call from another plugin and in jobs. */
+  readonly clientAddress?: string;
+  /** The public URL the request was made to (scheme, host, path, query); empty for a call from another plugin and in jobs. */
+  readonly url?: string;
+  /** What the caller sent (`BodyFormat`); `unspecified` when not said. */
+  readonly bodyFormat?: BodyFormat;
 }
+
+/**
+ * What the caller of a typed endpoint sent: `json`, or a form the platform turned into the request message
+ * (`form-urlencoded`, `form-multipart`); `unspecified` for a raw endpoint (its handler reads the body itself) and for
+ * calls that do not say.
+ */
+export type BodyFormat = "json" | "form-urlencoded" | "form-multipart" | "unspecified";
 
 export interface PluginInfo {
   readonly id: string;
@@ -262,7 +339,7 @@ const PAGE = 500;
 const JOB_REFUSALS = new Map([
   ["queue_full", 429],
   ["payload_too_large", 413],
-  // the run making the call was stopped (its abort)
+  // the request or run making the call has ended or was stopped (also on role-checked calls such as `ctx.connection`)
   ["cancelled", 503],
 ]);
 
@@ -272,7 +349,12 @@ const DENIALS = new Set(["call_undeclared", "missing_role", "missing_scope", "re
 /**
  * What the platform refuses an `agent_*` syscall with, and the status each code answers: an agent or a run the plugin does
  * not have is 404, a run that ended the platform's `run_ended` conflict; a group the plugin did not found is 404, a
- * group that has the agent already or is full a conflict.
+ * group that has the agent already or is full a conflict. A caller without one of the agent's `callers` is
+ * `missing_role`, one without its `call_scopes` `missing_scope` (both 403, among the admission refusals). Delegated mode
+ * adds a mode the agent does not declare (`mode_not_declared`), a start or message with no person to act for
+ * (`speaker_required`), a person who may not drive the agent (`speaker_not_allowed`) or who left the workspace
+ * (`speaker_left`), a call of a turn that has ended (`turn_ended`), a start across modes (`mode_not_supported`), a
+ * message between runs that serve different people (`mode_mismatch`), and a run with 50 waiting inputs (`run_busy`).
  */
 const AGENT_REFUSALS = new Map([
   ["unknown_agent", 404],
@@ -283,6 +365,22 @@ const AGENT_REFUSALS = new Map([
   ["group_full", 409],
   ["bad_request", 400],
   ["forbidden", 403],
+  // delegated mode
+  ["mode_not_declared", 400],
+  ["speaker_required", 400],
+  ["speaker_not_allowed", 403],
+  ["speaker_left", 403],
+  ["turn_ended", 409],
+  ["mode_not_supported", 409],
+  ["mode_mismatch", 409],
+  ["run_busy", 429],
+]);
+
+/** What the platform refuses `ctx.connection` with besides `unavailable`, and the status each code answers. */
+const CONNECTION_REFUSALS = new Map([
+  ["unknown_connection", 404],
+  ["not_set_up", 409],
+  ["needs_sign_in", 409],
 ]);
 
 /** What the platform refuses a file call with besides `not_found` and `bad_request`, and the status each code answers. */
@@ -353,7 +451,8 @@ export function syscallFailed(e: unknown): unknown {
   const code = i > 0 ? e.message.slice(0, i) : "";
   const message = e.message.slice(i + 2);
   if (DENIALS.has(code)) return new RpcError(403, code, message);
-  const status = AGENT_REFUSALS.get(code) ?? NOTIFY_REFUSALS.get(code) ?? JOB_REFUSALS.get(code) ?? FILE_REFUSALS.get(code);
+  const status = AGENT_REFUSALS.get(code) ?? NOTIFY_REFUSALS.get(code) ?? JOB_REFUSALS.get(code) ?? FILE_REFUSALS.get(code) ??
+    CONNECTION_REFUSALS.get(code);
   if (status !== undefined) return new RpcError(status, code, message);
   const db = DB_REFUSALS.get(code);
   if (db !== undefined) {
@@ -365,8 +464,29 @@ export function syscallFailed(e: unknown): unknown {
   return unavailable(e.message);
 }
 
+/**
+ * The credentials of a connection, fresh (`ctx.connection(name)`): the URL of the API and every header a call to it
+ * sends (the auth's `Authorization`, the secret headers and the plain ones). Never log them.
+ */
+export interface ConnectionAuth {
+  /** The connection as asked: `github`, or `jira.cloud` of a dependency. */
+  name: string;
+  /** The API's URL in effect (an owner's or admin's, else the declared one); empty: none set. */
+  baseUrl: string;
+  /** The headers a call sends, by name. */
+  headers: Record<string, string>;
+  /** When the headers stop being good, in unix milliseconds; 0: no expiry. Ask again before then, or after a 401. */
+  expiresAtMs: number;
+}
+
 /** Where a run is: `starting` → `running` ⇄ `idle` (a session between turns) → one of the four ends. */
 export type AgentRunStatus = "starting" | "running" | "idle" | "succeeded" | "failed" | "cancelled" | "timed_out";
+
+/** A person a run names: who started it, whom it works for, the people it acts for. */
+export interface AgentActor {
+  userId: string;
+  displayName: string;
+}
 
 /** A run of one of the plugin's agents, or one its code started. Times are unix milliseconds. */
 export interface AgentRun {
@@ -388,8 +508,11 @@ export interface AgentRun {
   result?: string;
   /** Why it failed or timed out (`start_timeout`, `lost`, `agent_failed`, …). */
   error?: { code: string; message: string };
-  /** The caller of the request the run was started in (or of the HTTP call that started it). */
-  startedBy: { userId: string; displayName: string };
+  /**
+   * The caller of the request (or the member of the job run) the run was started in, or of the HTTP call that started
+   * it; the agent's own account when the plugin itself started it (`startedByPlugin` names the plugin).
+   */
+  startedBy: AgentActor;
   /** The plugin whose code started it; `undefined`: started over HTTP (the CLI, a client). */
   startedByPlugin?: string;
   createdAt: number;
@@ -409,13 +532,33 @@ export interface AgentRun {
   parent?: string;
   /** The agent of that run, `<plugin>.<name>`; `undefined` with `parent`. */
   parentAgent?: string;
-  /** The person at the root: who started the run, or the run that started it. */
-  onBehalfOf: { userId: string; displayName: string };
+  /**
+   * The person at the root: who started the run, the member its start named (`AgentRunOptions.onBehalfOf`), or the one
+   * the run that started it works for; the agent's own account for a run the plugin itself started for no one.
+   */
+  onBehalfOf: AgentActor;
+  /**
+   * How the run acts: `service` (as its agent's account, with its roles) or `delegated` (for the person who wrote the
+   * turn it serves, with that person's roles). In both, the agent's scopes narrow what it may do.
+   */
+  mode: AgentMode;
+  /**
+   * Delegated mode: the person the current turn acts for (the speaker: who wrote the inputs it serves), with all their
+   * roles. It changes only between turns (`turn`). `undefined` in service mode.
+   */
+  speaker?: AgentActor;
+  /**
+   * The agents of the chain of hand-offs that started the run, `<plugin>.<name>`, in delegation order: the agent started
+   * first, then each agent it handed off to, the run's own agent last (only it, for a run a person or a plugin's code
+   * started).
+   */
+  chain: string[];
 }
 
 /**
- * One event of a run, as the platform keeps it: `type` is `message`, `tool`, `turn`, `status`, `progress` or
- * `error`, and the fields of that type come with it (`text`, `role`, `name`, `phase`, `summary`, …).
+ * One event of a run, as the platform keeps it: `type` is `message`, `tool`, `turn`, `status`, `progress`, `error`
+ * or `speaker` (delegated mode: the turn acts for another person), and the fields of that type come with it (`text`,
+ * `role`, `name`, `phase`, `summary`, `user_id`, `display_name`, `by`, …).
  */
 export interface AgentEvent {
   seq: number;
@@ -446,7 +589,8 @@ export interface AgentRunOptions {
   /** The longest the run takes, from a minute to six hours: `'90s'`, `'15m'`, `'2h'`. */
   timeout?: AgentTimeout;
   /**
-   * The group the run joins: the `group` of a run this plugin's code started. Left out: the run founds a new group.
+   * The group the run joins: the `group` of a run this plugin's code started. Left out: the run founds a new group
+   * (one in service mode started while serving a delegated run's call joins that run's group and ends with it).
    */
   group?: string;
   /**
@@ -475,12 +619,39 @@ export interface AgentRunOptions {
    * input lists each one, and the agent downloads those it needs.
    */
   files?: readonly File[];
+  /**
+   * The member (a user id) the run works for (`AgentRun.onBehalfOf`). In a request or a member's job run it may name
+   * only that caller (400 `bad_request` otherwise). When the plugin itself starts the run (no caller, or
+   * `ctx.asSystem(..)`) it names an active person of the workspace who reaches the plugin (400 `bad_request`
+   * otherwise): they are told of the run's end (`notify`), see the run and its events with their own sign-in and may
+   * stop it. Without it such a run works for no one, and `notify`/`notifyLink` are 400 `bad_request`. It never changes
+   * what the agent may do in service mode: the agent works as its own account, with its own roles. In delegated mode
+   * they are the run's first speaker.
+   */
+  onBehalfOf?: string;
+  /**
+   * How the run acts: one of the modes the agent declares (400 `mode_not_declared` otherwise). Left out: `service`
+   * when the agent declares it, else `delegated`. A delegated run's first speaker is the person of the context: this
+   * request's caller, the member of the job run, or `onBehalfOf` (400 `speaker_required` without one); they must be an
+   * active person who reaches the agent's plugin and holds one of its `callers` (403 `speaker_not_allowed`).
+   *
+   * A start made while serving a call of a delegated run acts for the person that run serves: an agent that declares
+   * `delegated` runs in delegated mode; one that declares only `service` runs as itself, and only when that person
+   * holds one of its `callers` (403 `speaker_not_allowed`); its result returns to the run that started it. Either way
+   * the new run's scopes are the agent's narrowed by those of the run that started it.
+   */
+  mode?: AgentMode;
 }
 
 /** What a follow-up message to a run carries besides its text. */
 export interface AgentSendOptions {
   /** Files given to the run, as `AgentRunOptions.files` are. */
   files?: readonly File[];
+  /**
+   * Delegated mode, from code with no person (a job, the run-change hook): the person (a user id) who wrote the message,
+   * its speaker. With a caller of the request it may name only that caller (400 `bad_request` otherwise).
+   */
+  onBehalfOf?: string;
 }
 
 /** An agent of the workspace the caller of the request may start a run of (`ctx.agents.available()`). */
@@ -511,9 +682,12 @@ export interface Agents {
    * Starts a run of the agent `agent` with the task `input`, as the agent declares its runs unless `options` say
    * otherwise: the plugin's own agent by its name in `plugin({ agents })` (in snake_case), or an agent of another
    * plugin of the workspace as `<plugin>.<name>` (403 `forbidden` when the caller does not reach that plugin or is an
-   * agent's account). It is
-   * started by this request's caller; outside a request the platform refuses (403 `forbidden`). 404 `unknown_agent` when
-   * there is no such agent.
+   * agent's account). It is started by this request's caller, or in a job run by the member it runs as, who must hold
+   * one of the agent's `callers` (none: nobody may) and carry its `call_scopes`: 403 `missing_role`, `missing_scope`
+   * otherwise. With no caller (a scheduled job, a
+   * job declared `as: 'system'`, the run-change hook) or in `ctx.asSystem(..)` the plugin itself starts it, as the
+   * agent's own account, with no `callers` or `call_scopes` to hold: its own agents only (another plugin's: 403 `forbidden`), for the
+   * member `options.onBehalfOf` names or for no one. 404 `unknown_agent` when there is no such agent.
    * With `options.group` the run joins a group this plugin's code founded (the `group` of a run its code started);
    * without it the run founds a new group. 404 `unknown_group` when the platform no longer remembers the group's first
    * run or another plugin founded it, 409 `agent_in_group` when the agent has a live run in the group already, 409
@@ -522,8 +696,9 @@ export interface Agents {
   run(agent: string, input: string, options?: AgentRunOptions): Promise<AgentRun>;
   /**
    * The agents of the workspace this request's caller may start a run of: those of the plugins they reach, this
-   * plugin's own among them, sorted by plugin and name. 403 `forbidden` outside a request of a signed-in caller and
-   * for an agent's account.
+   * plugin's own among them, whose `callers` name a role the caller holds and whose `call_scopes` they carry, sorted by
+   * plugin and name. 403 `forbidden`
+   * outside a request of a signed-in caller and for an agent's account.
    */
   available(): Promise<AvailableAgent[]>;
   /** The run; 404 `not_found` when it is neither a run of this plugin's agents nor one its code started. */
@@ -541,8 +716,19 @@ export interface Agents {
    */
   list(options?: { agent?: string; limit?: number; group?: string }): Promise<AgentRun[]>;
   /**
-   * Sends a follow-up message to a run that has not ended, as this request's caller; resolves with the sequence
-   * number of the input. 409 `run_ended` when the run is over.
+   * Sends a follow-up message to a run that has not ended, as whoever starts runs in this context (`run`); resolves
+   * with the sequence number of the input. A caller or member must hold one of the run's agent's `callers` and carry
+   * its `call_scopes`: 403 `missing_role`, `missing_scope` otherwise; the plugin itself writes to the runs of its own agents only (403 `forbidden` otherwise),
+   * as the agent's account. 409 `run_ended` when the run is over.
+   *
+   * Delegated mode: the person of this request (its caller, also in `ctx.asSystem(..)`) wrote the message and is its
+   * speaker: the turn that serves it acts for them. Forward each person's message in that person's own request.
+   * Without a person (a job, the run-change hook) name them with `options.onBehalfOf` (400 `speaker_required`
+   * otherwise). They must be an active person who reaches the agent's plugin and holds one of its `callers` (403
+   * `speaker_not_allowed`). Sent from a call of another delegated run, the message is that run's speaker's and is
+   * taken only by a run serving the same person (409 `mode_mismatch` otherwise, as for a message into a service-mode
+   * run working for someone else). 429 `run_busy` when 50 inputs wait already. Each turn serves the inputs of one person,
+   * in the order they came; the speaker changes only between turns.
    */
   send(runId: string, text: string, options?: AgentSendOptions): Promise<number>;
   /** Stops the run now; a run that ended stays as it is. */
@@ -575,6 +761,8 @@ export interface RunChange {
   topicKey: string;
   /** The run is over: nothing more is written to it. */
   ended: boolean;
+  /** How the run acts: `service` or `delegated`. */
+  mode: AgentMode;
 }
 
 /** The run-change hook's handler: a system request (no caller); an error makes the platform call again. */
@@ -582,7 +770,7 @@ export type RunChangeHandler = (ctx: Ctx, change: RunChange) => void | Promise<v
 
 const RUN_STATUSES = new Set(["starting", "running", "idle", "succeeded", "failed", "cancelled", "timed_out"]);
 
-/** @internal Reads the hook's body (`{run_id, agent, plugin, status, turn, last_seq, topic, topic_key, ended}`). */
+/** @internal Reads the hook's body (`{run_id, agent, plugin, status, turn, last_seq, topic, topic_key, ended, mode}`). */
 export function runChangeOf(body: unknown): RunChange {
   const v = (body !== null && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const get = (snakeName: string, camel: string) => v[snakeName] ?? v[camel];
@@ -610,6 +798,8 @@ export function runChangeOf(body: unknown): RunChange {
     topic: str("topic"),
     topicKey: str("topic_key", "topicKey"),
     ended: typeof ended === "boolean" ? ended : ENDED.has(status),
+    // absent (an earlier platform) or a mode this SDK does not know: service
+    mode: str("mode") === "delegated" ? "delegated" : "service",
   };
 }
 
@@ -641,7 +831,18 @@ function runOf(r: WireRun | null | undefined, what: string): AgentRun {
     ...(r.parent ? { parent: r.parent } : {}),
     ...(r.parentAgent ? { parentAgent: r.parentAgent } : {}),
     onBehalfOf: { userId: root?.userId ?? "", displayName: root?.displayName ?? "" },
+    mode: r.mode === "AGENT_MODE_DELEGATED" ? "delegated" : "service",
+    ...(r.speaker?.userId ? { speaker: { userId: r.speaker.userId, displayName: r.speaker.displayName ?? "" } } : {}),
+    chain: [...(r.chain ?? [])],
   };
+}
+
+/** The wire name of a start's mode; unset: the agent's declaration decides. */
+function modeWire(mode: AgentMode | undefined): string {
+  if (mode === undefined) return "AGENT_MODE_UNSPECIFIED";
+  if (mode === "service") return "AGENT_MODE_SERVICE";
+  if (mode === "delegated") return "AGENT_MODE_DELEGATED";
+  throw invalid(`ctx.agents.run: ${JSON.stringify(mode)} is not a mode ('service' or 'delegated')`);
 }
 
 /** The canonical key of a start's `topicKey`, encoded as the topic's key message. */
@@ -737,7 +938,10 @@ export interface Jobs {
    * exists only if it commits; a singleton enqueue there may wait for a concurrent transaction enqueuing the same key.
    * Errors: 400 `invalid` (the job is not the plugin's, the payload does not fit its message, `at` more than a year
    * ahead), 413 `payload_too_large` (over 64 KiB as JSON: put larger input in an entity and pass its id), 429
-   * `queue_full` (10,000 pending runs of the plugin).
+   * `queue_full` (10,000 pending runs of the plugin), 403 `missing_role` (the caller holds none of the job's `roles`; a
+   * job without `roles` is enqueued by the system only: a schedule, a run as the system, code with no caller), 403
+   * `forbidden` (a call of an agent's delegated run: a job runs as one member, not through the agent), 503
+   * `cancelled` (the request or run making the call has ended).
    */
   enqueue<P extends JobPayloadType>(job: JobDef<P>, payload: JobPayload<P>, options?: EnqueueOptions): Promise<Enqueued>;
   /**
@@ -841,6 +1045,9 @@ export class Ctx {
           ...(options.topic === undefined ? {} : { topic: typeof options.topic === "string" ? options.topic : options.topic.name }),
           ...(options.topicKey === undefined ? {} : { topicKey: runTopicKey(options.topic, options.topicKey) }),
           files: (options.files ?? []).map(fileWire),
+          onBehalfOf: options.onBehalfOf ?? "",
+          asSystem: this.system,
+          mode: modeWire(options.mode),
         };
         return runOf((await this.syscall({ agentRun: start })).agentRun, "agent_run");
       },
@@ -886,7 +1093,8 @@ export class Ctx {
       send: async (runId, text, options = {}) => {
         checkCall("ctx.agents.send()", options);
         const files = (options.files ?? []).map(fileWire);
-        const r = await this.syscall({ agentSend: { runId, text, requestId: this.request.id, files } });
+        const onBehalfOf = options.onBehalfOf ?? "";
+        const r = await this.syscall({ agentSend: { runId, text, requestId: this.request.id, files, asSystem: this.system, onBehalfOf } });
         return Number(r.agentInput?.seq ?? 0);
       },
       cancel: async (runId) => runOf((await this.syscall({ agentCancel: { runId } })).agentRun, "agent_cancel"),
@@ -941,6 +1149,7 @@ export class Ctx {
             singleton: options.singleton ?? "",
             requestId: this.request.id,
             tx: this.tx,
+            asSystem: this.system,
           },
         });
         const e = r.jobEnqueued;
@@ -949,7 +1158,7 @@ export class Ctx {
       },
       cancel: async (run) => {
         const runId = typeof run === "string" ? run : run.runId;
-        const r = await this.syscall({ jobCancel: { runId, requestId: this.request.id } });
+        const r = await this.syscall({ jobCancel: { runId, requestId: this.request.id, asSystem: this.system } });
         if (!r.jobCancelled) throw internal(new Error("the platform answered a cancel with something else"));
         return !!r.jobCancelled.cancelled;
       },
@@ -963,8 +1172,67 @@ export class Ctx {
   get files(): Files {
     return (
       this.session.files ??
-      new PlatformFiles({ syscall: (call) => this.syscall(call), requestId: this.request.id, signal: this.request.signal })
+      new PlatformFiles({
+        syscall: (call) => this.syscall(call),
+        requestId: this.request.id,
+        signal: this.request.signal,
+        asSystem: this.system,
+      })
     );
+  }
+
+  /**
+   * The workspace operations of the request's caller (workspace.ts): `invitations.create` / `revoke`,
+   * `groups.create` / `rename` / `delete` / `addMember` / `removeMember`, `access.grant` / `revoke`, and `call` for any
+   * operation by its name. Each must be declared in `plugin({ workspaceOperations })` (403 `forbidden` otherwise);
+   * it is done with the caller's workspace permissions, never the plugin's; in an agent's delegated call it is the
+   * speaker's (the person the run acts for), by their permissions, the agent's adding nothing. Without a caller (a
+   * job, a schedule, `ctx.asSystem(..)`): 403 `forbidden`. 503 `unavailable`: the outcome is unknown, call again with the same idempotency key.
+   */
+  get workspace(): Workspace {
+    return new Workspace({
+      syscall: (call) => this.syscall(call),
+      requestId: this.request.id,
+      asSystem: this.system,
+      roleName: (role) => this.caller.roleFullName(role as RoleLike),
+    });
+  }
+
+  /**
+   * The credentials of an `api` connection, fresh: `<name>` of one of the plugin's connections, or
+   * `<dependency>.<name>` of one in `plugin({ usesConnections })`. A connection on OAuth 2.0 is refreshed by the
+   * platform; the plugin never sees a refresh token or a client secret. The plugin's code calls the API itself:
+   *
+   * ```ts
+   * const gh = await ctx.connection("github");
+   * const repos = await fetch(`${gh.baseUrl}/user/repos`, { headers: gh.headers });
+   * ```
+   *
+   * The caller of the request or job run must hold one of the connection's `roles` (a dependency's connection: one of
+   * the roles the dependency lists); code with no caller (a schedule, a job run as the system) always may.
+   *
+   * Errors: 404 `unknown_connection` (not a connection the plugin may read), 403 `missing_role` (the caller holds none
+   * of the connection's `roles`), 409 `not_set_up` (an owner or admin has not filled it in), 409 `needs_sign_in` (an
+   * owner or admin has to sign in to it again: tell the person so), 503 `cancelled` (the request or run has ended),
+   * 503 `unavailable` (try again in a moment).
+   */
+  async connection(name: string): Promise<ConnectionAuth> {
+    let r: SyscallResult;
+    try {
+      r = await this.session.syscall({ connection: { name, requestId: this.request.id } });
+    } catch (e) {
+      // an `unavailable` refusal comes as `unavailable: <why>`: keep the why
+      if (e instanceof SyscallError && e.message.startsWith("unavailable: ")) throw unavailable(e.message.slice(13));
+      throw syscallFailed(e);
+    }
+    const c = r.connection;
+    if (!c) throw internal("the platform answered connection with something else");
+    return {
+      name: c.name || name,
+      baseUrl: c.baseUrl ?? "",
+      headers: { ...(c.headers ?? {}) },
+      expiresAtMs: Number(c.expiresAtMs ?? 0),
+    };
   }
 
   /** Aborted at the deadline or when the session ends (the same as `ctx.request.signal`); in a job's run, when it must stop. */
@@ -975,6 +1243,27 @@ export class Ctx {
   /** The `Idempotency-Key` header, when the caller sent one (the same as `ctx.request.idempotencyKey`). */
   get idempotencyKey(): string | undefined {
     return this.request.idempotencyKey;
+  }
+
+  /**
+   * The caller's address (IPv4 or IPv6) as the platform saw it, the only one to trust (a caller's own forwarding
+   * headers never reach the plugin); empty for a call from another plugin and in jobs (`ctx.request.clientAddress`).
+   */
+  get clientAddress(): string {
+    return this.request.clientAddress ?? "";
+  }
+
+  /**
+   * The public URL the request was made to (scheme, host, path, query), for senders that sign the URL; empty for a call
+   * from another plugin and in jobs (`ctx.request.url`).
+   */
+  get requestUrl(): string {
+    return this.request.url ?? "";
+  }
+
+  /** What the caller sent: JSON or a form the platform turned into the request message (`ctx.request.bodyFormat`). */
+  get bodyFormat(): BodyFormat {
+    return this.request.bodyFormat ?? "unspecified";
   }
 
   /**
@@ -1047,6 +1336,14 @@ export class Ctx {
    */
   get notifications(): Notifications {
     return new Notifications({ syscall: (call) => this.syscall(call), requestId: this.request.id, tx: this.tx });
+  }
+
+  /**
+   * Access introspection of the plugin's own entities (introspect.ts): `who(entity, id, perm)` holds a permission on
+   * a row, and why; `explain(entity, id, perm, userId)` whether one member does.
+   */
+  get access(): AccessIntrospection {
+    return new AccessIntrospection({ syscall: (call) => this.syscall(call), requestId: this.request.id, asSystem: this.system });
   }
 
   /**
@@ -1163,12 +1460,6 @@ export class Ctx {
   }
 
   /**
-   * The same context with the system's rights on the plugin's own entities: its repository calls (and the
-   * transactions it begins) bypass the access rules within the scope the plugin declares for `authz:bypass`
-   * (outside it, 403 `capability_missing`), read masked columns, and are recorded in the workspace's audit with the
-   * caller, the request and `reason`.
-   */
-  /**
    * The plugin's settings (`plugin({ settings: settingsDef(schema) })`): what an owner or an admin saved, else the
    * declared defaults. Read from the process's memory (the platform sends each change), so it is cheap to call in every
    * handler; the value is frozen and shared. A required setting no one has set yet is a 409 `settings_required` naming
@@ -1182,6 +1473,13 @@ export class Ctx {
     return cache.get(schema);
   }
 
+  /**
+   * The same context with the system's rights on the plugin's own entities: its repository calls (and the
+   * transactions it begins) bypass the access rules within the scope the plugin declares for `authz:bypass`
+   * (outside it, 403 `capability_missing`), read masked columns, and are recorded in the workspace's audit with the
+   * caller, the request and `reason`. Its `agents.run` and `agents.send` act as the plugin itself, on its own agents
+   * (`AgentRunOptions.onBehalfOf`).
+   */
   asSystem(reason: string): this {
     const Kind = this.constructor as typeof Ctx;
     return new Kind(this.session, this.caller, this.request, this.plugin, this.log, this.tx, reason, this.job) as this;

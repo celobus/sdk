@@ -27,8 +27,8 @@
 // null for the current version; equal to ValidFrom on a delete), Change (baseline, insert, update, delete, restore) and
 // who made it: ChangedBy (the person or service account, null for a system context or a job without one),
 // ChangedByKind (person, service, job, system, platform, anonymous) and ChangedByPlugin (the plugin whose call made
-// it). Two changes are never merged; an update that changes no kept column is none; a soft delete is a delete, undoing
-// it a restore. When the history begins (the install of a version that keeps it, or an upgrade that keeps a new
+// it), and Via (the agent's account when the person made it through an agent's delegated run). Two changes are
+// never merged; an update that changes no kept column is none; a soft delete is a delete, undoing it a restore. When the history begins (the install of a version that keeps it, or an upgrade that keeps a new
 // column) every row is written as it is then, as baseline; on a large table in the background, and until it is whole
 // a read of the history is refused (unavailable, with how far it is). Changes reach the lake within seconds, in order.
 //
@@ -57,7 +57,8 @@ namespace Celobus.Sdk;
 public sealed class HistoryRow<T> where T : class
 {
     internal HistoryRow(Id<T> id, T row, IReadOnlySet<string> held, DateTimeOffset validFrom, DateTimeOffset? validTo,
-        string change, Id<Platform.User>? changedBy, string changedByKind, string? changedByPlugin, DateOnly? day)
+        string change, Id<Platform.User>? changedBy, string changedByKind, string? changedByPlugin, DateOnly? day,
+        Id<Platform.User>? via = null)
     {
         Id = id;
         Row = row;
@@ -69,6 +70,7 @@ public sealed class HistoryRow<T> where T : class
         ChangedByKind = changedByKind;
         ChangedByPlugin = changedByPlugin;
         Day = day;
+        Via = via;
     }
 
     private readonly IReadOnlySet<string> _held;
@@ -102,6 +104,12 @@ public sealed class HistoryRow<T> where T : class
 
     /// <summary>Read per day (<c>EachDay()</c>): the day.</summary>
     public DateOnly? Day { get; }
+
+    /// <summary>
+    /// The agent's account through which <see cref="ChangedBy"/> made the change, from the agent's delegated run;
+    /// null for a change the person (or account) made themselves. Column <c>via_user_id</c>.
+    /// </summary>
+    public Id<Platform.User>? Via { get; }
 
     /// <summary>Whether this change has a value of the kept column (<c>h.Has(t =&gt; t.Status)</c>).</summary>
     public bool Has<TV>(Expression<Func<T, TV>> column)
@@ -149,7 +157,8 @@ public sealed class HistoryRow<T> where T : class
             Text("changedBy") is { Length: > 0 } by ? new Id<Platform.User>(by) : null,
             Required("changedByKind"),
             Text("changedByPlugin"),
-            Text("day") is { } day ? DateOnly.ParseExact(day, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) : null);
+            Text("day") is { } day ? DateOnly.ParseExact(day, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) : null,
+            Text("viaUserId") is { Length: > 0 } via ? new Id<Platform.User>(via) : null);
     }
 }
 
@@ -200,5 +209,8 @@ internal static partial class Schema
 
     /// <summary>The columns every history has besides the entity's <c>id</c> and its kept ones.</summary>
     public static readonly HashSet<string> HistoryColumns =
-        ["valid_from", "valid_to", "change", "changed_by", "changed_by_kind", "changed_by_plugin", "day", "seq"];
+        ["valid_from", "valid_to", "change", "changed_by", "changed_by_kind", "changed_by_plugin", "via_user_id", "day", "seq"];
+
+    /// <summary>A history's own column a <c>HistoryRow</c> member names, where it is not the member's name in snake_case.</summary>
+    public static string HistoryColumn(string member) => member == nameof(HistoryRow<object>.Via) ? "via_user_id" : Names.Snake(member);
 }

@@ -1,5 +1,5 @@
-//! Plugin settings: what an owner or an admin of the workspace sets for an installed plugin (a webhook, a limit, an
-//! API key), declared by the plugin as one message of kind `settings` and a form over its fields.
+//! Plugin settings: what an owner or an admin of the workspace sets for an installed plugin (a webhook, a limit, its
+//! token), declared by the plugin as one message of kind `settings` and a form over its fields.
 //!
 //! This module is the one implementation of their rules, shared by `celobus plugin check`, the platform when it saves
 //! values and the CLI before it sends them:
@@ -1023,6 +1023,7 @@ fn kind_in(f: &Field, enums: &[Enum]) -> Option<Kind> {
 fn empty_descriptor() -> Descriptor {
     Descriptor {
         schema: crate::SCHEMA,
+        contract: 1,
         id: String::new(),
         version: String::new(),
         title: String::new(),
@@ -1033,6 +1034,8 @@ fn empty_descriptor() -> Descriptor {
         permissions: vec![],
         agents: vec![],
         connections: vec![],
+        uses_connections: vec![],
+        workspace_operations: vec![],
         dependencies: vec![],
         enums: vec![],
         messages: vec![],

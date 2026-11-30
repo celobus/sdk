@@ -20,6 +20,7 @@ export const note = entity({
     a.read(owner, greeted, manager);
     a.create(owner);
     a.update(owner);
+    a.permit("share", owner, manager);
     a.delete(owner, manager);
     a.mask("secret", [manager]);
   },
@@ -50,6 +51,8 @@ export const noteCount = t.message("NoteCount", { count: t.bigint() });
 export const notesByOwnerRequest = t.message("NotesByOwnerRequest", { minNotes: t.bigint() });
 export const noteTally = t.message("NoteTally", { ownerId: t.ref(platform.user), notes: t.bigint() });
 export const notesByOwnerReply = t.message("NotesByOwnerReply", { owners: t.array(noteTally) });
+export const noteReadersRequest = t.message("NoteReadersRequest", { id: t.ref(() => note) });
+export const noteReadersReply = t.message("NoteReadersReply", { names: t.array(t.text()), total: t.int() });
 
 export const hello = endpoint({
   description: "Greets.",
@@ -143,6 +146,17 @@ export const notesByOwner = endpoint({
   },
 });
 
+export const noteReaders = endpoint({
+  description: "Lists who reads a note.",
+  input: noteReadersRequest,
+  output: noteReadersReply,
+  readOnly: true,
+  async handler(ctx, { id }) {
+    const who = await ctx.access.who(note, id, "read");
+    return { names: who.people.map((p) => p.name), total: who.total };
+  },
+});
+
 export default plugin({
   id: "hello",
   version: "0.1.0",
@@ -155,5 +169,5 @@ export default plugin({
   },
   dependencies: [{ plugin: "greeter", calls: ["Greet"] }],
   entities: { note, greeting },
-  endpoints: { hello, getNote, saveNote, deleteNote, listNotes, countAllNotes, notesByOwner },
+  endpoints: { hello, getNote, saveNote, deleteNote, listNotes, countAllNotes, notesByOwner, noteReaders },
 });

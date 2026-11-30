@@ -101,6 +101,16 @@ public class LakeTests
     private static readonly DateOnly Day = new(2026, 1, 1);
 
     [Fact]
+    public async Task ASystemContextsWriteCarriesItsReason()
+    {
+        var (ctx, platform) = LakeCtx();
+        var row = new StockFileRow(Day, "a", "1");
+        await ctx.Lake().Table<StockFileRow>().AppendAsync([row], "k1");
+        await ctx.AsSystem("payment webhook").Lake().Table<StockFileRow>().AppendAsync([row], "k2");
+        Assert.Equal(["", "payment webhook"], platform.Calls.Select(c => c.LakeWrite.AsSystem));
+    }
+
+    [Fact]
     public async Task AWriteGoesInChunksAndCommitsWithTheLast()
     {
         var (ctx, platform) = LakeCtx();

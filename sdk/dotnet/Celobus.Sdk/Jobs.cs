@@ -8,7 +8,7 @@
 //
 //   public sealed class RemindUnpaidJob : Job<RemindUnpaid>
 //   {
-//       public override void Configure(JobOptions j) => j.Cron("0 9 * * 1-5").AsSystem()
+//       public override void Configure(JobOptions j) => j.Cron("0 9 * * 1-5").AsSystem().Roles(Role.WorkspaceAdmin)
 //           .Retry(Retry.Exponential(3, TimeSpan.FromMinutes(1))).Timeout(TimeSpan.FromMinutes(2));
 //
 //       public override async Task Run(Ctx ctx, RemindUnpaid p) { /* … */ }
@@ -30,10 +30,11 @@ namespace Celobus.Sdk;
 /// <c>j.Name(..)</c> to choose another); its full name in logs and on screens is <c>&lt;plugin&gt;.&lt;key&gt;</c>.
 /// Enqueueing picks the job by the payload's type, so no two jobs share a payload message.
 /// <para>
-/// Defaults: started only when enqueued (<c>j.Cron(..)</c> adds a schedule), as the caller who enqueued it
-/// (<c>j.AsSystem()</c>: as the plugin's system principal), 3 retries 30 s apart backing off exponentially
-/// (<c>j.Retry(..)</c>), a timeout of 5 minutes (1 s to 1 h, <c>j.Timeout(..)</c>), one run at a time (1 to 64,
-/// <c>j.Concurrency(..)</c>).
+/// Defaults: started only when enqueued (<c>j.Cron(..)</c> adds a schedule), enqueued only by the plugin's code with
+/// no caller (a scheduled run, a run as the system; <c>j.Roles(..)</c>: by a caller holding one of them too), as
+/// whoever enqueued it (<c>j.AsSystem()</c>: as the plugin's system principal), 3 retries 30 s apart backing off
+/// exponentially (<c>j.Retry(..)</c>), a timeout of 5 minutes (1 s to 1 h, <c>j.Timeout(..)</c>), one run at a time (1
+/// to 64, <c>j.Concurrency(..)</c>).
 /// </para>
 /// One instance runs every attempt, concurrently: keep no per-run state in fields.
 /// </summary>
@@ -71,6 +72,7 @@ public sealed class JobOptions
     internal string Description { get; private set; } = "";
     internal string CronValue { get; private set; } = "";
     internal bool IsSystem { get; private set; }
+    internal List<string> RoleList { get; } = [];
     internal Retry? RetryValue { get; private set; }
     internal TimeSpan? TimeoutValue { get; private set; }
     internal int? ConcurrencyValue { get; private set; }
@@ -104,6 +106,19 @@ public sealed class JobOptions
     public JobOptions AsSystem()
     {
         IsSystem = true;
+        return this;
+    }
+
+    /// <summary>
+    /// Who may enqueue it besides the plugin's code with no caller: a caller holding one of these roles, a role of this
+    /// plugin or a workspace role (<c>Role.WorkspaceMember</c>; at most 32, each once). Anyone else is refused with
+    /// <c>missing_role</c>, and so is everyone when it has no roles. Its runs run as the caller who enqueued them (as
+    /// the system with <see cref="AsSystem"/>); a scheduled run always runs as the system. The workspace's "run now"
+    /// follows the same rule for the person who starts it.
+    /// </summary>
+    public JobOptions Roles(params Role[] roles)
+    {
+        RoleList.AddRange(roles.Select(r => r.Name));
         return this;
     }
 
@@ -244,7 +259,10 @@ public sealed class Jobs
     /// <c>await</c>. In a declared transaction (<c>tx.Jobs</c>) the run is written in it and exists only if it commits;
     /// a singleton enqueue there may wait for a concurrent transaction enqueuing the same key. Errors: 400
     /// <c>invalid</c> (no job takes this payload, <c>At</c> more than a year ahead), 413 <c>payload_too_large</c> (over
-    /// 64 KiB: put larger input in an entity and pass its id), 429 <c>queue_full</c> (10,000 pending runs of the plugin).
+    /// 64 KiB: put larger input in an entity and pass its id), 429 <c>queue_full</c> (10,000 pending runs of the plugin),
+    /// 403 <c>missing_role</c> (the caller holds none of the job's roles, <c>JobOptions.Roles</c>; a job without roles is
+    /// enqueued by the system only: a schedule, a run as the system, code with no caller), 503 <c>cancelled</c> (the
+    /// request or run making the call has ended).
     /// </summary>
     public Enqueue Enqueue<T>(T payload) where T : class => new(_ctx, payload ?? throw new ArgumentNullException(nameof(payload)));
 
@@ -254,7 +272,7 @@ public sealed class Jobs
     /// </summary>
     public async Task<bool> Cancel(string runId)
     {
-        var r = await _ctx.Syscall(new V1.Syscall { JobCancel = new V1.JobCancel { RunId = runId, RequestId = _ctx.Request.Id } });
+        var r = await _ctx.Syscall(new V1.Syscall { JobCancel = new V1.JobCancel { RunId = runId, RequestId = _ctx.Request.Id, AsSystem = _ctx.System } });
         return (r.JobCancelled ?? throw PluginError.Unavailable("platform: unexpected syscall result")).Cancelled;
     }
 
@@ -332,7 +350,10 @@ public sealed class Enqueue
         if (size > Jobs.MaxPayload)
             throw new PluginError(413, "payload_too_large",
                 $"the payload of {job} is {size} bytes, over 64 KiB: put larger input in an entity and pass its id");
-        var m = new V1.JobEnqueue { Job = job, Payload = payload, Singleton = _singleton, RequestId = _ctx.Request.Id, Tx = _ctx.Tx };
+        var m = new V1.JobEnqueue
+        {
+            Job = job, Payload = payload, Singleton = _singleton, RequestId = _ctx.Request.Id, Tx = _ctx.Tx, AsSystem = _ctx.System,
+        };
         if (_delayMs is { } d) m.DelayMs = d;
         if (_atUnixMs is { } a) m.AtUnixMs = a;
         return m;

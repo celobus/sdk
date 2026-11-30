@@ -359,3 +359,37 @@ async fn the_lake_s_refusals_carry_their_status() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_system_context_s_write_carries_its_reason() {
+    let (ctx, seen) = lake_platform();
+    let rows = || {
+        vec![StockFileRow {
+            loaded_on: day("2026-01-01"),
+            sku: "a".into(),
+            on_hand: "1".into(),
+        }]
+    };
+    let lake = ctx.lake();
+    lake.table::<StockFileRow>()
+        .append(rows())
+        .key("k1")
+        .await
+        .unwrap();
+    let hook = ctx.as_system("payment webhook");
+    hook.lake()
+        .table::<StockFileRow>()
+        .append(rows())
+        .key("k2")
+        .await
+        .unwrap();
+    let calls = seen.lock().unwrap().clone();
+    let reasons: Vec<&str> = calls
+        .iter()
+        .map(|c| match c {
+            syscall::Call::LakeWrite(w) => w.as_system.as_str(),
+            _ => panic!("{c:?}"),
+        })
+        .collect();
+    assert_eq!(reasons, ["", "payment webhook"]);
+}

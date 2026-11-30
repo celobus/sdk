@@ -4,7 +4,11 @@
 //! dialog form (a note, an alternate button), a sidebar group with a live alert badge, two commands (one opens the
 //! report with args), a palette search source with an action and topics; an activity screen of catalog 3 (a fill
 //! split with a header, a stream of note posts with a packing job's process, a strip of live jobs, a composer, a
-//! side panel with a toggle and a searchable list) and an assign dialog with a pick input. Its `--describe` must equal
+//! side panel with a toggle and a searchable list) and an assign dialog with a pick input; a scheduled job that starts
+//! its agent for each clerk (the plugin itself, for a member); an agent in service and delegated mode with its scopes
+//! and call scopes, and one in service mode with none (no narrowing); a public endpoint `Subscribe` (anyone, JSON or a form)
+//! and a public raw endpoint `PaymentHook` (a webhook checked with an HMAC, and a GET that echoes its URL check's
+//! challenge). Its `--describe` must equal
 //! `../descriptor.json`, as the TypeScript and C# versions' must.
 
 use celobus_sdk::prelude::*;
@@ -164,6 +168,22 @@ pub struct Reaction {
 }
 
 #[derive(Message, Clone, Debug, Default)]
+pub struct ProposalLine {
+    pub label: String,
+    pub value: String,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct Proposal {
+    pub id: String,
+    pub title: String,
+    pub lines: Vec<ProposalLine>,
+    pub state: String,
+    pub note: String,
+    pub can: bool,
+}
+
+#[derive(Message, Clone, Debug, Default)]
 pub struct JobStep {
     pub kind: String,
     pub title: String,
@@ -204,6 +224,7 @@ pub struct Note {
     pub job: Option<Job>,
     pub job_id: String,
     pub files: Vec<File>,
+    pub proposals: Vec<Proposal>,
 }
 
 #[derive(Message, Clone, Debug, Default)]
@@ -307,6 +328,7 @@ pub struct NoteActionRequest {
     pub action: String,
     pub text: String,
     pub emoji: String,
+    pub proposal: String,
 }
 
 #[derive(Message, Clone, Debug, Default)]
@@ -489,6 +511,19 @@ fn order_screen() -> Screen {
         });
         let back = s.action("back", |a| a.back());
         let remind = s.action("remind", |a| a.toast("Reminder sent"));
+        let notes = s.query(
+            "notes",
+            Query::call(get_activity)
+                .arg(GetActivityRequest::order, order.field(Order::number))
+                .rows(ActivityView::notes),
+        );
+        let add = s.action("add", |a| {
+            a.call(add_note, |c| {
+                c.arg(AddNoteRequest::order, order.field(Order::number))
+                    .arg(AddNoteRequest::text, form::text())
+            })
+            .merge(&notes, result(AddNoteResponse::note))
+        });
         s.title(order.field(Order::number));
         stack([
             breadcrumbs([
@@ -526,6 +561,21 @@ fn order_screen() -> Screen {
                 .money_in("USD"),
             ])
             .ratios([2, 1]),
+            // the order's discussion goes beside the record on a wide page
+            stack([
+                label("Discussion"),
+                stream(&notes)
+                    .key(Note::id)
+                    .post(|p| p.author(Note::by).time(Note::time).markdown(Note::text))
+                    .empty("No notes yet.")
+                    .id("discussion")
+                    .into(),
+                composer(&add)
+                    .for_stream("discussion")
+                    .placeholder("Write a note")
+                    .into(),
+            ])
+            .side(),
         ])
     })
 }
@@ -726,6 +776,9 @@ fn activity_screen() -> Screen {
                         .arg(NoteActionRequest::action, name);
                     match &form_value {
                         Some(v) if name == "react" => c.arg(NoteActionRequest::emoji, v.clone()),
+                        Some(v) if name.ends_with("_proposal") => {
+                            c.arg(NoteActionRequest::proposal, v.clone())
+                        }
                         Some(v) => c.arg(NoteActionRequest::text, v.clone()),
                         None => c,
                     }
@@ -736,6 +789,8 @@ fn activity_screen() -> Screen {
         let react = on_note(s, "react", Some(form::emoji()));
         let edit = on_note(s, "edit", Some(form::text()));
         let retry = on_note(s, "retry", None);
+        let confirm = on_note(s, "confirm_proposal", Some(form::proposal()));
+        let decline = on_note(s, "decline_proposal", Some(form::proposal()));
         let open_job = s.row_action("open_job", &notes, |a, r| {
             a.set_param(job, r.get(Note::job_id))
         });
@@ -781,6 +836,18 @@ fn activity_screen() -> Screen {
             .reactions(Note::reactions, Reaction::emoji, Reaction::count, &react)
             .reactions_mine(Reaction::mine)
             .quick(["👍", "✅"])
+            .proposals(
+                Note::proposals,
+                Proposal::id,
+                Proposal::title,
+                Proposal::lines,
+                Proposal::state,
+                &confirm,
+            )
+            .proposals_decline(&decline)
+            .proposals_note(Proposal::note)
+            .proposals_can(Proposal::can)
+            .proposals_labels("Confirm", "Decline")
             .summary(Note::replies.then(Replies::count), &open_job)
             .summary_label(
                 t(
@@ -875,6 +942,7 @@ fn activity_screen() -> Screen {
                 .on_seen_when(row_value(Note::mine).ne(true))
                 .id("notes")
                 .label("Notes")
+                .carry("Order notes")
                 .visible(tab.val().eq("notes")),
             stream(&notes)
                 .key(Note::id)
@@ -1011,6 +1079,69 @@ fn assign_dialog() -> Overlay {
     })
 }
 
+// the payload of the morning digest: nothing (a schedule's run)
+#[derive(Message, Clone, Debug, Default)]
+#[message(job)]
+pub struct MorningDigest {}
+
+/// Every weekday morning (a schedule: no caller) the plugin itself asks its helper about yesterday's open orders,
+/// once for each clerk: a run of its own agent that works for that clerk, who is told when it ends.
+async fn morning_digest(ctx: Ctx, _: MorningDigest) -> Result<()> {
+    for clerk in ctx.members().list().await? {
+        if clerk.kind != CallerKind::User || !clerk.roles.iter().any(|r| r == "shop.clerk") {
+            continue;
+        }
+        let options = RunOptions::default().on_behalf_of(&clerk.id).notify();
+        ctx.agents()
+            .run_with(
+                "helper",
+                "Which orders from yesterday are still open?",
+                options,
+            )
+            .await?;
+    }
+    Ok(())
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct SubscribeRequest {
+    pub email: String,
+    pub consent: bool,
+    pub source: Option<String>,
+}
+
+/// A newsletter sign-up: anyone may call it, with JSON or a form; it writes nothing.
+async fn subscribe(ctx: Ctx, req: SubscribeRequest) -> Result<Done> {
+    if ctx.caller().is_anonymous() && !req.consent {
+        return Err(Error::invalid("consent required"));
+    }
+    Ok(Done { ok: true })
+}
+
+/// The payment provider's signing secret (a test constant: the plugin has no settings).
+const PAYMENT_SECRET: &[u8] = b"shop-conformance-secret";
+
+/// The payment provider's webhook: a GET echoes its URL check's `challenge`; a POST is checked against the
+/// `x-signature` header (`sha256=` and the hex HMAC-SHA-256 of the body) and answers 400 when it does not match.
+async fn payment_hook(_ctx: Ctx, req: HttpRequest) -> Result<HttpResponse> {
+    if req.method() == Method::Get {
+        return Ok(HttpResponse::ok().text(req.query_value("challenge").unwrap_or_default()));
+    }
+    let signature = req.header("x-signature").unwrap_or("");
+    let ok = celobus_sdk::webhook::verify_hmac(
+        celobus_sdk::webhook::HmacAlg::Sha256,
+        PAYMENT_SECRET,
+        req.body(),
+        signature,
+        celobus_sdk::webhook::SigEncoding::Hex,
+        Some("sha256="),
+    );
+    if !ok {
+        return Ok(HttpResponse::status(400).text("bad signature"));
+    }
+    Ok(HttpResponse::ok())
+}
+
 fn plugin() -> Plugin {
     Plugin::new("shop", "1.0.0")
         .role(CLERK)
@@ -1026,9 +1157,12 @@ fn plugin() -> Plugin {
                 .timeout(std::time::Duration::from_secs(900))
                 .skills(["order-notes"])
                 .topic(ORDERS)
-                .delegates(["packer"])
                 .connection("models")
-                .ssh_key(),
+                .ssh_key()
+                .callers([CLERK, Role::WORKSPACE_ADMIN])
+                .modes([AgentMode::Service, AgentMode::Delegated])
+                .scopes([Scope::READ, Scope::WRITE])
+                .call_scopes([Scope::READ]),
         )
         .connection(
             Connection::llm("models")
@@ -1036,10 +1170,19 @@ fn plugin() -> Plugin {
                 .describe("The model provider the order helper runs on."),
         )
         .connection(Connection::stt("speech"))
+        .workspace_operation("groups_add_member")
+        .workspace_operation("invitations_create")
         .agent(
             Agent::new("packer")
                 .describe("Says how an order is packed.")
-                .admin(),
+                .admin()
+                .callers([Role::WORKSPACE_ADMIN]),
+        )
+        .job(
+            celobus_sdk::Job::new(morning_digest)
+                .describe("Asks the helper about open orders for each clerk")
+                .cron("0 8 * * 1-5")
+                .as_system(),
         )
         .endpoint(Endpoint::new(list_orders).ui().read_only())
         .endpoint(Endpoint::new(get_order).ui().read_only())
@@ -1081,6 +1224,17 @@ fn plugin() -> Plugin {
             Endpoint::new(assign)
                 .ui()
                 .idempotency(Idempotency::Optional),
+        )
+        .endpoint(
+            Endpoint::new(subscribe)
+                .auth(Auth::Public)
+                .describe("Signs up for the newsletter."),
+        )
+        .raw(
+            Raw::new("PaymentHook", payment_hook)
+                .auth(Auth::Public)
+                .methods([Method::Post, Method::Get])
+                .describe("Takes the payment provider's events."),
         )
         .topic(ORDERS.roles([CLERK]))
         .topic(ORDER.decl().authorize(get_order))

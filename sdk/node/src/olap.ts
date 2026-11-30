@@ -240,7 +240,7 @@ export class Snapshot {
     if (this.error) throw new RpcError(400, "invalid", this.error);
     if (this.entities.length === 0) throw new RpcError(400, "invalid", "a snapshot names the entities it loads: .load(e)");
     const r = (await this.link.syscall({
-      analyticsLoad: { requestId: this.link.requestId, entities: [...this.entities] },
+      analyticsLoad: { requestId: this.link.requestId, entities: [...this.entities], asSystem: this.link.asSystem },
     })) as { analyticsTicket?: WireTicket | null };
     if (!r.analyticsTicket) throw internal(new Error("the platform answered a snapshot's request with something else"));
     return new LoadTicket(this.link, statusOf(r.analyticsTicket));

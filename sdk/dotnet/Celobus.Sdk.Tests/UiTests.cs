@@ -169,6 +169,20 @@ public class UiTests
     }
 
     [Fact]
+    public void ASidePartIsWrittenOnlyWhereItIsSet()
+    {
+        var j = ScreenJson(s => U.Stack(
+            U.RecordHeader("Invoice INV-1001"),
+            U.Label("Facts"),
+            U.Stack(U.Label("Discussion"), U.Text("No notes yet")).Side()));
+        var kids = j["layout"]!["stack"]!["children"]!;
+        Same("true", kids[2]!["side"]);
+        Same("""{"text":{"text":"Discussion","style":"label"}}""", kids[2]!["stack"]!["children"]![0]);
+        Assert.False(kids[1]!.AsObject().ContainsKey("side"));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(j.ToJsonString(), "\"side\""));
+    }
+
+    [Fact]
     public void ParamsStateAndQueries()
     {
         var j = ScreenJson(s =>

@@ -1044,12 +1044,23 @@ impl<P: Message> S<P> {
             name: name.into(),
             ty,
             default: Some(default.encode()),
+            phone_default: None,
             reset: vec![],
         });
         StateRef {
             name: name.into(),
             _t: PhantomData,
         }
+    }
+
+    /// State with its default, and another first value on a phone (catalog 4): a sessions screen that opens on a new
+    /// session on a desktop and on the list on a phone, `s.state_phone("fresh", true, false)`.
+    pub fn state_phone<T: FieldValue>(&mut self, name: &str, default: T, phone: T) -> StateRef<T> {
+        let r = self.state(name, default);
+        if let Some(s) = self.scope.state.last_mut() {
+            s.phone_default = Some(phone.encode());
+        }
+        r
     }
 
     pub fn query<Req, Resp, Row>(
@@ -1466,7 +1477,7 @@ impl Chain {
 
 // ---------------------------------------------------------------------------------------------- nodes
 
-/// A primitive with its common options: `.visible(cond)`, `.enabled(cond)`, `.fallback(node)`.
+/// A primitive with its common options: `.visible(cond)`, `.enabled(cond)`, `.fallback(node)`, `.side()`.
 #[derive(Clone, Debug)]
 pub struct N(pub Node);
 
@@ -1487,6 +1498,16 @@ impl N {
 
     pub fn fallback(mut self, n: N) -> Self {
         self.0.fallback = Some(Box::new(n.0));
+        self
+    }
+
+    /// A part of a record drawn beside it: on a wide record page it takes the right column, full height, and scrolls
+    /// itself (a conversation on the record: a `stack` of a header line, a `stream` and a `composer`); everywhere
+    /// else, and in a client that does not know it, it is drawn in place. Only on a direct child of the record's
+    /// `stack` (the one that starts with its `record_header`), at most one per record: `celobus plugin check` refuses
+    /// it elsewhere (`E_UI_SIDE_PLACE`) and a second one (`E_UI_SIDE_MANY`).
+    pub fn side(mut self) -> Self {
+        self.0.side = true;
         self
     }
 }
@@ -1592,6 +1613,7 @@ pub fn split(list: N, detail: N) -> N {
         fill: false,
         resize: None,
         expand: None,
+        sidebar: None,
     }))
 }
 
@@ -1954,6 +1976,10 @@ pub fn list<Resp, R, T>(q: &Q<Resp, R>, title: Field<R, T>) -> ListB<R> {
             online: None,
             limit: None,
             group_label: None,
+            tile: None,
+            select: None,
+            section: None,
+            search_state: None,
         },
         _r: PhantomData,
     }

@@ -113,6 +113,17 @@ function ctxWith(answer, deadlineMs = 60_000) {
   return { ctx: new Ctx(session, new Caller(undefined, "retail", () => undefined), request, { id: "retail", version: "1.0.0" }, quiet), seen };
 }
 
+test("a system context's request carries its reason on the wire", async () => {
+  retail.describe();
+  const { celldDefinition } = await import("../dist/serve.js");
+  const session = celldDefinition().service.Session;
+  const encoded = (call) => session.requestDeserialize(session.requestSerialize({ syscall: { id: "1", ...call } })).syscall;
+  const { ctx, seen } = ctxWith(() => ({ analyticsTicket: { ticket: "t1", state: "PENDING", entities: [], requestedAt: "0" } }));
+  await ctx.analytics().snapshot().load(storeMetric).request();
+  await ctx.asSystem("payment webhook").analytics().snapshot().load(storeMetric).request();
+  assert.deepEqual(seen.map((c) => encoded(c).analyticsLoad.asSystem), ["", "payment webhook"]);
+});
+
 test("a request answers a ticket and wait follows it to its end", async () => {
   retail.describe();
   let asked = 0;
@@ -134,7 +145,7 @@ test("a request answers a ticket and wait follows it to its end", async () => {
   const done = await ticket.wait();
   assert.deepEqual([done.state, done.generation, done.loads[0].rows], ["done", 7, 3]);
   assert.ok(done.loads[0].loadedAt instanceof Date);
-  assert.deepEqual(seen[0], { analyticsLoad: { requestId: "77", entities: ["store_metric"] } });
+  assert.deepEqual(seen[0], { analyticsLoad: { requestId: "77", entities: ["store_metric"], asSystem: "" } });
   assert.deepEqual(seen.slice(1).map((c) => c.analyticsLoadStatus), [
     { requestId: "77", ticket: "t1", waitMs: 30_000 },
     { requestId: "77", ticket: "t1", waitMs: 30_000 },

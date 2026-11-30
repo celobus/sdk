@@ -93,10 +93,45 @@ internal static partial class Descriptor
             var agent = new JsonObject { ["name"] = a.Name, ["roles"] = Strings(a.RoleList) };
             // each left out when not declared, so a plugin without them describes itself as before
             if (a.WorkspaceList.Count > 0) agent["workspace"] = Strings(a.WorkspaceList);
-            if (a.DelegateList.Count > 0) agent["delegates"] = Strings(a.DelegateList);
             if (a.ConnectionName.Length > 0) agent["connection"] = a.ConnectionName;
             if (a.HasSshKey) agent["ssh_key"] = true;
             if (a.IsAdmin) agent["admin"] = true;
+            if (a.CallerList.Count > 0)
+            {
+                CheckRoleList(a.CallerList, roleNames, $"agents.{a.Name}.callers", "E_AGENT_CALLERS", Error);
+                agent["callers"] = Strings(a.CallerList);
+            }
+            if (a.ModeList.Count > 0)
+            {
+                // each once, in the order declared
+                var seen = new HashSet<AgentMode>();
+                for (var i = 0; i < a.ModeList.Count; i++)
+                    if (!Enum.IsDefined(a.ModeList[i]))
+                        Error("E_AGENT_MODE_UNKNOWN", $"agents.{a.Name}.modes[{i}]", $"`{a.ModeList[i]}` is not a mode: service or delegated");
+                    else if (!seen.Add(a.ModeList[i]))
+                        Error("E_AGENT_MODE_UNKNOWN", $"agents.{a.Name}.modes[{i}]", $"`{AgentModes.Name(a.ModeList[i])}` is listed twice");
+                agent["modes"] = Strings(a.ModeList.Select(AgentModes.Name));
+            }
+            if (a.ScopeList.Count > 0)
+            {
+                CheckAgentScopes(a, scopeNames, p.Dependencies.Select(d => d.Plugin).ToHashSet(), Error);
+                agent["scopes"] = Strings(a.ScopeList);
+            }
+            else if (a.ModeList.Contains(AgentMode.Delegated))
+                Error("E_AGENT_SCOPES", $"agents.{a.Name}.scopes", "an agent that acts in delegated mode declares its scopes (.Scopes(..))");
+            if (a.CallScopeList.Count > 0)
+            {
+                for (var i = 0; i < a.CallScopeList.Count; i++)
+                {
+                    var s = a.CallScopeList[i];
+                    var why = a.CallScopeList.Take(i).Contains(s) ? "is listed twice"
+                        : s.Contains(':') ? "is not a scope of this plugin (a call scope is the plugin's own, by its bare name)"
+                        : s is "read" or "write" || scopeNames.Contains(s) ? null
+                        : "is not declared (.Scope(..))";
+                    if (why is not null) Error("E_AGENT_CALL_SCOPES", $"agents.{a.Name}.call_scopes[{i}]", $"scope `{s}` {why}");
+                }
+                agent["call_scopes"] = Strings(a.CallScopeList);
+            }
             if (a.TitleText.Length > 0) agent["title"] = a.TitleText;
             if (a.Description.Length > 0) agent["description"] = a.Description;
             if (a.IconName.Length > 0) agent["icon"] = a.IconName;
@@ -156,7 +191,17 @@ internal static partial class Descriptor
                 if (!r.IsPlatform && !roleNames.Contains(r.Name))
                     Error("E_ENDPOINT_ROLE_UNKNOWN", $"{path}.roles[{j}]", $"role `{r.Name}` is not declared (.Role(..)) nor workspace.*");
             }
-            var endpointScopes = o.EffectiveScopes;
+            // a public endpoint: anyone calls it, so nobody's roles or scopes gate it
+            if (o.AuthKind == AuthKind.Public)
+            {
+                if (o.RoleList.Count > 0)
+                    Error("E_ENDPOINT_PUBLIC_ACCESS", $"{path}.roles", $"public endpoint `{e.Name}` declares roles: anyone may call it, so it declares none");
+                if (o.ScopeList is not null)
+                    Error("E_ENDPOINT_PUBLIC_ACCESS", $"{path}.scopes", $"public endpoint `{e.Name}` declares scopes: anyone may call it, so it declares none");
+                if (Schema.IsMessage(req) && FileField(req, []) is { } file)
+                    Error("E_ENDPOINT_PUBLIC_FILES", $"{path}.input", $"public endpoint `{e.Name}` has the file field `{file}`: a caller without a token cannot upload files");
+            }
+            var endpointScopes = o.AuthKind == AuthKind.Public ? o.ScopeList ?? [] : o.EffectiveScopes;
             for (var j = 0; j < endpointScopes.Count; j++)
                 if (endpointScopes[j] is not ("read" or "write") && !scopeNames.Contains(endpointScopes[j]))
                     Error("E_ENDPOINT_SCOPE_UNKNOWN", $"{path}.scopes[{j}]", $"scope `{endpointScopes[j]}` is not declared (.Scope(..))");
@@ -184,6 +229,57 @@ internal static partial class Descriptor
             }
             if (o.InvalidationList.Count > 0)
                 endpoint["invalidates"] = new JsonArray([.. o.InvalidationList.Select(v => (JsonNode)v.ToJson())]);
+            endpoints.Add(endpoint);
+        }
+
+        // the raw endpoints: no messages; written after the endpoints, in the order declared (one namespace)
+        for (var i = 0; i < p.RawEndpoints.Count; i++)
+        {
+            var r = p.RawEndpoints[i];
+            var path = $"raw[{i}]";
+            var o = r.Options;
+            if (!PascalName(r.Name))
+                Error("E_ENDPOINT_NAME", path, $"\"{r.Name}\" is not an endpoint name: PascalCase, such as PaymentHook");
+            else if (!endpointNames.Add(r.Name)) Error("E_ENDPOINT_DUP", path, $"endpoint `{r.Name}` is declared twice");
+            foreach (var role in o.RoleList)
+                if (!role.IsPlatform && !roleNames.Contains(role.Name))
+                    Error("E_ENDPOINT_ROLE_UNKNOWN", $"{path}.roles", $"role `{role.Name}` is not declared (.Role(..)) nor workspace.*");
+            var rawScopes = o.EffectiveScopes;
+            foreach (var scope in rawScopes)
+                if (scope is not ("read" or "write" or "decrypt") && !scopeNames.Contains(scope))
+                    Error("E_ENDPOINT_SCOPE_UNKNOWN", $"{path}.scopes", $"scope `{scope}` is not declared (.Scope(..))");
+            var timeoutMs = (long)Math.Round(o.TimeoutValue.TotalMilliseconds);
+            if (timeoutMs is < 1 or > 600_000)
+                Error("E_ENDPOINT_TIMEOUT_RANGE", $"{path}.timeout", $"{timeoutMs} ms is outside 1 ms … 600 s");
+            // a public endpoint: anyone calls it, so nobody's roles or scopes gate it
+            if (o.AuthKind == AuthKind.Public)
+            {
+                if (o.RoleList.Count > 0)
+                    Error("E_ENDPOINT_PUBLIC_ACCESS", $"{path}.roles", $"public endpoint `{r.Name}` declares roles: anyone may call it, so it declares none");
+                if (o.ScopeList is not null)
+                    Error("E_ENDPOINT_PUBLIC_ACCESS", $"{path}.scopes", $"public endpoint `{r.Name}` declares scopes: anyone may call it, so it declares none");
+            }
+            var methods = o.EffectiveMethods;
+            if (methods.Count == 0)
+                Error("E_ENDPOINT_RAW_SHAPE", $"{path}.methods", $"raw endpoint `{r.Name}` names no method: name at least one of {string.Join(", ", RawOptions.Known)} (or leave the default, POST)");
+            for (var j = 0; j < methods.Count; j++)
+                if (!RawOptions.Known.Contains(methods[j]))
+                    Error("E_ENDPOINT_RAW_SHAPE", $"{path}.methods[{j}]", $"`{methods[j]}` is not one of {string.Join(", ", RawOptions.Known)}");
+            var endpoint = new JsonObject
+            {
+                ["name"] = r.Name,
+                ["input"] = "",
+                ["output"] = "",
+                ["description"] = o.Description,
+                ["auth"] = o.AuthKind.ToString().ToLowerInvariant(),
+                ["roles"] = Strings(o.RoleList.Select(x => x.Name)),
+                ["scopes"] = Strings(rawScopes),
+                ["idempotency"] = "off",
+                ["timeout_ms"] = timeoutMs,
+                ["raw"] = true,
+            };
+            // POST alone, the default, is written as no list
+            if (!(methods.Count == 1 && methods[0] == "POST")) endpoint["methods"] = Strings(methods);
             endpoints.Add(endpoint);
         }
 
@@ -316,13 +412,26 @@ internal static partial class Descriptor
                 if (!Schema.IsEntity(t) || System.Reflection.CustomAttributeExtensions.GetCustomAttribute<HistoryAttribute>(t, false) is null)
                     Error("E_HISTORY_DECLARE", $"entities.{Names.Snake(t.Name)}.history",
                         $".{what}<{t.Name}>() names an entity that keeps no history: declare [History(\"<layer>\")] on it");
-        foreach (var (t, _) in p.Accesses)
+        foreach (var (t, rules) in p.Accesses)
+        {
             if (!p.Entities.Contains(t))
                 Error("E_ACCESS_ENTITY", $"access.{t.Name}", $"access rules for `{t.Name}`, which is not an entity of the plugin (.Entity<..>())");
+            // a scope of the rules is one of the plugin's, by its bare name (E_ACCESS_SCOPE)
+            var lists = (rules["scopes"] as JsonObject ?? []).Select(x => ($"scopes.{x.Key}", x.Value as JsonArray))
+                .Concat((rules["guards"] as JsonArray ?? []).SelectMany((g, i) =>
+                    (g?["rules"] as JsonArray ?? []).Select((r, j) => ($"guards[{i}].rules[{j}].scopes", r?["scopes"] as JsonArray))))
+                .Concat((rules["masks"] as JsonArray ?? []).Select((m, i) => ($"masks[{i}].scopes", m?["scopes"] as JsonArray)));
+            foreach (var (at, list) in lists)
+                for (var j = 0; j < (list?.Count ?? 0); j++)
+                    if (list![j]?.GetValue<string>() is { } s && s is not ("read" or "write") && !scopeNames.Contains(s))
+                        Error("E_ACCESS_SCOPE", $"entities.{Names.Snake(t.Name)}.access.{at}[{j}]", $"scope `{s}` is not declared (.Scope(..))");
+        }
 
         var json = new JsonObject
         {
             ["schema"] = 1,
+            // the plugin contract revision: public endpoints take callers without a token, endpoints take forms
+            ["contract"] = 2,
             ["id"] = p.Id,
             ["version"] = p.Version,
             ["title"] = p.Title ?? Names.Humanize(p.Id),
@@ -341,11 +450,34 @@ internal static partial class Descriptor
         if (p.Connections.Count > 0)
             json["connections"] = new JsonArray([.. p.Connections.Select(c =>
             {
-                var connection = new JsonObject { ["name"] = c.Name, ["kind"] = c.Kind switch { ConnectionKind.Llm => "llm", ConnectionKind.Stt => "stt", _ => "maps" } };
+                var connection = new JsonObject { ["name"] = c.Name, ["kind"] = c.Kind switch
+                {
+                    ConnectionKind.Llm => "llm",
+                    ConnectionKind.Stt => "stt",
+                    ConnectionKind.Maps => "maps",
+                    ConnectionKind.Api => "api",
+                    _ => throw new ArgumentOutOfRangeException(nameof(p), c.Kind, $"connection `{c.Name}` has an unknown kind"),
+                } };
                 if (c.TitleText.Length > 0) connection["title"] = c.TitleText;
                 if (c.Description.Length > 0) connection["description"] = c.Description;
+                // `api` only, each left out when not declared
+                if (c.BaseUrlText.Length > 0) connection["base_url"] = c.BaseUrlText;
+                if (c.OAuthValue is { } o)
+                {
+                    var oauth = new JsonObject { ["grant"] = o.Grant };
+                    if (o.ScopeList.Count > 0) oauth["scopes"] = Strings(o.ScopeList);
+                    if (o.AudienceText.Length > 0) oauth["audience"] = o.AudienceText;
+                    connection["oauth"] = oauth;
+                }
+                if (c.RoleList.Count > 0)
+                {
+                    CheckRoleList(c.RoleList, roleNames, $"connections.{c.Name}.roles", "E_CONNECTION_ROLES", Error);
+                    connection["roles"] = Strings(c.RoleList);
+                }
                 return (JsonNode)connection;
             })]);
+        if (p.UsesConnections.Count > 0) json["uses_connections"] = Strings(p.UsesConnections);
+        if (p.WorkspaceOperations.Count > 0) json["workspace_operations"] = Strings(p.WorkspaceOperations);
         var (layers, lakeTables) = Lake(p, roleNames, entityNames, dependencies, Error);
         if (layers.Count > 0) json["layers"] = layers;
         if (lakeTables.Count > 0) json["lake_tables"] = lakeTables;
@@ -824,6 +956,53 @@ internal static partial class Descriptor
         }
     }
 
+    /// <summary>The base roles a role list may name (a connection's, an agent's callers, a job's).</summary>
+    private static readonly string[] BaseRoles = ["workspace.owner", "workspace.admin", "workspace.member"];
+
+    /// <summary>
+    /// A role list's rules, the package's own: a role of this plugin or a base role, each once, at most 32 entries.
+    /// </summary>
+    private static void CheckRoleList(
+        IReadOnlyList<string> roles, IReadOnlySet<string> declared, string path, string code, Action<string, string, string> error)
+    {
+        const string help = "a role of this plugin by its name, or workspace.owner, workspace.admin, workspace.member, each once";
+        if (roles.Count > 32) error(code, path, $"{roles.Count} roles; a list holds at most 32 ({help})");
+        for (var i = 0; i < roles.Count; i++)
+        {
+            var r = roles[i];
+            var why = roles.Take(i).Contains(r) ? "is listed twice"
+                : r.Contains('.') ? (BaseRoles.Contains(r) ? null : "is not a role of this plugin or workspace.owner, workspace.admin, workspace.member")
+                : declared.Contains(r) ? null
+                : "is not declared by this plugin";
+            if (why is not null) error(code, $"{path}[{i}]", $"role \"{r}\" {why} ({help})");
+        }
+    }
+
+    /// <summary>
+    /// An agent's scopes (<c>E_AGENT_SCOPES</c>): a scope of this plugin by its bare name or a declared dependency's as
+    /// <c>&lt;dependency&gt;:&lt;scope&gt;</c>, each once, at most 32. Whether a dependency declares the scope is
+    /// checked against <c>celobus.lock</c> by <c>celobus plugin check</c>.
+    /// </summary>
+    private static void CheckAgentScopes(
+        AgentOptions a, IReadOnlySet<string> declared, IReadOnlySet<string> dependencies, Action<string, string, string> error)
+    {
+        var path = $"agents.{a.Name}.scopes";
+        var list = a.ScopeList;
+        if (list.Count > 32) error("E_AGENT_SCOPES", path, $"{list.Count} scopes; an agent holds at most 32");
+        for (var i = 0; i < list.Count; i++)
+        {
+            var s = list[i];
+            var colon = s.IndexOf(':');
+            var why = list.Take(i).Contains(s) ? "is listed twice"
+                : s == "use" || s.EndsWith(":use", StringComparison.Ordinal) ? "is not a scope: the agent reaches its plugin and its dependencies without it"
+                : colon < 0 ? (s is "read" or "write" || declared.Contains(s) ? null : "is not declared (.Scope(..))")
+                : colon == 0 || colon == s.Length - 1 || s.IndexOf(':', colon + 1) >= 0 ? "is not <dependency>:<scope>"
+                : dependencies.Contains(s[..colon]) ? null
+                : $"names `{s[..colon]}`, which is not a dependency of this plugin (.DependsOn(..))";
+            if (why is not null) error("E_AGENT_SCOPES", $"{path}[{i}]", $"scope `{s}` {why}");
+        }
+    }
+
     /// <summary>The <c>jobs</c> entries, each member written only when declared, and their rules (<c>E_JOB_*</c>).</summary>
     private static JsonArray Jobs(PluginDefinition p, Action<string, string, string> error)
     {
@@ -871,6 +1050,11 @@ internal static partial class Descriptor
             if (o.Description.Length > 0) job["description"] = o.Description;
             if (o.CronValue.Length > 0) job["cron"] = o.CronValue;
             if (o.IsSystem) job["as_system"] = true;
+            if (o.RoleList.Count > 0)
+            {
+                CheckRoleList(o.RoleList, p.Roles.Select(r => r.Name).ToHashSet(), $"{path}.roles", "E_JOB_ROLES", error);
+                job["roles"] = Strings(o.RoleList);
+            }
             if (o.RetryValue is { } r)
                 job["retry"] = new JsonObject
                 {
@@ -1009,7 +1193,24 @@ internal static partial class Descriptor
         }
     }
 
+    /// <summary>The first file field of a message, also in the messages it holds (<c>line.attachment</c>), or null.</summary>
+    private static string? FileField(Type message, HashSet<Type> seen)
+    {
+        if (!seen.Add(message)) return null;
+        foreach (var f in MessageSchema.For(message).Fields)
+        {
+            if (f.Kind == FieldKind.File) return f.Name;
+            if (f.Kind == FieldKind.Message && Schema.IsMessage(f.ElementType) && FileField(f.ElementType, seen) is { } inner)
+                return $"{f.Name}.{inner}";
+        }
+        return null;
+    }
+
     private static JsonArray Strings(IEnumerable<string> values) => new([.. values.Select(v => (JsonNode)v)]);
+
+    /// <summary><c>PaymentHook</c>: an upper-case ASCII letter, then ASCII letters and digits, at most 64.</summary>
+    private static bool PascalName(string name) =>
+        name.Length is >= 1 and <= 64 && char.IsAsciiLetterUpper(name[0]) && name.All(char.IsAsciiLetterOrDigit);
 
     /// <summary>
     /// Copies each <c>upload</c> input's file field options into it (<c>multiple</c> for a list of files,

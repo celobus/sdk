@@ -122,3 +122,53 @@ public sealed class Assign : Endpoint<AssignRequest, Done>
 
     public override Task<Done> Handle(Ctx ctx, AssignRequest req) => Task.FromResult(new Done(false));
 }
+
+/// <summary>A newsletter sign-up: anyone may call it, with JSON or a form; it writes nothing.</summary>
+public sealed class Subscribe : Endpoint<SubscribeRequest, Done>
+{
+    public override void Configure(EndpointOptions e) => e.Auth(AuthKind.Public).Describe("Signs up for the newsletter.");
+
+    public override Task<Done> Handle(Ctx ctx, SubscribeRequest req)
+    {
+        if (ctx.Caller.IsAnonymous && !req.Consent) throw PluginError.Invalid("consent required");
+        return Task.FromResult(new Done(true));
+    }
+}
+
+/// <summary>
+/// The payment provider's webhook: a GET echoes its URL check's <c>challenge</c>; a POST is checked against the
+/// <c>x-signature</c> header (<c>sha256=</c> and the hex HMAC-SHA-256 of the body) and answers 400 when it does not match.
+/// </summary>
+public sealed class PaymentHook : RawEndpoint
+{
+    /// <summary>The payment provider's signing secret (a test constant: the plugin has no settings).</summary>
+    private const string Secret = "shop-conformance-secret";
+
+    public override void Configure(RawOptions o) =>
+        o.Auth(AuthKind.Public).Methods("POST", "GET").Describe("Takes the payment provider's events.");
+
+    public override Task<HttpResponse> Handle(Ctx ctx, HttpRequest req)
+    {
+        if (req.Method == "GET") return Task.FromResult(HttpResponse.Ok().Text(req.QueryValue("challenge") ?? ""));
+        var ok = Webhook.VerifyHmac(HmacAlg.Sha256, Secret, req.Body.Span, req.Header("x-signature"), SigEncoding.Hex, "sha256=");
+        return Task.FromResult(ok ? HttpResponse.Ok() : HttpResponse.Status(400).Text("bad signature"));
+    }
+}
+
+// Every weekday morning (a schedule: no caller) the plugin itself asks its helper about yesterday's open orders, once
+// for each clerk: a run of its own agent that works for that clerk, who is told when it ends.
+public sealed class MorningDigestJob : Job<MorningDigest>
+{
+    public override void Configure(JobOptions j) =>
+        j.Describe("Asks the helper about open orders for each clerk").Cron("0 8 * * 1-5").AsSystem();
+
+    public override async Task Run(Ctx ctx, MorningDigest p)
+    {
+        foreach (var member in await ctx.Members.List())
+        {
+            if (member.Kind != CallerKind.Person || !member.Roles.Contains("shop.clerk")) continue;
+            await ctx.Agents.Run("helper", "Which orders from yesterday are still open?",
+                new AgentRunOptions { OnBehalfOf = member.UserId, Notify = true });
+        }
+    }
+}

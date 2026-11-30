@@ -25,6 +25,8 @@ internal sealed class PluginDefinition(string id, string version)
     public List<string> Permissions { get; } = [];
     public List<AgentOptions> Agents { get; } = [];
     public List<Connection> Connections { get; } = [];
+    public List<string> UsesConnections { get; } = [];
+    public List<string> WorkspaceOperations { get; } = [];
     public List<DependencyDecl> Dependencies { get; } = [];
     public List<NotificationKind> Notifications { get; } = [];
     public List<Type> Entities { get; } = [];
@@ -32,6 +34,8 @@ internal sealed class PluginDefinition(string id, string version)
     public List<(Type Entity, string[] Ops)> Bypass { get; } = [];
     public List<Type> Messages { get; } = [];
     public List<EndpointRegistration> Endpoints { get; } = [];
+    /// <summary>The raw endpoints (<c>.Raw&lt;T&gt;()</c>), in the order declared; described after the endpoints.</summary>
+    public List<RawRegistration> RawEndpoints { get; } = [];
     public List<Ui.TopicDecl> Topics { get; } = [];
     public Ui.PluginUi? Ui { get; set; }
     public List<JobRegistration> Jobs { get; } = [];
@@ -189,6 +193,32 @@ public sealed class Plugin
     public Plugin Connection(Connection connection)
     {
         _def.Connections.Add(connection);
+        return this;
+    }
+
+    /// <summary>
+    /// An <c>api</c> connection of a dependency the plugin's code reads with
+    /// <c>ctx.Connection("&lt;dependency&gt;.&lt;name&gt;")</c>: <c>.UsesConnection("jira.cloud")</c>; its own connections it
+    /// reads without an entry. Whoever installs the plugin sees the list.
+    /// </summary>
+    public Plugin UsesConnection(string connection)
+    {
+        _def.UsesConnections.Add(connection);
+        return this;
+    }
+
+    /// <summary>
+    /// The workspace operations the plugin's code does as its callers with <c>ctx.Workspace</c>
+    /// (<c>.WorkspaceOperations("groups_add_member", "invitations_create")</c>): operations on the workspace's members,
+    /// invitations, groups or access (<c>invitations_create</c>, <c>invitations_revoke</c>, <c>groups_create</c>, <c>groups_rename</c>,
+    /// <c>groups_delete</c>, <c>groups_add_member</c>, <c>groups_remove_member</c>, <c>access_grant</c>,
+    /// <c>access_revoke</c>, …), each once (<c>E_WORKSPACE_OPERATION_UNKNOWN</c> otherwise). One the plugin does not
+    /// declare is refused (403 <c>forbidden</c>). Whoever installs the plugin sees the list ("does as its callers:
+    /// invite people, change groups, grant roles").
+    /// </summary>
+    public Plugin WorkspaceOperations(params string[] operations)
+    {
+        _def.WorkspaceOperations.AddRange(operations);
         return this;
     }
 
@@ -426,6 +456,19 @@ public sealed class Plugin
         var options = new EndpointOptions();
         endpoint.ConfigureCore(options);
         _def.Endpoints.Add(new EndpointRegistration(endpoint, EndpointName.Of(endpoint.RequestType), options));
+        return this;
+    }
+
+    /// <summary>
+    /// Adds a raw endpoint (<see cref="RawEndpoint"/>), named after its class; its <c>Configure</c> runs now:
+    /// <c>.Raw&lt;PaymentHook&gt;()</c>.
+    /// </summary>
+    public Plugin Raw<T>() where T : RawEndpoint, new()
+    {
+        var endpoint = new T();
+        var options = new RawOptions();
+        endpoint.Configure(options);
+        _def.RawEndpoints.Add(new RawRegistration(endpoint, typeof(T).Name, options));
         return this;
     }
 

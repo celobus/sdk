@@ -40,6 +40,8 @@ public sealed record CancelOrderRequest(Guid Id, string Reason, [MaxSize("10 MiB
 // the activity screen (catalog 3) and the assign dialog
 [Message] public sealed record Person(string Id, string Name, string Avatar, bool Agent, string Icon, string Engine, string Role, bool Online);
 [Message] public sealed record Reaction(string Emoji, int Count, bool Mine);
+[Message] public sealed record ProposalLine(string Label, string Value);
+[Message] public sealed record Proposal(string Id, string Title, IReadOnlyList<ProposalLine> Lines, string State, string Note, bool Can);
 [Message] public sealed record JobStep(string Kind, string Title, string Detail);
 [Message] public sealed record Job(string State, string Label, string Meta, long Started, IReadOnlyList<JobStep> Rows, int Steps, string RetryLabel);
 [Message] public sealed record Replies(int Count, string Last);
@@ -47,7 +49,8 @@ public sealed record CancelOrderRequest(Guid Id, string Reason, [MaxSize("10 MiB
 [Message]
 public sealed record Note(
     string Id, string By, string Time, string Text, string Kind, bool Edited, bool Mine, bool Pinned, string Receipt,
-    string ReceiptTone, IReadOnlyList<Reaction> Reactions, Replies? Replies, Job? Job, string JobId, List<File> Files);
+    string ReceiptTone, IReadOnlyList<Reaction> Reactions, Replies? Replies, Job? Job, string JobId, List<File> Files,
+    IReadOnlyList<Proposal> Proposals);
 
 [Message] public sealed record Packing(string Job, string Agent, string Icon, string Engine, string State, long Since, long Until, string Sub, string Note);
 [Message] public sealed record GetActivityRequest(string Order, string PageToken, string Tab);
@@ -67,9 +70,12 @@ public sealed record ActivityView(
 [Message] public sealed record JobView(string Title, JobStep? Call);
 [Message] public sealed record AddNoteRequest(string Order, string Text, string Reply, bool Urgent);
 [Message] public sealed record AddNoteResponse(Note? Note);
-[Message] public sealed record NoteActionRequest(string Note, string Action, string Text, string Emoji);
+[Message] public sealed record NoteActionRequest(string Note, string Action, string Text, string Emoji, string Proposal);
 [Message] public sealed record WatchRequest(string Order, bool Watch);
 [Message] public sealed record AssignRequest(string Order, string People);
 [Message] public sealed record Done(bool Ok);
+[Message] public sealed record SubscribeRequest(string Email, bool Consent, string? Source);
 [Message] public sealed record ActivityParams(string? Order, string? Job);
 [Message] public sealed record AssignParams(string? Order);
+// the payload of the morning digest: nothing (a schedule's run)
+[Message(Kind = MessageKind.Job)] public sealed partial record MorningDigest;

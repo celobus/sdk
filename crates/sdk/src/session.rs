@@ -19,8 +19,9 @@ use tracing::Instrument as _;
 
 use crate::ctx::{Caller, Ctx, Link, PluginInfo, RequestInfo, endpoint_path};
 use crate::descriptor::DescribeErrors;
-use crate::endpoint::Handler;
+use crate::endpoint::{Handler, Method, RawHandler};
 use crate::error::Error;
+use crate::http::{BodyFormat, HttpRequest};
 use crate::jobs::{JobHandler, JobInfo};
 use crate::plugin::Plugin;
 use crate::runlog::{RUN, RunLog};
@@ -35,11 +36,18 @@ const BACKOFF_MIN: Duration = Duration::from_millis(100);
 const BACKOFF_MAX: Duration = Duration::from_secs(5);
 
 struct Route {
-    name: &'static str,
-    handler: Handler,
+    name: String,
+    kind: RouteKind,
     timeout: Duration,
     /// a request of the platform itself (the run-change hook): refused when it carries a caller
     system: bool,
+}
+
+enum RouteKind {
+    /// JSON in, JSON out
+    Typed(Handler),
+    /// the HTTP request as it came, with the methods it takes
+    Raw(RawHandler, Vec<Method>),
 }
 
 /// How long the run-change hook may take.
@@ -73,17 +81,26 @@ impl Service {
             .filter_map(|e| {
                 let name = e.name()?;
                 let route = Route {
-                    name,
-                    handler: e.handler.clone(),
+                    name: name.to_string(),
+                    kind: RouteKind::Typed(e.handler.clone()),
                     timeout: e.timeout,
                     system: false,
                 };
                 Some((endpoint_path(&plugin.id, name), route))
             })
+            .chain(plugin.raws.iter().map(|r| {
+                let route = Route {
+                    name: r.name.clone(),
+                    kind: RouteKind::Raw(r.handler.clone(), r.method_list()),
+                    timeout: r.timeout,
+                    system: false,
+                };
+                (endpoint_path(&plugin.id, &r.name), route)
+            }))
             .chain(plugin.on_run_change.clone().map(|handler| {
                 let route = Route {
-                    name: celobus_descriptor::RUN_CHANGE_METHOD,
-                    handler,
+                    name: celobus_descriptor::RUN_CHANGE_METHOD.to_string(),
+                    kind: RouteKind::Typed(handler),
                     timeout: RUN_CHANGE_TIMEOUT,
                     system: true,
                 };
@@ -96,8 +113,8 @@ impl Service {
                     .and_then(|s| s.on_change.clone())
                     .map(|handler| {
                         let route = Route {
-                            name: celobus_descriptor::SETTINGS_CHECK_METHOD,
-                            handler,
+                            name: celobus_descriptor::SETTINGS_CHECK_METHOD.to_string(),
+                            kind: RouteKind::Typed(handler),
                             timeout: SETTINGS_CHECK_TIMEOUT,
                             system: true,
                         };
@@ -152,6 +169,12 @@ impl Service {
                 format!("no endpoint {}", req.path),
             ));
         };
+        let handler = match &route.kind {
+            RouteKind::Typed(handler) => handler,
+            RouteKind::Raw(handler, methods) => {
+                return self.answer_raw(link, req, route, handler, methods).await;
+            }
+        };
         if !req.method.eq_ignore_ascii_case("POST") {
             let mut resp = error_response(&Error::new(
                 405,
@@ -191,56 +214,114 @@ impl Service {
         let ctx = Ctx::new(
             link,
             self.info.clone(),
-            RequestInfo::new(req.id, route.timeout, idempotency_key),
+            RequestInfo::new(req.id, route.timeout, idempotency_key).with_http(
+                req.client_address,
+                req.url,
+                BodyFormat::from_proto(req.body_format),
+            ),
             Caller::from_principal(req.principal, self.info.id()),
         );
-        let span = tracing::info_span!("request", request_id = req.id, endpoint = route.name);
-        let started = Instant::now();
-        let run = AssertUnwindSafe((route.handler)(ctx, body)).catch_unwind();
-        let outcome = tokio::time::timeout(route.timeout, run)
-            .instrument(span.clone())
-            .await;
-        let _enter = span.enter();
-        let result = match outcome {
-            Err(_) => Err(Error::deadline_exceeded(format!(
-                "{} did not answer within {} ms",
-                route.name,
-                route.timeout.as_millis()
-            ))),
-            Ok(Err(panic)) => Err(Error::internal(format!(
-                "the handler panicked: {}",
-                panic_text(&panic)
-            ))),
-            Ok(Ok(result)) => result,
-        };
-        let elapsed_ms = started.elapsed().as_millis() as u64;
-        match result {
-            Ok(value) => {
-                tracing::debug!(elapsed_ms, status = 200, "answered");
-                json_response(200, &value)
-            }
-            Err(e) => {
-                if e.status() >= 500 {
-                    tracing::error!(
-                        elapsed_ms,
-                        status = e.status(),
-                        code = e.code(),
-                        error = e.message(),
-                        "failed"
-                    );
-                } else {
-                    tracing::info!(
-                        elapsed_ms,
-                        status = e.status(),
-                        code = e.code(),
-                        error = e.message(),
-                        "refused"
-                    );
-                }
-                error_response(&e)
-            }
+        match run_handler(req.id, route, (handler)(ctx, body)).await {
+            Ok(value) => json_response(200, &value),
+            Err(e) => error_response(&e),
         }
     }
+
+    /// A raw endpoint: every method it declared (the platform refuses the others first), the request as it came,
+    /// its response as the handler built it.
+    async fn answer_raw(
+        &self,
+        link: Arc<Link>,
+        req: pb::Request,
+        route: &Route,
+        handler: &RawHandler,
+        methods: &[Method],
+    ) -> pb::Response {
+        let Some(method) = Method::parse(&req.method).filter(|m| methods.contains(m)) else {
+            let allow: Vec<&str> = methods.iter().map(|m| m.as_str()).collect();
+            let allow = allow.join(", ");
+            let mut resp = error_response(&Error::new(
+                405,
+                "method_not_allowed",
+                format!("{} takes {allow}, not {}", route.name, req.method),
+            ));
+            resp.headers.push(header("allow", &allow));
+            return resp;
+        };
+        let ctx = Ctx::new(
+            link,
+            self.info.clone(),
+            RequestInfo::new(req.id, route.timeout, None).with_http(
+                req.client_address.clone(),
+                req.url.clone(),
+                BodyFormat::Unspecified,
+            ),
+            Caller::from_principal(req.principal, self.info.id()),
+        );
+        let request = HttpRequest::from_parts(
+            method,
+            req.url,
+            req.query,
+            req.headers.into_iter().map(|h| (h.name, h.value)).collect(),
+            req.body,
+            req.client_address,
+        );
+        match run_handler(req.id, route, (handler)(ctx, request)).await {
+            Ok(resp) if (200..=599).contains(&resp.get_status()) => resp.into_proto(),
+            Ok(resp) => error_response(&Error::internal(format!(
+                "{} answered status {}: a response's status is 200 to 599",
+                route.name,
+                resp.get_status()
+            ))),
+            Err(e) => error_response(&e),
+        }
+    }
+}
+
+/// Runs a handler: bounded by the endpoint's timeout, panics caught, the outcome logged.
+async fn run_handler<T>(
+    request_id: u64,
+    route: &Route,
+    handler: futures::future::BoxFuture<'static, crate::error::Result<T>>,
+) -> crate::error::Result<T> {
+    let span = tracing::info_span!("request", request_id, endpoint = route.name.as_str());
+    let started = Instant::now();
+    let run = AssertUnwindSafe(handler).catch_unwind();
+    let outcome = tokio::time::timeout(route.timeout, run)
+        .instrument(span.clone())
+        .await;
+    let _enter = span.enter();
+    let result = match outcome {
+        Err(_) => Err(Error::deadline_exceeded(format!(
+            "{} did not answer within {} ms",
+            route.name,
+            route.timeout.as_millis()
+        ))),
+        Ok(Err(panic)) => Err(Error::internal(format!(
+            "the handler panicked: {}",
+            panic_text(&panic)
+        ))),
+        Ok(Ok(result)) => result,
+    };
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    match &result {
+        Ok(_) => tracing::debug!(elapsed_ms, "answered"),
+        Err(e) if e.status() >= 500 => tracing::error!(
+            elapsed_ms,
+            status = e.status(),
+            code = e.code(),
+            error = e.message(),
+            "failed"
+        ),
+        Err(e) => tracing::info!(
+            elapsed_ms,
+            status = e.status(),
+            code = e.code(),
+            error = e.message(),
+            "refused"
+        ),
+    }
+    result
 }
 
 fn header(name: &str, value: &str) -> pb::Header {
@@ -523,6 +604,8 @@ async fn session(
             manifest_digest: String::new(),
             token: std::env::var("CELOBUS_PLUGIN_TOKEN").unwrap_or_default(),
             job_slots: service.job_slots,
+            // this SDK reads a person through an agent's delegated run as `CallerKind::Delegated`
+            delegated_mode: true,
         })),
     })
     .await?;
@@ -642,7 +725,7 @@ async fn unix_channel(addr: &str) -> anyhow::Result<tonic::transport::Channel> {
 
 #[cfg(test)]
 #[path = "session_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 /// Dispatching a request without a session, for the tests of other modules.
 #[cfg(test)]

@@ -16,8 +16,8 @@ pub const MAX_SCREENS: usize = 200;
 pub const MAX_QUERIES: usize = 50;
 pub const MAX_FOLLOWED: usize = 8;
 pub const MAX_NODES: usize = 2_000;
-pub const MAX_DOCUMENT: usize = 256 << 10;
-pub const MAX_TEXTS: usize = 64 << 10;
+pub const MAX_DOCUMENT: usize = 2 << 20;
+pub const MAX_TEXTS: usize = 256 << 10;
 /// The shortest poll.
 pub const MIN_POLL: u32 = 15;
 
@@ -126,6 +126,17 @@ pub fn children(k: &Kind) -> Vec<&Node> {
         Kind::Header(h) => h.icons.iter().collect(),
         _ => vec![],
     }
+}
+
+/// A record: a `stack` whose first child, past leading `breadcrumbs` and `notice`s, is its `record_header`.
+pub fn is_record(n: &Node) -> bool {
+    let Kind::Stack(s) = &n.kind else {
+        return false;
+    };
+    s.children
+        .iter()
+        .find(|c| !matches!(c.kind, Kind::Breadcrumbs(_) | Kind::Notice(_)))
+        .is_some_and(|c| matches!(c.kind, Kind::RecordHeader(_)))
 }
 
 /// Every problem of the descriptor's `topics` and `ui` (empty when valid or absent).
@@ -403,7 +414,9 @@ const MESSAGE_BOX: &str = "$message";
 /// The form context of a `composer` (catalog 3): `$composer:<option>,<option>`; `{form: text, audio, duration,
 /// language, words, reply}` and each option (a bool).
 const COMPOSER: &str = "$composer";
-/// The form context of a post's edit, reactions and card (catalog 3): `{form: text, emoji, to}`.
+/// The composer's options list carries this entry when it has `to`: its send action reads `form.to`.
+const COMPOSER_TO: &str = "=to";
+/// The form context of a post's edit, reactions, card and proposals (catalog 3): `{form: text, emoji, to, proposal}`.
 const POST_FORM: &str = "$post";
 /// The form context of a toggle `icon_button` (catalog 3): `{form: pressed}`.
 const TOGGLE: &str = "$toggle";
@@ -431,6 +444,10 @@ struct Check<'a> {
 
 #[derive(Default)]
 struct Frame {
+    /// a screen's frame (an overlay's and a home widget's are not): a stream may be carried only here
+    screen: bool,
+    /// the carried streams so far (one per screen)
+    carried: usize,
     streams: HashSet<String>,
     fors: Vec<(String, String)>,
     primaries: usize,
@@ -692,7 +709,7 @@ impl<'a> Check<'a> {
             }
             self.action_names(&p, &s.actions, &mut sc);
             self.nodes = 0;
-            self.begin_frame();
+            self.begin_frame(true);
             for (i, n) in s.header.iter().enumerate() {
                 self.node(
                     n,
@@ -721,6 +738,7 @@ impl<'a> Check<'a> {
             self.overlay(&format!("ui.overlays[{}]", o.id), o, &doc, &screens);
             self.nodes_limit(&format!("ui.overlays[{}]", o.id));
         }
+        self.sides(ui);
         // contributions
         self.landing(ui, &screens);
         for (i, g) in ui.nav.iter().enumerate() {
@@ -904,7 +922,7 @@ impl<'a> Check<'a> {
         self.queries(p, &o.queries, &mut sc, &base);
         self.frame_form = None;
         self.action_names(p, &o.actions, &mut sc);
-        self.begin_frame();
+        self.begin_frame(false);
         for (i, n) in o.buttons.iter().enumerate() {
             self.node(
                 n,
@@ -925,8 +943,79 @@ impl<'a> Check<'a> {
         self.actions(p, &o.actions, &sc, screens);
     }
 
-    fn begin_frame(&mut self) {
+    /// `side` marks a part of a record: only a direct child of a record stack has it (`E_UI_SIDE_PLACE`), at most one
+    /// per record (`E_UI_SIDE_MANY`). Screens (header, layout, overlays), document overlays and home widgets.
+    fn sides(&mut self, ui: &Ui) {
+        fn walk(n: &Node, p: String, in_record: bool, records: bool, out: &mut Vec<Error>) {
+            if n.side && !in_record {
+                out.push(
+                    Error::new(
+                        "E_UI_SIDE_PLACE",
+                        format!("{p}.side"),
+                        "side belongs to a part of a record: a direct child of a stack that starts with its record_header",
+                    )
+                    .help("move the part into the record's stack, next to its fields, or drop .side()"),
+                );
+            }
+            let record = records && is_record(n);
+            let mut sides = 0;
+            for (i, c) in children(&n.kind).into_iter().enumerate() {
+                let cp = format!("{p}.{}[{i}]", n.kind.name());
+                if record && c.side {
+                    sides += 1;
+                    if sides > 1 {
+                        out.push(
+                            Error::new(
+                                "E_UI_SIDE_MANY",
+                                format!("{cp}.side"),
+                                "a record has one side part (another child of this record is side already)",
+                            )
+                            .help("put the parts that go beside the record in one stack and mark that stack side"),
+                        );
+                    }
+                }
+                walk(c, cp, record, records, out);
+            }
+            if let Some(f) = &n.fallback {
+                walk(f, format!("{p}.fallback"), false, records, out);
+            }
+        }
+        let mut out = vec![];
+        let overlay = |o: &Overlay, p: String, out: &mut Vec<Error>| {
+            walk(&o.layout, format!("{p}.layout"), false, true, out);
+            for (i, b) in o.buttons.iter().enumerate() {
+                walk(b, format!("{p}.buttons[{i}]"), false, true, out);
+            }
+        };
+        for s in &ui.screens {
+            let p = format!("ui.screens[{}]", s.id);
+            walk(&s.layout, format!("{p}.layout"), false, true, &mut out);
+            for (i, h) in s.header.iter().enumerate() {
+                walk(h, format!("{p}.header[{i}]"), false, true, &mut out);
+            }
+            for o in &s.overlays {
+                overlay(o, format!("{p}.overlays[{}]", o.id), &mut out);
+            }
+        }
+        for o in &ui.overlays {
+            overlay(o, format!("ui.overlays[{}]", o.id), &mut out);
+        }
+        // a home widget is not a record page: a side part there has no record to sit beside
+        for w in &ui.home {
+            walk(
+                &w.node,
+                format!("ui.home[{}].node", w.id),
+                false,
+                false,
+                &mut out,
+            );
+        }
+        self.errors.extend(out);
+    }
+
+    fn begin_frame(&mut self, screen: bool) {
         self.frame = Frame {
+            screen,
             columns: vec![0],
             ..Frame::default()
         };
@@ -1011,6 +1100,19 @@ impl<'a> Check<'a> {
             }
             if let Some(d) = &x.default {
                 sc.state_defaults.insert(&x.name, d);
+            }
+            if let Some(d) = &x.phone_default
+                && FieldType::parse(&x.ty).is_some()
+                && !lit_fits(&x.ty, false, d)
+            {
+                self.err(
+                    "E_UI_TYPE",
+                    format!("{p}.state[{}].phone_default", x.name),
+                    format!(
+                        "the phone default of state {} is a {}, not {d}",
+                        x.name, x.ty
+                    ),
+                );
             }
             for r in &x.reset {
                 if !sc.params.contains_key(r.as_str()) {
@@ -1694,6 +1796,16 @@ impl<'a> Check<'a> {
                 if let Some(t) = &l.search {
                     self.text(t, &format!("{p}.search"));
                 }
+                if let Some(s) = &l.search_state {
+                    self.state_of(s, "string", &format!("{p}.search_state"), sc);
+                    if l.search.is_none() {
+                        self.err(
+                            "E_UI_LIST_SEARCH_STATE",
+                            format!("{p}.search_state"),
+                            "search_state takes what the search box holds: the list needs search (its placeholder)",
+                        );
+                    }
+                }
                 if let Some(t) = &l.group_label {
                     self.text_val(t, &format!("{p}.group_label"), sc, ctx);
                 }
@@ -1722,6 +1834,27 @@ impl<'a> Check<'a> {
                     }
                     if let Some(f) = &l.online {
                         self.row_field(&msg, f, &format!("{p}.online"));
+                    }
+                    if let Some(t) = &l.tile {
+                        self.row_field(&msg, &t.icon, &format!("{p}.tile.icon"));
+                        if let Some(e) = &t.engine {
+                            self.row_field(&msg, e, &format!("{p}.tile.engine"));
+                        }
+                    }
+                    if let Some(f) = &l.section {
+                        self.row_field(&msg, f, &format!("{p}.section"));
+                    }
+                    if let Some(s) = &l.select {
+                        if !sc.state.contains_key(s.state.as_str())
+                            && !sc.params.contains_key(s.state.as_str())
+                        {
+                            self.err(
+                                "E_UI_STATE_UNKNOWN",
+                                format!("{p}.select"),
+                                format!("state {} is not declared", s.state),
+                            );
+                        }
+                        self.row_field(&msg, &s.key, &format!("{p}.select.key"));
                     }
                     let rc = Ctx {
                         row: Some(msg),
@@ -2288,6 +2421,9 @@ impl<'a> Check<'a> {
                 }
                 if let Some(c) = &r.live_when {
                     self.cond(c, &format!("{p}.live_when"), sc, ctx);
+                }
+                if let Some(f) = &r.rights {
+                    self.rights(&data(f), &format!("{p}.rights"), sc, ctx);
                 }
                 let step_fields = [
                     ("step_detail", &r.step_detail),
@@ -3203,6 +3339,50 @@ impl<'a> Check<'a> {
         if let Some(e) = &x.expand {
             self.state_of(&e.state, "bool", &format!("{p}.expand"), sc);
         }
+        if let Some(b) = &x.sidebar {
+            let bp = format!("{p}.sidebar");
+            if !x.fill || x.resize.is_some() {
+                self.err(
+                    "E_UI_SPLIT_SIDEBAR",
+                    &bp,
+                    "a sidebar is a fill split's (fill: true), and its own min and max stand for resize",
+                );
+            }
+            let range = SIDEBAR_MIN..=SIDEBAR_MAX;
+            let ok = match (b.min, b.max) {
+                (None, None) => range.contains(&b.width),
+                (Some(lo), Some(hi)) => {
+                    range.contains(&lo) && range.contains(&hi) && lo <= b.width && b.width <= hi
+                }
+                _ => false,
+            };
+            if !ok {
+                self.err(
+                    "E_UI_LIMIT",
+                    &bp,
+                    format!(
+                        "a sidebar's width is {SIDEBAR_MIN} to {SIDEBAR_MAX} px; min and max come together, with \
+                         min ≤ width ≤ max"
+                    ),
+                );
+            }
+        }
+    }
+
+    /// Whose rights a run acts with (`agent_run.rights`, `header.rights`; catalog 4): the people's names, a string
+    /// or a list of strings (`E_UI_TYPE`).
+    fn rights(&mut self, v: &Value, p: &str, sc: &Scope<'a>, ctx: &Ctx) {
+        if let Some(ty) = self.value(v, p, sc, ctx)
+            && ty != "string"
+        {
+            self.err(
+                "E_UI_TYPE",
+                p,
+                format!(
+                    "rights is {ty}; it holds the people's names, a string or a list of strings"
+                ),
+            );
+        }
     }
 
     fn header(&mut self, h: &'a Header, p: &str, sc: &Scope<'a>, ctx: &Ctx) {
@@ -3242,6 +3422,9 @@ impl<'a> Check<'a> {
         }
         if let Some(t) = &h.context {
             self.text_val(t, &format!("{p}.context"), sc, ctx);
+        }
+        if let Some(v) = &h.rights {
+            self.rights(v, &format!("{p}.rights"), sc, ctx);
         }
         if let Some(f) = &h.faces {
             let fp = format!("{p}.faces");
@@ -3424,6 +3607,29 @@ impl<'a> Check<'a> {
                 format!("{p}.id"),
                 format!("{id:?} is not a stream id, or another stream of the frame has it"),
             );
+        }
+        if let Some(c) = &x.carry {
+            self.text_val(&c.title, &format!("{p}.carry.title"), sc, ctx);
+            self.frame.carried += 1;
+            if !self.frame.screen {
+                self.err(
+                    "E_UI_CARRY",
+                    format!("{p}.carry"),
+                    "only a screen's stream is carried (not one in an overlay or a home widget)",
+                );
+            } else if x.id.is_none() {
+                self.err(
+                    "E_UI_CARRY",
+                    format!("{p}.carry"),
+                    "a carried stream needs an id (its composers name it with `for`)",
+                );
+            } else if self.frame.carried > 1 {
+                self.err(
+                    "E_UI_CARRY",
+                    format!("{p}.carry"),
+                    "a screen carries one stream",
+                );
+            }
         }
         for (k, t) in [
             ("older_label", &x.older_label),
@@ -3650,6 +3856,9 @@ impl<'a> Check<'a> {
                 );
             }
         }
+        if let Some(x) = &x.proposals {
+            self.proposals(x, &format!("{p}.proposals"), sc, rc, &pf);
+        }
         if let Some(s) = sum {
             self.use_action(&s.action, &format!("{p}.summary"), sc, rc);
             if let Some(t) = &s.label {
@@ -3705,6 +3914,97 @@ impl<'a> Check<'a> {
             }
             for (i, e) in entries.iter().enumerate() {
                 self.entry(e, x, list, &format!("{p}.{list}[{i}]"), sc, rc);
+            }
+        }
+    }
+
+    /// A post's proposals: a repeated message field of the row, its items' paths, the line items' `label` and
+    /// `value`, the actions (run in the post's form context).
+    fn proposals(&mut self, x: &PostProposals, pp: &str, sc: &Scope<'a>, rc: &Ctx, pf: &Ctx) {
+        let paths = [
+            ("key", Some(&x.key)),
+            ("title", Some(&x.title)),
+            ("lines", Some(&x.lines)),
+            ("state", Some(&x.state)),
+            ("note", x.note.as_ref()),
+            ("can", x.can.as_ref()),
+        ];
+        let mut blank = false;
+        for (k, f) in [("field", Some(&x.field))].into_iter().chain(paths) {
+            if f.is_some_and(|f| f.trim().is_empty()) {
+                blank = true;
+                self.err(
+                    "E_UI_FIELD_UNKNOWN",
+                    format!("{pp}.{k}"),
+                    format!("proposals.{k} names a field"),
+                );
+            }
+        }
+        if !blank && let Some(msg) = rc.row.clone() {
+            let joins = rc.joins.clone();
+            let item = self
+                .row_path(&msg, &joins, &x.field, &format!("{pp}.field"))
+                .and_then(|f| match FieldType::parse(&f.ty) {
+                    Some(FieldType::Message(m)) if f.repeated => Some(m),
+                    _ => None,
+                });
+            match item {
+                Some(m) => {
+                    for (k, f) in paths {
+                        let Some(f) = f else { continue };
+                        let Some(found) = self.row_field(&m, f, &format!("{pp}.{k}")) else {
+                            continue;
+                        };
+                        let line = match FieldType::parse(&found.ty) {
+                            Some(FieldType::Message(l)) if found.repeated => Some(l),
+                            _ => None,
+                        };
+                        match (k, line) {
+                            ("lines", Some(l)) => {
+                                for part in ["label", "value"] {
+                                    self.row_field(&l, part, &format!("{pp}.lines"));
+                                }
+                            }
+                            ("lines", None) => self.errors.push(
+                                Error::new(
+                                    "E_UI_ROWS",
+                                    format!("{pp}.lines"),
+                                    format!("{m}.{f} is not a repeated message field"),
+                                )
+                                .help(
+                                    "each line is a message with the string fields label and value",
+                                ),
+                            ),
+                            ("can", _) if found.ty != "bool" || found.repeated => self.err(
+                                "E_UI_ARG_TYPE",
+                                format!("{pp}.can"),
+                                format!("{m}.{f} is {}; proposals.can is a bool field", found.ty),
+                            ),
+                            _ => {}
+                        }
+                    }
+                }
+                None => {
+                    if self.path(&msg, &x.field).is_some() {
+                        self.err(
+                            "E_UI_ROWS",
+                            format!("{pp}.field"),
+                            format!("{msg}.{} is not a repeated message field", x.field),
+                        );
+                    }
+                }
+            }
+        }
+        self.use_action(&x.confirm, &format!("{pp}.confirm"), sc, pf);
+        if let Some(a) = &x.decline {
+            self.use_action(a, &format!("{pp}.decline"), sc, pf);
+        }
+        for (k, t) in [
+            ("confirm_label", x.confirm_label.as_ref()),
+            ("decline_label", x.decline_label.as_ref()),
+        ] {
+            if let Some(t) = t {
+                self.text_val(t, &format!("{pp}.{k}"), sc, rc);
             }
         }
     }
@@ -3932,7 +4232,17 @@ impl<'a> Check<'a> {
                 self.cond(c, &op, sc, ctx);
             }
         }
-        let options: Vec<&str> = x.options.iter().map(|o| o.name.as_str()).collect();
+        let mut options: Vec<&str> = x.options.iter().map(|o| o.name.as_str()).collect();
+        if x.to.is_some() {
+            if options.contains(&"to") {
+                self.err(
+                    "E_UI_NAME",
+                    format!("{p}.options"),
+                    "\"to\" is the composer's recipient (to), not an option name",
+                );
+            }
+            options.push(COMPOSER_TO);
+        }
         let fc = Ctx {
             form: Some(format!("{COMPOSER}:{}", options.join(","))),
             picks: vec![],
@@ -3989,6 +4299,32 @@ impl<'a> Check<'a> {
         }
         if let Some(d) = &x.draft_state {
             self.state_of(d, "string", &format!("{p}.draft_state"), sc);
+        }
+        if let Some(r) = &x.to {
+            let rp = format!("{p}.to");
+            if let Some(msg) = self.directory(&r.query, r.rows.as_deref(), sc, &rp) {
+                for f in [
+                    Some(&r.value),
+                    Some(&r.label),
+                    r.icon.as_ref(),
+                    r.engine.as_ref(),
+                    r.avatar.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    self.row_field(&msg, f, &rp);
+                }
+            }
+            if let Some(v) = &r.default {
+                self.value(v, &format!("{rp}.default"), sc, ctx);
+            }
+            if let Some(s) = &r.state {
+                self.state_of(s, "string", &format!("{rp}.state"), sc);
+            }
+            if let Some(t) = &r.title {
+                self.text_val(t, &format!("{rp}.title"), sc, ctx);
+            }
         }
         if let Some(s) = &x.stream {
             self.frame.fors.push((p.to_string(), s.clone()));
@@ -4347,6 +4683,7 @@ impl<'a> Check<'a> {
                     "text" | "audio" | "duration" | "language" | "words" | "reply" => {
                         Some("string".into())
                     }
+                    "to" if options.split(',').any(|x| x == COMPOSER_TO) => Some("string".into()),
                     o if options.split(',').any(|x| x == o) => Some("bool".into()),
                     _ => {
                         self.err(
@@ -4361,17 +4698,19 @@ impl<'a> Check<'a> {
                     }
                 }
             }
-            Value::Form(f) if ctx.form.as_deref() == Some(POST_FORM) => match f.as_str() {
-                "text" | "emoji" | "to" => Some("string".into()),
-                _ => {
-                    self.err(
+            Value::Form(f) if ctx.form.as_deref() == Some(POST_FORM) => {
+                match f.as_str() {
+                    "text" | "emoji" | "to" | "proposal" => Some("string".into()),
+                    _ => {
+                        self.err(
                         "E_UI_FIELD_UNKNOWN",
                         p,
-                        format!("a post's actions read form.text, emoji and to, not form.{f}"),
+                        format!("a post's actions read form.text, emoji, to and proposal, not form.{f}"),
                     );
-                    None
+                        None
+                    }
                 }
-            },
+            }
             Value::Form(f) if ctx.form.as_deref() == Some(TOGGLE) => {
                 if f == "pressed" {
                     Some("bool".into())

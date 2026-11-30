@@ -3,12 +3,20 @@
 //! what other plugins may inherit with `via` (export). The platform enforces them on every
 //! path; the SDK only describes them.
 //!
+//! `.scope(S)` on an operation, an action, a guard rule or a mask only adds a requirement: the rule passes only when
+//! the caller also holds the plugin's scope `S`. A person holds every scope, so for people nothing changes; a call from
+//! an agent's run holds only the run's scopes (`Agent::scopes`), so an agent without `S` fails the rule whatever the
+//! roles. A scope never admits anyone by itself, and a system context passes it. Scopes are coarse capabilities (read
+//! sensitive data, propose, set up), never one per field or action.
+//!
 //! ```
 //! use celobus_sdk::prelude::*;
 //! use celobus_sdk::access::{Access, Perm, Rel};
 //!
 //! pub const MANAGER: Role = Role::new("manager");
 //! pub const PUBLISH: Perm = Perm::new("publish");
+//! pub const EDIT: Scope = Scope::new("edit").title("Edit notes");
+//! pub const SENSITIVE: Scope = Scope::new("sensitive").title("Read secrets").sensitive();
 //!
 //! #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
 //! pub enum State { Draft, Published }
@@ -26,10 +34,10 @@
 //!         let author = a.relation("author", Rel::column(Note::author_id));
 //!         a.read(author.clone() | MANAGER);
 //!         a.create(author.clone());
-//!         a.update(author.when(Note::state.eq(State::Draft)) | MANAGER);
+//!         a.update(author.when(Note::state.eq(State::Draft)) | MANAGER).scope(EDIT);
 //!         a.permit(PUBLISH, MANAGER);
-//!         a.guard(Note::state).to(State::Published, Grant::holds(PUBLISH));
-//!         a.mask(Note::secret, [MANAGER]);
+//!         a.guard(Note::state).to(State::Published, Grant::holds(PUBLISH)).scope(EDIT);
+//!         a.mask(Note::secret, [MANAGER]).scope(SENSITIVE);
 //!     })
 //! }
 //! # use celobus_sdk::access::Grant;
@@ -38,6 +46,7 @@
 //! Grants combine with `|` (any of), `&` (all of) and `!` (not). Undeclared means denied: an entity without rules is
 //! read and written by no one but a system context (`ctx.as_system(reason)`, within the plugin's `authz:bypass`).
 
+use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::ops::{BitAnd, BitOr, Not};
 
@@ -47,7 +56,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::db::Filter;
-use crate::identity::Role;
+use crate::identity::{Role, Scope};
 use crate::message::{Entity, FieldValue};
 use crate::ui::Field;
 
@@ -339,6 +348,9 @@ pub(crate) struct AccessDecl {
     masks: Vec<Value>,
     export: Vec<String>,
     admin: bool,
+    /// The scopes an operation or an action needs besides its grant; written only when declared.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    scopes: BTreeMap<String, Vec<String>>,
 }
 
 /// The rules of the entity `E`.
@@ -362,6 +374,7 @@ impl<E: Entity> Access<E> {
                 masks: vec![],
                 export: vec![],
                 admin: true,
+                scopes: BTreeMap::new(),
             },
             _e: PhantomData,
         };
@@ -382,29 +395,44 @@ impl<E: Entity> Access<E> {
         }
     }
 
-    pub fn read(&mut self, g: impl Into<Grant>) {
+    /// Who reads the rows. `.scope(S)` on the result: a reader also needs the plugin's scope `S`; a read without it
+    /// sees no rows of the entity.
+    pub fn read(&mut self, g: impl Into<Grant>) -> OpRule<'_, E> {
         self.decl.read = Some(g.into().0);
+        self.op("read")
     }
 
-    /// Checks the new row (an owner relation must name the caller).
-    pub fn create(&mut self, g: impl Into<Grant>) {
+    /// Checks the new row (an owner relation must name the caller). `.scope(S)` on the result: the caller also needs
+    /// `S`.
+    pub fn create(&mut self, g: impl Into<Grant>) -> OpRule<'_, E> {
         self.decl.create = Some(g.into().0);
+        self.op("create")
     }
 
-    /// Checks the row as it was; the row as it becomes must stay readable to the writer.
-    pub fn update(&mut self, g: impl Into<Grant>) {
+    /// Checks the row as it was; the row as it becomes must stay readable to the writer. `.scope(S)` on the result:
+    /// the caller also needs `S`.
+    pub fn update(&mut self, g: impl Into<Grant>) -> OpRule<'_, E> {
         self.decl.update = Some(g.into().0);
+        self.op("update")
     }
 
-    pub fn delete(&mut self, g: impl Into<Grant>) {
+    /// Who deletes rows. `.scope(S)` on the result: the caller also needs `S`.
+    pub fn delete(&mut self, g: impl Into<Grant>) -> OpRule<'_, E> {
         self.decl.delete = Some(g.into().0);
+        self.op("delete")
     }
 
-    /// A custom action and its grant (what [`Grant::holds`] names).
-    pub fn permit(&mut self, action: Perm, g: impl Into<Grant>) {
+    /// A custom action and its grant (what [`Grant::holds`] names). `.scope(S)` on the result: the action also needs
+    /// `S`.
+    pub fn permit(&mut self, action: Perm, g: impl Into<Grant>) -> OpRule<'_, E> {
         self.decl
             .permits
             .push(json!({ "action": action.name(), "grant": g.into().0 }));
+        self.op(action.name())
+    }
+
+    fn op(&mut self, perm: &'static str) -> OpRule<'_, E> {
+        OpRule { access: self, perm }
     }
 
     /// Who may change a column, on update: `.to(value, grant)`, `.to_any(grant)`.
@@ -433,16 +461,18 @@ impl<E: Entity> Access<E> {
         }
     }
 
-    /// Only these roles read the column (an optional field: others read it as absent).
+    /// Only these roles read the column (an optional field: others read it as absent). `.scope(S)` on the result: a
+    /// reader of one of the roles reads it only while holding the plugin's scope `S` too.
     pub fn mask<T: FieldValue>(
         &mut self,
         f: Field<E, Option<T>>,
         roles: impl IntoIterator<Item = Role>,
-    ) {
+    ) -> MaskRule<'_, E> {
         let roles: Vec<&str> = roles.into_iter().map(|r| r.name()).collect();
         self.decl
             .masks
             .push(json!({ "field": f.name(), "roles": roles }));
+        MaskRule { access: self }
     }
 
     /// Permissions other plugins may inherit with `via` (their grants read only the row's own columns).
@@ -459,14 +489,57 @@ impl<E: Entity> Access<E> {
     }
 }
 
+/// Adds `scope` to the `scopes` list of a rule object (a guard rule, a mask), creating it.
+fn add_scope(rule: Option<&mut Value>, scope: Scope) {
+    if let Some(Value::Object(rule)) = rule {
+        let list = rule.entry("scopes").or_insert_with(|| Value::Array(vec![]));
+        if let Value::Array(list) = list {
+            list.push(json!(scope.name()));
+        }
+    }
+}
+
+/// An operation or a custom action just declared (see [`Access::read`], [`Access::permit`]).
+pub struct OpRule<'a, E> {
+    access: &'a mut Access<E>,
+    perm: &'static str,
+}
+
+impl<E> OpRule<'_, E> {
+    /// The operation or action also needs the plugin's scope `scope` (`.scope(SENSITIVE)`), besides its grant. Call it
+    /// again for another one: every listed scope is needed.
+    pub fn scope(self, scope: Scope) -> Self {
+        self.access
+            .decl
+            .scopes
+            .entry(self.perm.to_string())
+            .or_default()
+            .push(scope.name().to_string());
+        self
+    }
+}
+
+/// A mask just declared (see [`Access::mask`]).
+pub struct MaskRule<'a, E> {
+    access: &'a mut Access<E>,
+}
+
+impl<E> MaskRule<'_, E> {
+    /// Its roles read the column only while holding the plugin's scope `scope` too. Call it again for another one.
+    pub fn scope(self, scope: Scope) -> Self {
+        add_scope(self.access.decl.masks.last_mut(), scope);
+        self
+    }
+}
+
 /// The rules of a guard (see [`Access::guard`]).
 pub struct Guard<'a, E, T> {
     access: &'a mut Access<E>,
     _t: PhantomData<fn() -> T>,
 }
 
-impl<E, T> Guard<'_, E, T> {
-    fn rule(self, value: Value, g: Grant) -> Self {
+impl<'a, E, T> Guard<'a, E, T> {
+    fn rule(self, value: Value, g: Grant) -> GuardRule<'a, E, T> {
         if let Some(Value::Array(rules)) = self
             .access
             .decl
@@ -476,20 +549,58 @@ impl<E, T> Guard<'_, E, T> {
         {
             rules.push(json!({ "value": value, "grant": g.0 }));
         }
-        self
+        GuardRule { guard: self }
     }
 
     /// To any value, by whoever `g` admits.
-    pub fn to_any(self, g: impl Into<Grant>) -> Self {
+    pub fn to_any(self, g: impl Into<Grant>) -> GuardRule<'a, E, T> {
         self.rule(Value::Null, g.into())
     }
 }
 
-impl<E, T: FieldValue> Guard<'_, E, T> {
+impl<'a, E, T: FieldValue> Guard<'a, E, T> {
     /// To `value`, by whoever `g` admits (evaluated on the row as it was).
-    pub fn to(self, value: T, g: impl Into<Grant>) -> Self {
+    pub fn to(self, value: T, g: impl Into<Grant>) -> GuardRule<'a, E, T> {
         let v = value.encode();
         self.rule(v, g.into())
+    }
+}
+
+/// A guard rule just declared (`.to(..)`, `.to_any(..)`): `.scope(S)` adds a requirement to it; `.to(..)` and
+/// `.to_any(..)` declare the guard's next rule.
+pub struct GuardRule<'a, E, T> {
+    guard: Guard<'a, E, T>,
+}
+
+impl<'a, E, T> GuardRule<'a, E, T> {
+    /// The rule admits the change only while the caller holds the plugin's scope `scope` too:
+    /// `a.guard(Deal::stage).to(Stage::Won, MANAGER).scope(EDIT)`. Call it again for another one.
+    pub fn scope(self, scope: Scope) -> Self {
+        let rule = self
+            .guard
+            .access
+            .decl
+            .guards
+            .last_mut()
+            .and_then(|x| x.get_mut("rules"))
+            .and_then(|r| match r {
+                Value::Array(rules) => rules.last_mut(),
+                _ => None,
+            });
+        add_scope(rule, scope);
+        self
+    }
+
+    /// The guard's next rule: to any value, by whoever `g` admits.
+    pub fn to_any(self, g: impl Into<Grant>) -> GuardRule<'a, E, T> {
+        self.guard.to_any(g)
+    }
+}
+
+impl<'a, E, T: FieldValue> GuardRule<'a, E, T> {
+    /// The guard's next rule: to `value`, by whoever `g` admits.
+    pub fn to(self, value: T, g: impl Into<Grant>) -> GuardRule<'a, E, T> {
+        self.guard.to(value, g)
     }
 }
 

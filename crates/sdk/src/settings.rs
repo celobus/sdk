@@ -1,5 +1,5 @@
-//! Plugin settings: what an owner or an admin of the workspace sets for the installed plugin (a limit, a webhook, an
-//! API key). The plugin declares them as one `#[message(settings)]` struct — its fields' `#[field(label = ..,
+//! Plugin settings: what an owner or an admin of the workspace sets for the installed plugin (a limit, a webhook, its
+//! token). The plugin declares them as one `#[message(settings)]` struct — its fields' `#[field(label = ..,
 //! default = .., min = ..)]` options give the form and the validators — and reads them with `ctx.settings::<S>()`.
 //!
 //! ```no_run
@@ -46,7 +46,7 @@ use crate::error::{Error, Result};
 use crate::message::{FieldType, FieldValue, Message, Registry, TypeName, wrong_type};
 use crate::ui::{FormB, doc};
 
-/// A secret setting (an API key, a token): a string the plugin reads with [`Secret::expose`], kept encrypted by the
+/// A secret setting (a webhook's token): a string the plugin reads with [`Secret::expose`], kept encrypted by the
 /// platform and never shown again once saved. Its `Debug` and `Display` print `Secret(••••)`, so it stays out of
 /// logs. In JSON it is a plain string.
 #[derive(Clone, PartialEq, Eq)]

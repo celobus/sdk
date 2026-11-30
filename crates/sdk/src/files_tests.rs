@@ -427,6 +427,65 @@ async fn a_refused_url_is_opened_again_at_the_offset() {
 }
 
 #[tokio::test]
+async fn a_reader_opened_at_an_offset_starts_there() {
+    let text = "0123456789abcdef";
+    // a store that serves the range, and one that answers a range whole (the bytes before the offset are dropped)
+    for whole in [false, true] {
+        let store = Arc::new(FakeStore {
+            object: Bytes::from_static(text.as_bytes()),
+            whole,
+            ..Default::default()
+        });
+        let (ctx, seen) = with_store(store.clone(), |call| match call {
+            syscall::Call::FilesOpen(o) => Ok(opened(
+                &format!("https://store/get/{}", o.offset.unwrap_or(0)),
+                16,
+            )),
+            _ => Err(("unexpected".into(), None)),
+        });
+        let f = File {
+            id: "f-1".into(),
+            ..Default::default()
+        };
+        let mut r = ctx.files().open_at(&f, 10).await.unwrap();
+        assert_eq!(r.position(), 10);
+        let mut out = String::new();
+        r.read_to_string(&mut out).await.unwrap();
+        assert_eq!(out, "abcdef", "whole: {whole}");
+        assert_eq!(r.position(), 16);
+        assert_eq!(opens(&seen), vec![Some(10)]);
+        assert_eq!(
+            *store.gets.lock().unwrap(),
+            vec![("https://store/get/10".to_string(), 10)]
+        );
+        // at the end: nothing to read, and no GET
+        let mut r = ctx.files().open_at(&f, 16).await.unwrap();
+        let mut out = Vec::new();
+        r.read_to_end(&mut out).await.unwrap();
+        assert!(out.is_empty());
+        assert_eq!(store.gets.lock().unwrap().len(), 1);
+        // offset 0 is `open`: the call carries no offset
+        ctx.files().open_at(&f, 0).await.unwrap();
+        assert_eq!(opens(&seen), vec![Some(10), Some(16), None]);
+    }
+
+    // in a test context too
+    let ctx = Ctx::test("notes", "1.0.0");
+    let mut w = ctx.files().create("notes.csv", "text/csv").await.unwrap();
+    w.write_all(text.as_bytes()).await.unwrap();
+    let file = w.finish().await.unwrap();
+    let mut r = ctx.files().open_at(&file, 12).await.unwrap();
+    let mut out = String::new();
+    r.read_to_string(&mut out).await.unwrap();
+    assert_eq!((out.as_str(), r.position()), ("cdef", 16));
+    let mut out = Vec::new();
+    let mut r = ctx.files().open_at(&file, 99).await.unwrap();
+    r.read_to_end(&mut out).await.unwrap();
+    assert!(out.is_empty());
+    assert_eq!(r.position(), 99);
+}
+
+#[tokio::test]
 async fn a_test_context_keeps_files_in_memory() {
     let ctx = Ctx::test("notes", "1.0.0");
     let mut w = ctx.files().create("notes.csv", "text/csv").await.unwrap();
@@ -638,4 +697,37 @@ async fn the_http_client_sends_a_range_and_one_content_length_and_reads_the_etag
     assert_eq!(head.matches("content-length:").count(), 1, "{head}");
     assert!(head.contains("\r\ncontent-length: 4\r\n"), "{head}");
     assert_eq!(body, b"part");
+}
+
+#[tokio::test]
+async fn a_system_context_s_file_calls_carry_its_reason() {
+    let store = Arc::new(FakeStore::default());
+    let (ctx, seen) = with_store(store, |call| match call {
+        // a part size of 4 bytes, one URL a page: the second part asks for the next page
+        syscall::Call::FilesCreate(_) => Ok(page(4, 0, 1, 1)),
+        syscall::Call::FilesParts(p) => Ok(page(4, 0, p.from, 1)),
+        syscall::Call::FilesFinish(_) => Ok(syscall_result::Result::File(pb_file(8))),
+        _ => Err(("unexpected".into(), None)),
+    });
+    let mut w = ctx.files().create("a.csv", "text/csv").await.unwrap();
+    w.write_all(b"plain").await.unwrap();
+    w.finish().await.unwrap();
+    let plain = seen.lock().unwrap().len();
+    let hook = ctx.as_system("payment webhook");
+    let mut w = hook.files().create("b.csv", "text/csv").await.unwrap();
+    w.write_all(b"from-hook").await.unwrap();
+    w.finish().await.unwrap();
+    let seen = seen.lock().unwrap();
+    let reason = |c: &syscall::Call| match c {
+        syscall::Call::FilesCreate(c) => ("create", c.as_system.clone()),
+        syscall::Call::FilesParts(p) => ("parts", p.as_system.clone()),
+        syscall::Call::FilesFinish(f) => ("finish", f.as_system.clone()),
+        c => panic!("{c:?}"),
+    };
+    assert!(seen[..plain].iter().all(|c| reason(c).1.is_empty()));
+    let kinds: Vec<(&str, String)> = seen[plain..].iter().map(reason).collect();
+    assert_eq!(kinds.first().map(|k| k.0), Some("create"));
+    assert!(kinds.iter().any(|k| k.0 == "parts"), "{kinds:?}");
+    assert_eq!(kinds.last().map(|k| k.0), Some("finish"));
+    assert!(kinds.iter().all(|k| k.1 == "payment webhook"), "{kinds:?}");
 }

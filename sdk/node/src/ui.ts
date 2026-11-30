@@ -661,9 +661,18 @@ export class ScreenBuilder<P> {
     return new ParamRef<NonNullable<T>>(f.name, f.field);
   }
 
-  /** State of a type (a `t.*` field) with its initial value. */
-  state<F extends AnyField>(name: string, type: F, initial?: ValueOf<F>): StateRef<ValueOf<F>> {
-    this.states.push({ name, type: spelled(type), default: initial === undefined ? undefined : encode(initial) });
+  /**
+   * State of a type (a `t.*` field) with its initial value; `phone` (catalog 4) is its initial value on a phone, where
+   * a reset returns to it too (a screen that opens on a new session on a desktop, on the list on a phone):
+   * `s.state('fresh', t.bool(), true, { phone: false })`.
+   */
+  state<F extends AnyField>(name: string, type: F, initial?: ValueOf<F>, opts?: { phone?: ValueOf<F> }): StateRef<ValueOf<F>> {
+    this.states.push({
+      name,
+      type: spelled(type),
+      default: initial === undefined ? undefined : encode(initial),
+      phone_default: opts?.phone === undefined ? undefined : encode(opts.phone),
+    });
     return new StateRef(name);
   }
 
@@ -671,8 +680,14 @@ export class ScreenBuilder<P> {
    * State that returns to its default when one of these params changes (catalog 3; a tab that starts over in another
    * conversation): `s.stateReset('tab', t.text(), 'notes', [channel])`.
    */
-  stateReset<F extends AnyField>(name: string, type: F, initial: ValueOf<F>, params: readonly (ParamRef<any> | string)[]): StateRef<ValueOf<F>> {
-    const r = this.state(name, type, initial);
+  stateReset<F extends AnyField>(
+    name: string,
+    type: F,
+    initial: ValueOf<F>,
+    params: readonly (ParamRef<any> | string)[],
+    opts?: { phone?: ValueOf<F> },
+  ): StateRef<ValueOf<F>> {
+    const r = this.state(name, type, initial, opts);
     this.states[this.states.length - 1].reset = some(params.map((p) => (typeof p === "string" ? p : p.name)));
     return r;
   }
@@ -1063,11 +1078,12 @@ export class Chain {
 
 // ---------------------------------------------------------------------------------------------- nodes
 
-/** A primitive with the common options: `.visible(cond)`, `.enabled(cond)`, `.fallback(node)`. */
+/** A primitive with the common options: `.visible(cond)`, `.enabled(cond)`, `.fallback(node)`, `.side()`. */
 export class Node extends Built {
   private visibleCond?: Cond;
   private enabledCond?: Cond;
   private fallbackNode?: Node;
+  private sidePart?: true;
 
   constructor(
     /** @internal */ readonly kind: string,
@@ -1092,9 +1108,27 @@ export class Node extends Built {
     return this;
   }
 
+  /**
+   * A part of a record drawn beside it: on a wide record page it takes the right column, full height, and scrolls
+   * itself (a conversation on the record: a `stack` of a header line, a `stream` and a `composer`); everywhere else,
+   * and in a client that does not know it, it is drawn in place. Only on a direct child of the record's `stack` (the
+   * one that starts with its `recordHeader`), at most one per record: `celobus plugin check` refuses it elsewhere
+   * (`E_UI_SIDE_PLACE`) and a second one (`E_UI_SIDE_MANY`).
+   */
+  side(): this {
+    this.sidePart = true;
+    return this;
+  }
+
   /** @internal */
   json(): unknown {
-    return { [this.kind]: this.body, visible: this.visibleCond, enabled: this.enabledCond, fallback: this.fallbackNode };
+    return {
+      [this.kind]: this.body,
+      visible: this.visibleCond,
+      enabled: this.enabledCond,
+      fallback: this.fallbackNode,
+      side: this.sidePart,
+    };
   }
 }
 
@@ -1275,6 +1309,17 @@ export class N extends Node {
   /** The bool state the detail's header's expand button toggles: true, the detail fills the screen. */
   expand(state: StateRef<boolean>): this {
     if (this.kind === "split") this.body.expand = { state: state.name };
+    return this;
+  }
+
+  /**
+   * The list side as a narrow left sidebar of a `fill` split (catalog 4): `width` px (200 to 480), the detail taking the
+   * rest of the width as a column, blank while its `visible` does not hold. With `min` and `max` (both, in the same
+   * range) the sidebar's border drags its width, kept per viewer. Not with `resize`. With `expand`, true hides the
+   * sidebar and a sidebar toggle starts the detail's header.
+   */
+  sidebar(width: number, range?: { min: number; max: number }): this {
+    if (this.kind === "split") this.body.sidebar = { width, min: range?.min, max: range?.max };
     return this;
   }
 
@@ -1741,6 +1786,42 @@ export class ListB<R> extends Node {
     this.body.group_label = txt(t);
     return this;
   }
+
+  /**
+   * The row's leading agent tile (catalog 4): the glyph named by `icon` on the mark of `engine` (`claude`, `codex`,
+   * `pi`; absent or empty: a plain tile). A row whose icon is empty shows its avatar or the title's initials.
+   */
+  tile<A, B>(icon: FieldRef<R, A>, engine?: FieldRef<R, B>): this {
+    this.body.tile = { icon: icon.name, engine: engine?.name };
+    return this;
+  }
+
+  /**
+   * The row whose `key` equals the value of `to` (a state or a param) is drawn selected (catalog 4); opening a row sets
+   * the value to its key first, then runs `open`.
+   */
+  selected<K>(to: StateRef<K> | ParamRef<K>, key: FieldRef<R, K>): this {
+    this.body.select = { state: to.name, key: key.name };
+    return this;
+  }
+
+  /**
+   * Consecutive rows with the same value of this field go under a small label of that value (`Today`, `Earlier`;
+   * catalog 4); the endpoint orders the rows; an empty value has no label.
+   */
+  section<T>(f: FieldRef<R, T>): this {
+    this.body.section = f.name;
+    return this;
+  }
+
+  /**
+   * What is typed in the `search` box goes into this string state (catalog 4), for a query that reads it (usually with
+   * `debounceMs`); the rows are then not filtered here. Needs `search`.
+   */
+  searchState(state: StateRef<string>): this {
+    this.body.search_state = state.name;
+    return this;
+  }
 }
 
 function list<R, T>(q: Q<any, R>, title: FieldRef<R, T>): ListB<R> {
@@ -2137,7 +2218,7 @@ export class VizB extends Node {
   }
 
   /** A layer of a map, drawn over the ones before it (at most 8): `.layer(ui.layer.points(deals).lat(deal.f.lat).lon(deal.f.lon))`. */
-  layer(l: MapLayerB<any>): this {
+  layer<R>(l: MapLayerB<R>): this {
     this.body.layers = [...((this.body.layers as unknown[] | undefined) ?? []), l.build()];
     return this;
   }
@@ -3441,6 +3522,14 @@ export class AgentRunB<Resp> extends Node {
     this.body.step_lines = f.name;
     return this;
   }
+
+  /** Whose rights the run acts with (catalog 4): a response field holding the names, a list or one text. A
+   * delegated run shows a chip "acts with the rights of: Sarah" (its speaker); an empty
+   * value shows none. */
+  rights<T>(f: FieldRef<Resp, T>): this {
+    this.body.rights = f.name;
+    return this;
+  }
 }
 
 /** `ui.agentRun(run, runResponse.f.agent, runResponse.f.status, tones, runResponse.f.steps, step.f.text, step.f.state)`. */
@@ -3821,7 +3910,9 @@ const form = {
   option: (name: string): Val<boolean> => formVal(name),
   /** The emoji of a reaction. */
   emoji: (): Val<string> => formVal("emoji"),
-  /** The name an identity card's button is for. */
+  /** The key of the proposal a post's Confirm or Decline was pressed on. */
+  proposal: (): Val<string> => formVal("proposal"),
+  /** The name an identity card's button is for; a composer's chosen recipient (`.to(..)`). */
   to: (): Val<string> => formVal("to"),
   /** A toggle's new state. */
   pressed: (): Val<boolean> => formVal("pressed"),
@@ -3987,6 +4078,14 @@ export class HeaderB extends Node {
   /** A muted text after the title (a panel's `# returns`). */
   context(t: Txt): this {
     this.body.context = txt(t);
+    return this;
+  }
+
+  /** Whose rights the session's run acts with (catalog 4): the people's names, a list or one text, drawn as a chip
+   * "acts with the rights of: Sarah" (a delegated run's speaker); an empty value shows
+   * none. */
+  rights<T>(v: Val<T>): this {
+    this.body.rights = v;
     return this;
   }
 
@@ -4227,6 +4326,16 @@ export class StreamB<R, Resp = any> extends Node {
     this.body.label = txt(t);
     return this;
   }
+
+  /**
+   * The conversation follows the person: a link or a `navigate` step from inside the stream opens the other page and
+   * keeps this stream and its composer alive in a floating panel titled `title` (where it comes from) until they close
+   * it or come back. Needs `id`; one per screen.
+   */
+  carry(title: Txt): this {
+    this.body.carry = { title: txt(title) };
+    return this;
+  }
 }
 
 function stream<Resp, R>(q: Q<Resp, R>): StreamB<R, Resp> {
@@ -4399,6 +4508,55 @@ export class PostB<R> extends Built {
   /** The emoji the hover's React offers (at most 8). */
   quick(emoji: readonly string[]): this {
     if (this.p.reactions) this.p.reactions.quick = some(emoji);
+    return this;
+  }
+
+  /**
+   * Proposed actions a person confirms, as cards under the text: the repeated field, each proposal's key, title, lines
+   * (a list of messages with the string fields `label` and `value`) and state (`open`, `done`, `declined`, `failed`);
+   * Confirm runs `confirm` with `ui.form.proposal()` (the key). A proposal is decided once: the confirm endpoint writes
+   * as the caller in one transaction with the state change and never runs a decided one again.
+   */
+  proposals<X, K, T, L, S>(
+    field: RowPathLike<R, X[]>,
+    key: FieldRef<X, K>,
+    title: FieldRef<X, T>,
+    lines: FieldRef<X, L[]>,
+    state: FieldRef<X, S>,
+    confirm: ActionRef,
+  ): this {
+    this.p.proposals = {
+      field: rowPath(field),
+      key: key.name,
+      title: title.name,
+      lines: lines.name,
+      state: state.name,
+      confirm: confirm.name,
+    };
+    return this;
+  }
+
+  /** Decline on an open proposal: runs `a` with `ui.form.proposal()`. */
+  proposalsDecline(a: ActionRef): this {
+    if (this.p.proposals) this.p.proposals.decline = a.name;
+    return this;
+  }
+
+  /** The field of a proposal with the line under its card (who decided and when, the error). */
+  proposalsNote<X, N>(f: FieldRef<X, N>): this {
+    if (this.p.proposals) this.p.proposals.note = f.name;
+    return this;
+  }
+
+  /** The bool field of a proposal: the viewer may press Confirm and Decline (default true; the endpoint still checks). */
+  proposalsCan<X>(f: FieldRef<X, boolean>): this {
+    if (this.p.proposals) this.p.proposals.can = f.name;
+    return this;
+  }
+
+  /** The labels of Confirm and Decline. */
+  proposalsLabels(confirm: Txt, decline: Txt): this {
+    if (this.p.proposals) Object.assign(this.p.proposals, { confirm_label: txt(confirm), decline_label: txt(decline) });
     return this;
   }
 
@@ -4874,6 +5032,61 @@ function mentions<F, T>(q: Q<any, F>, name: FieldRef<F, T>): MentionsB<F> {
 }
 
 /**
+ * The recipients of a composer's «To» (catalog 4): `ui.recipients(agents, agent.f.name, agent.f.title).tile(agent.f.icon,
+ * agent.f.engine)`. The chosen row's `value` goes in the send action's form (`ui.form.to()` reads `to`).
+ */
+export class RecipientsB<F> extends Built {
+  declare readonly __row: (r: F) => F;
+  private readonly r: Record<string, unknown>;
+
+  constructor(query: string, value: string, label: string) {
+    super();
+    this.r = { query, value, label };
+  }
+
+  /** The row's agent tile: the glyph named by `icon` on the mark of `engine`. */
+  tile<A, B>(icon: FieldRef<F, A>, engine?: FieldRef<F, B>): this {
+    Object.assign(this.r, { icon: icon.name, engine: engine?.name });
+    return this;
+  }
+
+  avatar<T>(f: FieldRef<F, T>): this {
+    this.r.avatar = f.name;
+    return this;
+  }
+
+  /**
+   * The first choice (a state, a param, a query's field, a literal); absent: the `state`'s value, else the first row. A
+   * value no row has stays chosen, shown as it is, until the person picks.
+   */
+  default<T>(v: ValueLike<T>): this {
+    this.r.default = value(v);
+    return this;
+  }
+
+  /** A string state the choice is mirrored into (captions and preview queries read it). */
+  state(s: StateRef<string>): this {
+    this.r.state = s.name;
+    return this;
+  }
+
+  /** The chip's label (absent: `To`). */
+  title(t: Txt): this {
+    this.r.title = txt(t);
+    return this;
+  }
+
+  /** @internal */
+  json(): unknown {
+    return this.r;
+  }
+}
+
+function recipients<F, V, L>(q: Q<any, F>, value: FieldRef<F, V>, label: FieldRef<F, L>): RecipientsB<F> {
+  return new RecipientsB<F>(q.name, value.name, label.name);
+}
+
+/**
  * A message box (catalog 3): `ui.composer(send).forStream('messages').primary().mentions(..).reply()`. `send` reads
  * `ui.form.text()`, `ui.form.reply()`, the recording (`audio`, `duration`, `language`, `words`) and each option
  * (`ui.form.option('also')`).
@@ -4928,6 +5141,15 @@ export class ComposerB extends Node {
 
   mentions<F>(m: MentionsB<F>): this {
     this.body.mentions = m;
+    return this;
+  }
+
+  /**
+   * A «To» chip at the start of the tool row (catalog 4): a menu of the recipients' rows; the chosen row's `value` goes
+   * in the send action's form as `to`, and stays chosen after a send.
+   */
+  to<F>(r: RecipientsB<F>): this {
+    this.body.to = r;
     return this;
   }
 
@@ -5138,6 +5360,7 @@ export const ui = {
   stripButton,
   composer,
   mentions,
+  recipients,
   // contributions
   nav,
   entry,

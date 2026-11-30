@@ -180,26 +180,71 @@ test("an agent asks for base role admin; one that does not describes itself as b
   assert.deepEqual(p.check(), []);
 });
 
-test("an agent names the agents it may bring into its group", () => {
+test("an agent says how its runs may act; the plugin names its workspace operations", () => {
   const p = plugin({
     id: "shop",
     version: "1.0.0",
+    agents: {
+      helper: { modes: ["service", "delegated"], scopes: ["read"] },
+      reader: { modes: ["delegated"], scopes: ["read"] },
+      packer: { modes: [] },
+    },
+    workspaceOperations: ["groups_add_member", "invitations_create"],
+  });
+  const d = p.describe();
+  assert.deepEqual(d.agents, [
+    { name: "helper", roles: [], modes: ["service", "delegated"], scopes: ["read"] },
+    { name: "reader", roles: [], modes: ["delegated"], scopes: ["read"] },
+    { name: "packer", roles: [] },
+  ]);
+  assert.deepEqual(d.workspace_operations, ["groups_add_member", "invitations_create"]);
+  assert.deepEqual(p.check(), []);
+  assert.equal("workspace_operations" in plugin({ id: "shop", version: "1.0.0" }).describe(), false, "left out when none");
+  const bad = plugin({ id: "shop", version: "1.0.0", agents: { helper: { modes: ["service", "borrowed", "service"] } } });
+  assert.deepEqual(bad.check().map((e) => `${e.code} ${e.path}`), ["E_AGENT_MODE_UNKNOWN agents.helper.modes[1]", "E_AGENT_MODE_UNKNOWN agents.helper.modes[2]"]);
+});
+
+test("an agent declares the scopes that narrow its runs and those its callers carry", () => {
+  const p = plugin({
+    id: "shop",
+    version: "1.0.0",
+    scopes: { propose: { title: "Propose" }, setup: { title: "Set up" } },
     dependencies: ["crm"],
     agents: {
-      // one of this plugin as its key is written, one of a dependency as `<plugin>.<agent>`
-      helper: { delegates: ["orderHelper", "packer", "crm.scout", "crm.leadFinder"] },
-      orderHelper: { delegates: [] },
-      packer: {},
+      // own scopes bare, a dependency's as `<dependency>:<scope>`, in the order declared
+      assistant: { modes: ["service", "delegated"], scopes: ["read", "propose", "crm:read"], callScopes: ["setup"] },
+      packer: { scopes: [], callScopes: [] },
     },
   });
   const d = p.describe();
   assert.deepEqual(d.agents, [
-    { name: "helper", roles: [], delegates: ["order_helper", "packer", "crm.scout", "crm.leadFinder"] },
-    { name: "order_helper", roles: [] },
+    { name: "assistant", roles: [], modes: ["service", "delegated"], scopes: ["read", "propose", "crm:read"], call_scopes: ["setup"] },
     { name: "packer", roles: [] },
   ]);
-  assert.equal("delegates" in d.agents[1], false, "an empty list is left out");
-  assert.equal("delegates" in d.agents[2], false, "an agent without delegates describes itself as before");
+  assert.equal("scopes" in d.agents[1] || "call_scopes" in d.agents[1], false, "empty lists are left out");
+  assert.deepEqual(p.check(), []);
+  const codes = (agents) =>
+    plugin({ id: "shop", version: "1.0.0", scopes: { propose: {} }, dependencies: ["crm"], agents }).check().map((e) => `${e.code} ${e.path}`);
+  assert.deepEqual(codes({ a: { scopes: ["read", "read", "nope", "billing:read", "crm:", "shop:read", "crm:a:b", "crm:use"] } }), [
+    "E_AGENT_SCOPES agents.a.scopes[1]",
+    "E_AGENT_SCOPES agents.a.scopes[2]",
+    "E_AGENT_SCOPES agents.a.scopes[3]",
+    "E_AGENT_SCOPES agents.a.scopes[4]",
+    "E_AGENT_SCOPES agents.a.scopes[5]",
+    "E_AGENT_SCOPES agents.a.scopes[6]",
+    "E_AGENT_SCOPES agents.a.scopes[7]",
+  ]);
+  // delegated mode needs scopes; service mode does not
+  assert.deepEqual(codes({ a: { modes: ["delegated"] }, b: { modes: ["service"] } }), ["E_AGENT_SCOPES agents.a.scopes"]);
+  assert.deepEqual(codes({ a: { scopes: Array.from({ length: 33 }, () => "read") } })[0], "E_AGENT_SCOPES agents.a.scopes");
+  assert.deepEqual(codes({ a: { callScopes: ["propose", "propose", "crm:read", "nope"] } }), [
+    "E_AGENT_CALL_SCOPES agents.a.callScopes[1]",
+    "E_AGENT_CALL_SCOPES agents.a.callScopes[2]",
+    "E_AGENT_CALL_SCOPES agents.a.callScopes[3]",
+  ]);
+  // a2a callers and delegates are gone
+  assert.throws(() => plugin({ id: "shop", version: "1.0.0", agents: { a: { delegates: ["b"] } } }).describe(), DescribeErrors);
+  assert.throws(() => plugin({ id: "shop", version: "1.0.0", agents: { a: { a2aCallers: ["workspace.admin"] } } }).describe(), DescribeErrors);
 });
 
 test("an agent names the topic its runs invalidate: one of the plugin's", () => {
@@ -298,6 +343,67 @@ test("access rules: relations, grants, guards, masks, exports and the bypass sco
   // without rules: none written
   const bare = plug({ id: "bare", version: "1.0.0", entities: { book: ent({ columns: { title: tt.text() } }) } }).describe();
   assert.equal(bare.entities[0].access, undefined);
+});
+
+test("access rules: a scope adds a requirement to an operation, an action, a guard's rule and a mask", async () => {
+  const { entity: ent, plugin: plug, role: r, t: tt, workspace: ws } = await import("../dist/index.js");
+  const platform = await import("../dist/platform.js");
+  const manager = r({ title: "Manager" });
+  const stage = tt.enum("Stage", ["open", "won"]);
+  const deal = ent({
+    columns: { ownerId: tt.ref(platform.user), stage, commission: tt.decimal().optional() },
+    access: (a) => {
+      const owner = a.relation("owner", a.column("ownerId"));
+      a.read(owner, manager).scope("sensitive");
+      a.update(owner, manager).scope("edit");
+      a.permit("close", manager).scope("edit", "write");
+      a.guard("stage").to("won", manager).scope("edit").toAny(ws.admin);
+      a.mask("commission", [manager]).scope("sensitive");
+    },
+  });
+  const p = plug({
+    id: "crm",
+    version: "1.0.0",
+    roles: { manager },
+    scopes: { sensitive: { title: "Sensitive" }, edit: { title: "Edit" } },
+    entities: { deal },
+  });
+  assert.deepEqual(p.check(), []);
+  const a = p.describe().entities[0].access;
+  assert.deepEqual(a.scopes, { read: ["sensitive"], update: ["edit"], close: ["edit", "write"] });
+  assert.deepEqual(a.guards, [{ fields: ["stage"], rules: [
+    { value: "won", grant: { role: "manager" }, scopes: ["edit"] },
+    { value: null, grant: { role: "workspace.admin" } },
+  ] }]);
+  assert.deepEqual(a.masks, [{ field: "commission", roles: ["manager"], scopes: ["sensitive"] }]);
+  // without scopes nothing new is written
+  const plain = plug({
+    id: "crm", version: "1.0.0", roles: { manager },
+    entities: { deal: ent({ columns: { ownerId: tt.ref(platform.user) }, access: (x) => { x.read(manager); x.mask("ownerId", [manager]); } }) },
+  }).describe().entities[0].access;
+  assert.equal("scopes" in plain, false);
+  assert.deepEqual(plain.masks, [{ field: "owner_id", roles: ["manager"] }]);
+  // a scope the plugin does not declare, a dependency's, one listed twice, a scope before any guard rule
+  const bad = plug({
+    id: "crm", version: "1.0.0", roles: { manager },
+    entities: {
+      deal: ent({
+        columns: { ownerId: tt.ref(platform.user) },
+        access: (x) => {
+          x.read(manager).scope("nope");
+          x.delete(manager).scope("read", "read");
+          x.guard("ownerId").scope("write");
+          x.mask("ownerId", [manager]).scope("billing:read");
+        },
+      }),
+    },
+  });
+  assert.deepEqual(bad.check().map((e) => `${e.code} ${e.path}`), [
+    "E_ACCESS_SCOPE entities.deal.access",
+    "E_ACCESS_SCOPE entities.deal.access",
+    "E_ACCESS_SCOPE entities.deal.access",
+    "E_ACCESS_SCOPE entities.deal.access",
+  ]);
 });
 
 test("when: equalities, `in`, `ne` and null tests on the row's own fields", async () => {
@@ -483,4 +589,77 @@ test("a ref's onDelete is written as on_delete and checked as the CLI checks it"
     "E_ENT_APPEND_ONLY_CASCADE entities.log.columns.nextId.onDelete",
     "E_REF_CROSS_ON_DELETE entities.log.columns.customerId.onDelete",
   ]);
+});
+
+test("api connections, their OAuth and who uses them are described", () => {
+  const releaser = role();
+  const p = plugin({
+    id: "release",
+    version: "1.0.0",
+    roles: { releaser },
+    dependencies: ["jira"],
+    connections: {
+      model: { kind: "llm" },
+      github: {
+        kind: "api", title: "GitHub", baseUrl: "https://api.github.com",
+        oauth: { grant: "device_code", scopes: ["repo", "read:org"] },
+        roles: [releaser, workspace.admin],
+      },
+      internal: { kind: "api", oauth: { grant: "client_credentials", audience: "api" }, roles: [workspace.member] },
+      entra: { kind: "api", oauth: { grant: "authorization_code" }, roles: [releaser] },
+      status: { kind: "api", roles: [workspace.member] },
+    },
+    usesConnections: ["jira.cloud"],
+    agents: {
+      release: { roles: [releaser], connection: "model", callers: [releaser, workspace.admin] },
+    },
+  });
+  const d = p.describe();
+  assert.deepEqual(d.connections, [
+    { name: "model", kind: "llm" },
+    {
+      name: "github", kind: "api", title: "GitHub", base_url: "https://api.github.com",
+      oauth: { grant: "device_code", scopes: ["repo", "read:org"] }, roles: ["releaser", "workspace.admin"],
+    },
+    { name: "internal", kind: "api", oauth: { grant: "client_credentials", audience: "api" }, roles: ["workspace.member"] },
+    { name: "entra", kind: "api", oauth: { grant: "authorization_code" }, roles: ["releaser"] },
+    { name: "status", kind: "api", roles: ["workspace.member"] },
+  ]);
+  assert.deepEqual(d.uses_connections, ["jira.cloud"]);
+  assert.deepEqual(d.agents, [{
+    name: "release", roles: ["releaser"], connection: "model",
+    callers: ["releaser", "workspace.admin"],
+  }]);
+  // without them a plugin describes itself as before
+  const bare = plugin({ id: "release", version: "1.0.0", connections: { model: { kind: "llm" } }, agents: { release: { connection: "model" } } }).describe();
+  assert.equal("uses_connections" in bare, false);
+  assert.deepEqual(bare.agents, [{ name: "release", roles: [], connection: "model" }]);
+  // an agent no longer names the connections it uses: its roles reach them
+  assert.throws(
+    () => plugin({ id: "release", version: "1.0.0", agents: { release: { uses: ["github"] } } }).describe(),
+    (e) => e instanceof DescribeErrors && /agents\.release/.test(e.message),
+  );
+  // a role list names roles of the plugin or base roles, each once
+  const codes = (options) =>
+    plugin({ id: "release", version: "1.0.0", roles: { releaser }, ...options }).check().map((x) => `${x.code} ${x.path}`);
+  assert.deepEqual(codes({ connections: { github: { kind: "api", roles: ["clerk", workspace.guest] } } }), [
+    "E_CONNECTION_ROLES connections.github.roles[0]",
+    "E_CONNECTION_ROLES connections.github.roles[1]",
+  ]);
+  assert.deepEqual(codes({ agents: { release: { callers: [releaser, releaser, role()] } } }), [
+    "E_AGENT_CALLERS agents.release.callers[1]",
+    "E_AGENT_CALLERS agents.release.callers[2]",
+  ]);
+  // an unknown key of an oauth is a definition error
+  assert.throws(
+    () => plugin({ id: "release", version: "1.0.0", connections: { github: { kind: "api", oauth: { grant: "device_code", scope: ["repo"] } } } }).describe(),
+    (e) => e instanceof DescribeErrors && /connections\.github\.oauth/.test(e.message),
+  );  // where the provider is, is the workspace's: a declaration never names it
+  for (const key of ["issuer", "discoveryUrl", "authorizationEndpoint", "tokenEndpoint", "deviceAuthorizationEndpoint"]) {
+    assert.throws(
+      () => plugin({ id: "release", version: "1.0.0", connections: { github: { kind: "api", oauth: { grant: "device_code", [key]: "https://id.example.com" } } } }).describe(),
+      (e) => e instanceof DescribeErrors && e.message.includes(key),
+      key,
+    );
+  }
 });

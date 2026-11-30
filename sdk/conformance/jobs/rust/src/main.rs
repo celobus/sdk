@@ -2,7 +2,7 @@
 //! A task is created and its processing enqueued in one transaction (a request that asks to fail rolls both back);
 //! a daily report is enqueued once per day (a singleton); a heartbeat runs every minute and logs a few lines; a flaky
 //! job fails its first attempt and succeeds on the second; a doomed job fails for good; a slow job works in steps of
-//! a second and stops when it is aborted (its timeout is 10 s). Files: a document keeps the files it was given (a
+//! a second and stops when it is aborted (its timeout is 10 s); an admin starts those three (Run now). Files: a document keeps the files it was given (a
 //! field with a size limit and accepted types), its first file is imported by a job that reads it line by line, and
 //! an export answers a file it writes. Its `--describe` must equal `../descriptor.json`, as the TypeScript and C#
 //! versions' must (`scripts/sdk-conformance.sh`).
@@ -371,6 +371,8 @@ pub fn plugin() -> Plugin {
     let p = Plugin::new("jobsdemo", env!("CARGO_PKG_VERSION"))
         .title("Jobs demo")
         .describe("The SDK conformance plugin of background jobs.")
+        // the api connection of its dependency `tracker` its code may read (`ctx.connection("tracker.api")`)
+        .uses_connection("tracker.api")
         .role(MEMBER)
         .entity::<Task>()
         .access::<Task>(Access::build(|a| {
@@ -379,9 +381,13 @@ pub fn plugin() -> Plugin {
             a.update(MEMBER);
         }))
         .entity::<Stage>()
-        .access::<Stage>(Access::build(|a| a.read(MEMBER)))
+        .access::<Stage>(Access::build(|a| {
+            a.read(MEMBER);
+        }))
         .entity::<Estimate>()
-        .access::<Estimate>(Access::build(|a| a.read(MEMBER)))
+        .access::<Estimate>(Access::build(|a| {
+            a.read(MEMBER);
+        }))
         .entity::<Budget>()
         .access::<Budget>(Access::build(|a| {
             a.read(MEMBER);
@@ -423,9 +429,22 @@ pub fn plugin() -> Plugin {
                 .describe("Exports the day's tasks as a file.")
                 .roles([MEMBER]),
         )
-        .job(Job::new(process_task).describe("Marks a task processed"))
-        .job(Job::new(import_file).describe("Imports a file line by line"))
-        .job(Job::new(daily_report).describe("Writes the day's report"))
+        .job(
+            Job::new(process_task)
+                .describe("Marks a task processed")
+                .roles([MEMBER]),
+        )
+        .job(
+            Job::new(import_file)
+                .describe("Imports a file line by line")
+                .roles([MEMBER]),
+        )
+        .job(
+            Job::new(daily_report)
+                .describe("Writes the day's report")
+                .roles([MEMBER])
+                .as_system(),
+        )
         .job(
             Job::new(heartbeat)
                 .describe("Logs a heartbeat every minute")
@@ -436,16 +455,19 @@ pub fn plugin() -> Plugin {
         .job(
             Job::new(flaky)
                 .describe("Fails its first attempt")
+                .roles([Role::WORKSPACE_ADMIN])
                 .retry(Retry::fixed(2, Duration::from_secs(5))),
         )
         .job(
             Job::new(doomed)
                 .describe("Fails for good")
+                .roles([Role::WORKSPACE_ADMIN])
                 .retry(Retry::exponential(3, Duration::from_secs(10))),
         )
         .job(
             Job::new(slow)
                 .describe("Works in steps until it is stopped")
+                .roles([Role::WORKSPACE_ADMIN])
                 .timeout(Duration::from_secs(10))
                 .concurrency(2),
         )

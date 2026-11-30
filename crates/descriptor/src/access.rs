@@ -11,9 +11,13 @@
 //! `{"holds": "cancel"}` (the grant of a custom action), `{"any": [..]}`, `{"all": [..]}`, `{"not": ..}` and
 //! `{"when": {"grant": .., "filter": [..]}}` (the grant, on rows whose own columns match the filter).
 //!
+//! A scope in the rules (`scopes` of an operation or action, of a guard rule, of a mask) only adds a requirement: the
+//! rule passes only when the caller also holds every listed scope of the plugin (a person holds every scope; a call
+//! from an agent's run holds the run's). It never admits anyone by itself, and a system context passes it.
+//!
 //! An entity without `access`, and an operation without a grant, is denied to everyone but a system context.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -52,6 +56,11 @@ pub struct Access {
     /// `workspace.admin` stands in for every role of the rules that is not strict (default true).
     #[serde(default = "yes")]
     pub admin: bool,
+    /// The scopes an operation (`read`, `create`, `update`, `delete`) or a custom action also needs, besides its
+    /// grant: bare names of the plugin's scopes, every one of them held. A read without them sees no rows.
+    /// Written only when declared.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub scopes: BTreeMap<String, Vec<String>>,
 }
 
 fn yes() -> bool {
@@ -158,14 +167,21 @@ pub struct GuardRule {
     #[serde(default)]
     pub value: Value,
     pub grant: Grant,
+    /// The scopes the rule also needs to admit the change (bare names, every one held). Written only when declared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
 }
 
-/// A column only these roles read (others read it as absent; a system context reads it).
+/// A column only these roles read (others read it as absent; a system context reads it). With `scopes`, a reader
+/// of one of the roles reads it only while holding every one of them too.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Mask {
     pub field: String,
     pub roles: Vec<String>,
+    /// Bare names of the plugin's scopes. Written only when declared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
 }
 
 impl Access {
@@ -186,6 +202,11 @@ impl Access {
 
     pub fn relation(&self, name: &str) -> Option<&Relation> {
         self.relations.iter().find(|r| r.name == name)
+    }
+
+    /// The scopes an operation or a custom action needs besides its grant (none: empty).
+    pub fn scopes_of(&self, perm: &str) -> &[String] {
+        self.scopes.get(perm).map(Vec::as_slice).unwrap_or_default()
     }
 }
 
@@ -292,6 +313,24 @@ fn entity(d: &Descriptor, e: &Entity, a: &Access) -> Vec<Error> {
     }
     c.guards();
     c.masks();
+    for (perm, list) in &a.scopes {
+        let path = format!("{}.scopes.{perm}", c.p);
+        if a.grant(perm).is_none() {
+            c.out.push(
+                Error::new(
+                    "E_ACCESS_SCOPE",
+                    path.clone(),
+                    format!(
+                        "{perm:?} is not an operation or an action of {} with a grant: a scope only adds a \
+                         requirement to a grant",
+                        e.name
+                    ),
+                )
+                .help("name read, create, update, delete or a declared action that has a grant"),
+            );
+        }
+        c.scopes(list, &path);
+    }
     for (i, x) in a.export.iter().enumerate() {
         let path = format!("{}.export[{i}]", c.p);
         match a.grant(x) {
@@ -664,6 +703,28 @@ impl Check<'_> {
                     }
                 }
                 self.grant(&r.grant, &format!("{rp}.grant"), "update");
+                self.scopes(&r.scopes, &format!("{rp}.scopes"));
+            }
+        }
+    }
+
+    /// A list of scopes a rule needs (`E_ACCESS_SCOPE`): scopes of the plugin by their bare names, each once.
+    fn scopes(&mut self, list: &[String], path: &str) {
+        for (i, s) in list.iter().enumerate() {
+            let declared = crate::IMPLICIT_SCOPES.contains(&s.as_str())
+                || self.d.scopes.iter().any(|x| &x.name == s);
+            let why = if list[..i].contains(s) {
+                Some("is listed twice")
+            } else if !declared {
+                Some("is not a scope the plugin declares")
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                self.out.push(
+                    Error::new("E_ACCESS_SCOPE", format!("{path}[{i}]"), format!("scope {s:?} {why}"))
+                        .help("a scope of this plugin by its bare name (read, write or a declared scope), each once"),
+                );
             }
         }
     }
@@ -715,6 +776,7 @@ impl Check<'_> {
             for (j, r) in m.roles.iter().enumerate() {
                 self.role(r, &format!("{path}.roles[{j}]"));
             }
+            self.scopes(&m.scopes, &format!("{path}.scopes"));
         }
     }
 }

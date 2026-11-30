@@ -4,7 +4,12 @@
 // note, an alternate button), a sidebar group with a live alert badge, two commands (one opens the report with args), a
 // palette search source with an action and topics; an activity screen of catalog 3 (a fill split with a header, a
 // stream of note posts with a packing job's process, a strip of live jobs, a composer, a side panel with a toggle and
-// a searchable list) and an assign dialog with a pick input. Its `--describe` must equal ../descriptor.json, as the
+// a searchable list) and an assign dialog with a pick input; a scheduled job that starts its agent for each clerk (the
+// plugin itself, for a member); the helper acts in service or delegated mode, narrowed by its scopes and taking calls with `read`,
+// the packer in service mode with no scopes (no narrowing), and the plugin adds people to groups and
+// invites them as its callers; a public endpoint `Subscribe` (anyone, JSON or a form) and a public raw endpoint
+// `PaymentHook` (a webhook checked with an HMAC, and a GET that echoes its URL check's challenge). Its `--describe` must
+// equal ../descriptor.json, as the
 // Rust and TypeScript versions' must. Only builds it, so the SDK's tests can load it without serving.
 using System.Text.Json.Nodes;
 using Celobus.Sdk;
@@ -36,10 +41,14 @@ public static class ShopPlugin
         .Role(Clerk)
         .Agent("helper", a => a.Roles(Clerk).Title("Order helper").Describe("Answers questions about orders.").Icon("package")
             .Engine(AgentEngine.Codex).Model("gpt-5.5").Session().Timeout(TimeSpan.FromMinutes(15))
-            .Skills("order-notes").Topic(Topics.Orders).Delegates("packer").Connection("models").SshKey())
-        .Agent("packer", a => a.Describe("Says how an order is packed.").Admin())
+            .Skills("order-notes").Topic(Topics.Orders).Connection("models").SshKey()
+            .Callers(Clerk, Role.WorkspaceAdmin).Modes(AgentMode.Service, AgentMode.Delegated)
+            .Scopes(Scope.Read, Scope.Write).CallScopes(Scope.Read))
+        .Agent("packer", a => a.Describe("Says how an order is packed.").Admin().Callers(Role.WorkspaceAdmin))
         .Connection(Connection.Llm("models").Title("Order models").Describe("The model provider the order helper runs on."))
         .Connection(Connection.Stt("speech"))
+        .WorkspaceOperations("groups_add_member", "invitations_create")
+        .Job<MorningDigestJob>()
         .Endpoint<ListOrders>()
         .Endpoint<GetOrder>()
         .Endpoint<CancelOrder>()
@@ -56,6 +65,8 @@ public static class ShopPlugin
         .Endpoint<NoteAction>()
         .Endpoint<Watch>()
         .Endpoint<Assign>()
+        .Endpoint<Subscribe>()
+        .Raw<PaymentHook>()
         .Topic(Topics.Orders.Roles(Clerk))
         .Topic(Topics.Order.Decl().Authorize(GetOrder.Ref))
         .Ui(new PluginUi()
@@ -225,6 +236,14 @@ public static class ShopPlugin
         var edit = s.Action("cancel", a => a.Open(Screens.Cancel, p => p.Arg(x => x.Id, id)));
         var back = s.Action("back", a => a.Back());
         var remind = s.Action("remind", a => a.Toast("Reminder sent"));
+        var notes = s.Query("notes", Query.Call(GetActivity.Ref)
+            .Arg(r => r.Order, order.Field(o => o.Number))
+            .Rows(v => v.Notes));
+        var add = s.Action("add", a => a
+            .Call(AddNote.Ref, c => c
+                .Arg(x => x.Order, order.Field(o => o.Number))
+                .Arg(x => x.Text, Form.Text()))
+            .Merge(notes, Ui.Result((AddNoteResponse r) => r.Note)));
         s.Title(order.Field(o => o.Number));
         return Ui.Stack(
             Ui.Breadcrumbs(
@@ -247,7 +266,19 @@ public static class ShopPlugin
                     Ui.TitledCard("Payment", Ui.Status(order.Field(o => o.Status), (OrderStatus.Paid, Tone.Ok)))
                         .Trailing(order.Field(o => o.Total))
                         .MoneyIn("USD"))
-                .Ratios(2, 1));
+                .Ratios(2, 1),
+            // the order's discussion goes beside the record on a wide page
+            Ui.Stack(
+                    Ui.Label("Discussion"),
+                    Ui.Stream(notes)
+                        .Key(n => n.Id)
+                        .Post(Ui.Post<Note>().Author(n => n.By).Time(n => n.Time).Markdown(n => n.Text))
+                        .Empty("No notes yet.")
+                        .Id("discussion"),
+                    Ui.Composer(add)
+                        .For("discussion")
+                        .Placeholder("Write a note"))
+                .Side());
     });
 
     /// <summary>
@@ -294,12 +325,15 @@ public static class ShopPlugin
         {
             c.Arg(x => x.Note, r.Get(n => n.Id)).Arg(x => x.Action, name);
             if (value is not null && name == "react") c.Arg(x => x.Emoji, value);
+            else if (value is not null && name.EndsWith("_proposal", StringComparison.Ordinal)) c.Arg(x => x.Proposal, value);
             else if (value is not null) c.Arg(x => x.Text, value);
         }));
         var seen = OnNote("seen", null);
         var react = OnNote("react", Form.Emoji());
         var edit = OnNote("edit", Form.Text());
         var retry = OnNote("retry", null);
+        var confirm = OnNote("confirm_proposal", Form.Proposal());
+        var decline = OnNote("decline_proposal", Form.Proposal());
         var openJob = s.RowAction("open_job", notes, (a, r) => a.SetParam(job, r.Get<string?>(n => n.JobId)));
         var closeJob = s.Action("close_job", a => a.SetParam(job, Ui.None<string?>()));
         var quote = s.RowAction("quote", notes, (a, r) =>
@@ -331,6 +365,9 @@ public static class ShopPlugin
             .Receipt(n => n.Receipt, n => n.ReceiptTone, ("done", Tone.Ok))
             .Reactions(n => n.Reactions, x => x.Emoji, x => x.Count, react, mine: x => x.Mine)
             .Quick("👍", "✅")
+            .Proposals(n => n.Proposals, x => x.Id, x => x.Title, x => x.Lines, x => x.State, confirm, decline,
+                note: x => x.Note, can: x => x.Can)
+            .ProposalsLabels("Confirm", "Decline")
             .Summary(n => n.Replies!.Count, openJob)
             .SummaryLabel(Ui.Text("activity.replies", "{n, plural, one {# reply} other {# replies}}")
                 .Arg("n", Ui.RowValue((Note n) => n.Replies!.Count)))
@@ -389,6 +426,7 @@ public static class ShopPlugin
                 .OnSeenWhen(mine.Ne(true))
                 .Id("notes")
                 .Label("Notes")
+                .Carry("Order notes")
                 .Visible(tab.Eq("notes")),
             Ui.Stream(notes)
                 .Key(n => n.Id)

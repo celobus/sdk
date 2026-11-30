@@ -57,7 +57,9 @@ fn plugin() -> Plugin {
         .lake_table::<MetricRow>()
         .lake_read_as_system::<MetricRow>()
         .entity::<Store>()
-        .access::<Store>(Access::build(|a| a.read(ANALYST)))
+        .access::<Store>(Access::build(|a| {
+            a.read(ANALYST);
+        }))
         .entity::<StoreMetric>()
         .access::<StoreMetric>(Access::build(|a| {
             let store = a.relation("store", Rel::column(StoreMetric::store));
@@ -315,4 +317,39 @@ async fn a_wait_in_a_request_ends_before_its_deadline_with_the_ticket_pending() 
     assert_eq!(v["ticket"], "t3");
     assert_eq!(v["state"], "pending");
     assert_eq!(v["not_before"], 1_795_000_600_000i64);
+}
+
+#[tokio::test]
+async fn a_system_context_s_request_carries_its_reason() {
+    let (ctx, seen) = ctx_with(|call| match call {
+        syscall::Call::AnalyticsLoad(_) => Ok(syscall_result::Result::AnalyticsTicket(
+            pb::AnalyticsTicket {
+                ticket: "t1".into(),
+                ..Default::default()
+            },
+        )),
+        _ => Err(("unavailable: not here".into(), None)),
+    });
+    ctx.analytics()
+        .snapshot()
+        .load::<StoreMetric>()
+        .request()
+        .await
+        .unwrap();
+    ctx.as_system("payment webhook")
+        .analytics()
+        .snapshot()
+        .load::<StoreMetric>()
+        .request()
+        .await
+        .unwrap();
+    let calls = seen.lock().unwrap().clone();
+    let reasons: Vec<&str> = calls
+        .iter()
+        .map(|c| match c {
+            syscall::Call::AnalyticsLoad(r) => r.as_system.as_str(),
+            _ => panic!("{c:?}"),
+        })
+        .collect();
+    assert_eq!(reasons, ["", "payment webhook"]);
 }

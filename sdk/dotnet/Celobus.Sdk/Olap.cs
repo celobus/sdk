@@ -214,7 +214,7 @@ public sealed class Snapshot
         if (_entities.Count == 0) throw PluginError.Invalid("a snapshot names the entities it loads: .Load<T>()");
         var r = await _ctx.Syscall(new Syscall
         {
-            AnalyticsLoad = new AnalyticsLoad { RequestId = _ctx.Request.Id, Entities = { _entities } },
+            AnalyticsLoad = new AnalyticsLoad { RequestId = _ctx.Request.Id, Entities = { _entities }, AsSystem = _ctx.System },
         });
         return new LoadTicket(_ctx, LoadTicketStatus.Of(r.AnalyticsTicket ?? throw PluginError.Unavailable("platform: a snapshot's request was answered with something else")));
     }

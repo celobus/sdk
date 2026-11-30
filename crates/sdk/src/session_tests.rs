@@ -137,6 +137,7 @@ fn request(
             groups: vec![],
             scopes: vec!["echo:write".into()],
             agent_run: String::new(),
+            ..Default::default()
         }),
         ..Default::default()
     }
@@ -328,6 +329,7 @@ async fn the_run_change_hook_is_a_system_request() {
             topic: "conversation".into(),
             topic_key: r#"{"channel":"c-1"}"#.into(),
             ended: false,
+            mode: AgentMode::Service,
         }]
     );
     // an error answers non-2xx: the platform calls again
@@ -369,7 +371,7 @@ async fn caller_and_stubs() {
 
 // --- the runs of the plugin's agents ------------------------------------------------------------------
 
-fn wire_run(id: &str, status: &str) -> pb::AgentRun {
+pub(crate) fn wire_run(id: &str, status: &str) -> pb::AgentRun {
     pb::AgentRun {
         id: id.into(),
         agent: "assistant".into(),
@@ -398,7 +400,7 @@ fn wire_run(id: &str, status: &str) -> pb::AgentRun {
 }
 
 /// A context of request 77 whose syscalls a fake platform answers; the calls it saw.
-fn ctx_with_a_cell(
+pub(crate) fn ctx_with_a_cell(
     answer: impl Fn(&syscall::Call) -> std::result::Result<syscall_result::Result, String>
     + Send
     + 'static,
@@ -598,6 +600,63 @@ async fn agents_run_and_follow() {
     assert_eq!(
         (s.run_id.as_str(), s.text.as_str(), s.request_id),
         ("run-1", "and coffee?", 77)
+    );
+    assert!(start.on_behalf_of.is_empty() && start.as_system.is_empty());
+    assert!(s.as_system.is_empty());
+}
+
+#[tokio::test]
+async fn agents_run_for_a_member_from_a_system_context() {
+    let (ctx, seen) = ctx_with_a_cell(|call| {
+        use syscall_result::Result as R;
+        Ok(match call {
+            syscall::Call::AgentRun(_) => R::AgentRun(wire_run("run-1", "starting")),
+            syscall::Call::AgentSend(_) => R::AgentInput(pb::AgentRunInput { seq: 1 }),
+            other => panic!("unexpected syscall {other:?}"),
+        })
+    });
+    let owner: Id<platform::User> = Id::new("u-7".into());
+    // the plugin itself starts its agent for the record's owner, and follows up
+    let system = ctx.as_system("weekly digest");
+    let options = RunOptions::default().on_behalf_of(&owner).notify();
+    system
+        .agents()
+        .run_with("assistant", "summarise the week", options)
+        .await
+        .unwrap();
+    system
+        .agents()
+        .send("run-1", "and the refunds?")
+        .await
+        .unwrap();
+    // in the caller's own context nothing says system
+    ctx.agents()
+        .run_with("assistant", "x", RunOptions::default().on_behalf_of(&owner))
+        .await
+        .unwrap();
+    let seen = seen.lock().unwrap();
+    let syscall::Call::AgentRun(start) = &seen[0] else {
+        panic!("not a start");
+    };
+    assert_eq!(
+        (
+            start.on_behalf_of.as_str(),
+            start.as_system.as_str(),
+            start.notify,
+            start.request_id
+        ),
+        ("u-7", "weekly digest", true, 77)
+    );
+    let syscall::Call::AgentSend(send) = &seen[1] else {
+        panic!("not a send");
+    };
+    assert_eq!(send.as_system, "weekly digest");
+    let syscall::Call::AgentRun(start) = &seen[2] else {
+        panic!("not a start");
+    };
+    assert_eq!(
+        (start.on_behalf_of.as_str(), start.as_system.as_str()),
+        ("u-7", "")
     );
 }
 
@@ -842,7 +901,7 @@ fn to_plugin(kind: celld_message::Kind) -> std::result::Result<pb::CelldMessage,
 #[tokio::test]
 async fn session_with_a_fake_celld() {
     let dir = tempfile::tempdir().unwrap();
-    let sock = dir.path().join("celld.sock");
+    let sock = dir.path().join("plugin.sock");
     let listener = tokio::net::UnixListener::bind(&sock).unwrap();
     let (sessions_tx, mut sessions) = mpsc::channel(4);
     tokio::spawn(
@@ -1085,7 +1144,7 @@ async fn times(ctx: Ctx, _: TimesRequest) -> Result<TimesReply> {
 #[tokio::test]
 async fn settings_arrive_over_the_session() {
     let dir = tempfile::tempdir().unwrap();
-    let sock = dir.path().join("celld.sock");
+    let sock = dir.path().join("plugin.sock");
     let listener = tokio::net::UnixListener::bind(&sock).unwrap();
     let (sessions_tx, mut sessions) = mpsc::channel(4);
     tokio::spawn(
@@ -1160,4 +1219,220 @@ async fn settings_arrive_over_the_session() {
     stop_tx.send(()).unwrap();
     drop(outbound);
     let _ = tokio::time::timeout(Duration::from_secs(5), plugin_task).await;
+}
+
+/// A raw endpoint: every declared method, the request as it came, the response as the handler built it.
+async fn payment_hook(ctx: Ctx, req: HttpRequest) -> Result<HttpResponse> {
+    match req.method() {
+        Method::Get => {
+            Ok(HttpResponse::ok().text(req.query_value("challenge").unwrap_or_default()))
+        }
+        Method::Post => {
+            if req.header("x-signature") != Some("good") {
+                return Ok(HttpResponse::status(400).text("bad signature"));
+            }
+            if req.body() == b"fail" {
+                return Err(Error::invalid("not an event"));
+            }
+            if req.body() == b"status" {
+                return Ok(HttpResponse::status(101));
+            }
+            let seen = json!({
+                "anonymous": ctx.caller().is_anonymous(),
+                "kind": format!("{:?}", ctx.caller().kind()),
+                "client": req.client_address(),
+                "ctx_client": ctx.request().client_address(),
+                "url": req.url(),
+                "ctx_url": ctx.request().url(),
+                "format": format!("{:?}", ctx.request().body_format()),
+                "body": req.text()?,
+                "headers": req.headers().iter().map(|(n, _)| n.clone()).collect::<Vec<_>>(),
+            });
+            Ok(HttpResponse::status(202)
+                .header("Vary", "a")
+                .header("vary", "b")
+                .json(&seen))
+        }
+        _ => Ok(HttpResponse::status(204)),
+    }
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct WhoamiRequest {}
+
+async fn whoami(ctx: Ctx, _: WhoamiRequest) -> Result<GreetReply> {
+    Ok(GreetReply {
+        text: format!(
+            "{:?} {} {:?}",
+            ctx.caller().kind(),
+            ctx.request().client_address().unwrap_or("-"),
+            ctx.request().body_format()
+        ),
+    })
+}
+
+fn raw_plugin() -> Plugin {
+    Plugin::new("shop", "1.0.0")
+        .endpoint(Endpoint::new(whoami).auth(Auth::Public))
+        .raw(
+            Raw::new("PaymentHook", payment_hook)
+                .auth(Auth::Public)
+                .methods([Method::Post, Method::Get]),
+        )
+        .raw(Raw::new("Plain", payment_hook))
+}
+
+fn anonymous(mut req: pb::Request) -> pb::Request {
+    req.principal = Some(pb::Principal {
+        kind: pb::principal::Kind::Anonymous as i32,
+        // an anonymous principal never carries these; if it did, they are not read
+        user_id: "u-1".into(),
+        roles: vec!["workspace.admin".into()],
+        scopes: vec!["shop:write".into()],
+        ..Default::default()
+    });
+    req.client_address = "203.0.113.9".into();
+    req.url = "https://api.example.com/w/acme/p/shop/shop.v1.Shop/PaymentHook?challenge=c-1".into();
+    req.query = "challenge=c-1".into();
+    req
+}
+
+#[tokio::test]
+async fn dispatches_raw_endpoints() {
+    let service = Service::new(raw_plugin()).unwrap();
+    let hook = "/shop.v1.Shop/PaymentHook";
+    let link = || Arc::new(Link::detached());
+
+    // GET: the challenge echoed as text
+    let resp = service
+        .dispatch(link(), anonymous(request(1, "GET", hook, None, "")))
+        .await;
+    assert_eq!(resp.id, 1);
+    assert_eq!(resp.status, 200);
+    assert_eq!(&resp.body[..], b"c-1");
+    assert_eq!(resp.headers[0].value, "text/plain; charset=utf-8");
+
+    // POST: any content type, the body as it came, the headers in order
+    let mut req = anonymous(request(
+        2,
+        "post",
+        hook,
+        Some("application/x-www-form-urlencoded"),
+        "a=1",
+    ));
+    req.headers.push(pb::Header {
+        name: "X-Signature".into(),
+        value: "good".into(),
+    });
+    let resp = service.dispatch(link(), req).await;
+    assert_eq!(resp.status, 202);
+    let names: Vec<&str> = resp.headers.iter().map(|h| h.name.as_str()).collect();
+    assert_eq!(names, ["vary", "vary", "content-type"]);
+    assert_eq!(
+        body(&resp),
+        json!({
+            "anonymous": true,
+            "kind": "Anonymous",
+            "client": "203.0.113.9",
+            "ctx_client": "203.0.113.9",
+            "url": "https://api.example.com/w/acme/p/shop/shop.v1.Shop/PaymentHook?challenge=c-1",
+            "ctx_url": "https://api.example.com/w/acme/p/shop/shop.v1.Shop/PaymentHook?challenge=c-1",
+            "format": "Unspecified",
+            "body": "a=1",
+            "headers": ["content-type", "x-signature"],
+        })
+    );
+
+    // the handler's own answer, and its error as a typed endpoint's
+    let resp = service
+        .dispatch(link(), anonymous(request(3, "POST", hook, None, "x")))
+        .await;
+    assert_eq!((resp.status, &resp.body[..]), (400, &b"bad signature"[..]));
+    let mut req = anonymous(request(4, "POST", hook, None, "fail"));
+    req.headers.push(pb::Header {
+        name: "x-signature".into(),
+        value: "good".into(),
+    });
+    let resp = service.dispatch(link(), req).await;
+    assert_eq!(
+        (resp.status, body(&resp)["code"].clone()),
+        (400, json!("invalid"))
+    );
+    // a status outside 200..=599 is the plugin's error
+    let mut req = anonymous(request(5, "POST", hook, None, "status"));
+    req.headers.push(pb::Header {
+        name: "x-signature".into(),
+        value: "good".into(),
+    });
+    let resp = service.dispatch(link(), req).await;
+    assert_eq!(resp.status, 500);
+
+    // a method it did not declare: 405 with Allow
+    let resp = service
+        .dispatch(link(), anonymous(request(6, "PUT", hook, None, "")))
+        .await;
+    assert_eq!(resp.status, 405);
+    assert!(
+        resp.headers
+            .iter()
+            .any(|h| h.name == "allow" && h.value == "POST, GET")
+    );
+    let resp = service
+        .dispatch(link(), request(7, "GET", "/shop.v1.Shop/Plain", None, ""))
+        .await;
+    assert_eq!(resp.status, 405);
+    assert!(
+        resp.headers
+            .iter()
+            .any(|h| h.name == "allow" && h.value == "POST")
+    );
+}
+
+#[tokio::test]
+async fn anonymous_caller_is_never_the_system() {
+    let service = Service::new(raw_plugin()).unwrap();
+    let path = "/shop.v1.Shop/Whoami";
+    let mut req = anonymous(request(1, "POST", path, None, "{}"));
+    req.body_format = pb::request::BodyFormat::FormUrlencoded as i32;
+    let resp = service.dispatch(Arc::new(Link::detached()), req).await;
+    assert_eq!(
+        body(&resp),
+        json!({"text": "Anonymous 203.0.113.9 FormUrlencoded"})
+    );
+    // a member: as before, with no client address from inside the platform
+    let resp = service
+        .dispatch(
+            Arc::new(Link::detached()),
+            request(2, "POST", path, None, "{}"),
+        )
+        .await;
+    assert_eq!(body(&resp), json!({"text": "User - Unspecified"}));
+    // no principal at all: the system
+    let mut req = request(3, "POST", path, None, "{}");
+    req.principal = None;
+    let resp = service.dispatch(Arc::new(Link::detached()), req).await;
+    assert_eq!(body(&resp), json!({"text": "System - Unspecified"}));
+
+    let c = Caller::from_principal(
+        anonymous(request(4, "POST", path, None, "")).principal,
+        "shop",
+    );
+    assert!(c.is_anonymous() && !c.is_person());
+    assert_eq!(c.kind(), CallerKind::Anonymous);
+    assert!(c.user_id().is_none() && c.roles().is_empty() && c.scopes().is_empty());
+    assert_eq!(c.user().unwrap_err().code(), "unauthenticated");
+    assert!(!c.has(&Role::WORKSPACE_ADMIN));
+    assert!(Caller::test_anonymous().is_anonymous());
+    let ctx = Ctx::test("shop", "1.0.0").with_caller(Caller::test_anonymous());
+    assert!(ctx.caller().is_anonymous());
+}
+
+/// A unit test of a raw handler, as a plugin writes one.
+#[tokio::test]
+async fn raw_handlers_test_without_the_platform() {
+    let ctx = Ctx::test("shop", "1.0.0").with_caller(Caller::test_anonymous());
+    let req = HttpRequest::test(Method::Get, [("Accept", "text/plain")], "")
+        .with_url("https://example.com/hook?challenge=abc");
+    let resp = payment_hook(ctx, req).await.unwrap();
+    assert_eq!((resp.get_status(), resp.get_body()), (200, &b"abc"[..]));
 }

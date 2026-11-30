@@ -96,7 +96,8 @@ pub fn to_proto(d: &Descriptor, lock: Option<&Lock>) -> String {
             comment(&mut out, "", &d.description);
         }
         let _ = writeln!(out, "service {} {{", service_name(&d.id));
-        for e in &d.endpoints {
+        // a raw endpoint has no messages: it is called over HTTP, not as an rpc
+        for e in d.endpoints.iter().filter(|e| !e.raw) {
             if !e.description.is_empty() {
                 comment(&mut out, "  ", &e.description);
             }
@@ -105,14 +106,16 @@ pub fn to_proto(d: &Descriptor, lock: Option<&Lock>) -> String {
                 .first()
                 .map(String::as_str)
                 .unwrap_or(crate::DEFAULT_SCOPE);
-            let roles = if e.roles.is_empty() {
-                "any member".to_string()
+            let roles = if e.is_public() {
+                "public".to_string()
+            } else if e.roles.is_empty() {
+                format!("scope {scope} · any member")
             } else {
-                format!("role {}", e.roles.join(" or "))
+                format!("scope {scope} · role {}", e.roles.join(" or "))
             };
             let _ = writeln!(
                 out,
-                "  rpc {}({}) returns ({});   // {} · scope {scope} · {roles}",
+                "  rpc {}({}) returns ({});   // {} · {roles}",
                 e.name,
                 e.input,
                 e.output,

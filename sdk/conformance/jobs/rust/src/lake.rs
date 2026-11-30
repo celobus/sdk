@@ -540,7 +540,9 @@ pub fn declare(p: Plugin) -> Plugin {
         .history_export::<Task>()
         .history_read::<Budget>([MEMBER])
         .entity::<StageDay>()
-        .access::<StageDay>(Access::build(|a| a.read(MEMBER)))
+        .access::<StageDay>(Access::build(|a| {
+            a.read(MEMBER);
+        }))
         .load(stage_day_load())
         .endpoint(
             Endpoint::new(load_tasks)
@@ -572,5 +574,9 @@ pub fn declare(p: Plugin) -> Plugin {
                 .describe("Reads the loaded days by stage.")
                 .roles([MEMBER]),
         )
-        .job(Job::new(load_task_batch).describe("Appends a batch of tasks to the lake"))
+        .job(
+            Job::new(load_task_batch)
+                .describe("Appends a batch of tasks to the lake")
+                .roles([Role::WORKSPACE_ADMIN]),
+        )
 }

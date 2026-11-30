@@ -298,6 +298,33 @@ public enum AgentEngine
     Pi,
 }
 
+/// <summary>
+/// How an agent's run acts (<see cref="AgentOptions.Modes"/>, <see cref="AgentRunOptions.Mode"/>). In both modes the
+/// agent's scopes (<see cref="AgentOptions.Scopes"/>) narrow what the run may do: a call of the run carries only the
+/// scopes both the agent and whoever wrote into the turn being served hold (<see cref="Caller.Scopes"/>).
+/// </summary>
+public enum AgentMode
+{
+    /// <summary>
+    /// As the agent's own account, with its declared roles, whoever asked: what it reads and writes is what its roles
+    /// allow.
+    /// </summary>
+    Service,
+
+    /// <summary>
+    /// For one person at a time, the speaker: whoever wrote the turn it serves (<see cref="AgentRun.Speaker"/>). Each
+    /// turn serves the inputs of one person, in the order they came, and the speaker changes only between turns. Every
+    /// call acts as the speaker with all their roles, checked on every call, so a change of the person's rights
+    /// applies to the next one; a speaker who left the workspace has that call refused (403 <c>speaker_left</c>), and a
+    /// call of a turn that has ended is 409 <c>turn_ended</c>. A run started from it acts for the same person. What it
+    /// writes is the person's, made via the agent: history entries name the person and the agent
+    /// (<c>HistoryRow.Via</c>), and the plugin's handlers see the person as the caller
+    /// (<see cref="CallerKind.Delegated"/>) with the agents the call came through in <see cref="Caller.Actors"/>.
+    /// An agent that declares it declares its scopes.
+    /// </summary>
+    Delegated,
+}
+
 /// <summary>What a connection connects to.</summary>
 public enum ConnectionKind
 {
@@ -307,13 +334,22 @@ public enum ConnectionKind
     Stt,
     /// <summary>A basemap provider, for the plugin's maps (and its dependents').</summary>
     Maps,
+    /// <summary>An outside API the plugin's code (<c>ctx.Connection(name)</c>) and its agents call.</summary>
+    Api,
 }
 
 /// <summary>
 /// A connection the plugin declares: installing the plugin creates it, not set up, in the
-/// workspace, and an owner or admin fills it in (provider, key, models). An agent names an <c>llm</c> one
-/// (<c>AgentOptions.Connection</c>); the plugin's code never sees it:
-/// <c>.Connection(Connection.Llm("anthropic").Title("Shared Anthropic"))</c>.
+/// workspace, and an owner or admin fills it in (provider, key, models; for an <c>api</c> one its URL, token, secret
+/// headers or OAuth 2.0 sign-in). An agent names an <c>llm</c> one (<c>AgentOptions.Connection</c>), an <c>stt</c> one
+/// serves the workspace's dictation, a map names a <c>maps</c> one (<c>Viz.Geo.Map().Connection(..)</c>), and the
+/// plugin's code and its agents read an <c>api</c> one's credentials (<c>ctx.Connection(name)</c>) when they hold one of
+/// its roles (<see cref="Roles"/>):
+/// <code>
+/// .Connection(Connection.Llm("anthropic").Title("Shared Anthropic"))
+/// .Connection(Connection.Api("github").Title("GitHub").BaseUrl("https://api.github.com")
+///     .OAuth(OAuth.DeviceCode().Scopes("repo")).Roles(Release, Role.WorkspaceAdmin))
+/// </code>
 /// </summary>
 public sealed class Connection
 {
@@ -323,6 +359,9 @@ public sealed class Connection
     internal ConnectionKind Kind { get; }
     internal string TitleText { get; private set; } = "";
     internal string Description { get; private set; } = "";
+    internal string BaseUrlText { get; private set; } = "";
+    internal OAuth? OAuthValue { get; private set; }
+    internal List<string> RoleList { get; } = [];
 
     /// <summary>A language model provider for agents, named <paramref name="name"/> (snake_case).</summary>
     public static Connection Llm(string name) => new(name, ConnectionKind.Llm);
@@ -334,6 +373,47 @@ public sealed class Connection
     /// (<c>Viz.Geo.Map().Connection(..)</c>) names it. Not set up, it draws OpenStreetMap; an owner or admin may choose
     /// another provider and give its key.</summary>
     public static Connection Maps(string name) => new(name, ConnectionKind.Maps);
+
+    /// <summary>
+    /// An outside API the plugin's code and its agents call with the credentials an owner or admin sets up, named
+    /// <paramref name="name"/> (snake_case). It names the roles that may use it (<see cref="Roles"/>).
+    /// </summary>
+    public static Connection Api(string name) => new(name, ConnectionKind.Api);
+
+    /// <summary>
+    /// <c>api</c> (required): who may read its credentials, a role of this plugin or a workspace role
+    /// (<c>Role.WorkspaceAdmin</c>; at most 32, each once). <c>ctx.Connection(name)</c> answers a caller holding one of
+    /// them (code with no caller always) and refuses anyone else with <c>missing_role</c>; an agent reaches it when its
+    /// own roles include one. Only a new version of the plugin changes the list; whoever installs it sees the list.
+    /// Other kinds take no roles: the platform itself uses them.
+    /// </summary>
+    public Connection Roles(params Role[] roles)
+    {
+        RoleList.AddRange(roles.Select(r => r.Name));
+        return this;
+    }
+
+    /// <summary>
+    /// <c>api</c>: the API's URL (<c>https://api.github.com</c>), when the plugin knows it: an http(s) URL without a
+    /// query. An owner or admin may change it; <c>ctx.Connection(name)</c> gives the one in effect.
+    /// </summary>
+    public Connection BaseUrl(string url)
+    {
+        BaseUrlText = url;
+        return this;
+    }
+
+    /// <summary>
+    /// <c>api</c>: the API signs in with OAuth 2.0: what the plugin's calls need, the grant, the scopes and the
+    /// audience, defaults an owner or admin may change. The provider (where it is: a discovery URL, an issuer or the
+    /// endpoints) and the client (its id and secret) are set up by the workspace's owner or admin; the platform signs
+    /// in, keeps the tokens and refreshes them.
+    /// </summary>
+    public Connection OAuth(OAuth oauth)
+    {
+        OAuthValue = oauth;
+        return this;
+    }
 
     /// <summary>Its display name (at most 80 characters).</summary>
     public Connection Title(string title)
@@ -350,6 +430,43 @@ public sealed class Connection
     }
 }
 
+/// <summary>
+/// The OAuth 2.0 an <c>api</c> connection signs in with (<c>Connection.OAuth</c>): what the plugin's calls need, the
+/// grant, the scopes and the audience: <c>OAuth.AuthorizationCode().Scopes("read:jira-work").Audience("api.atlassian.com")</c>.
+/// The provider itself, where it is and the client, is set up by the workspace's owner or admin on the connection.
+/// </summary>
+public sealed class OAuth
+{
+    private OAuth(string grant) { Grant = grant; }
+
+    internal string Grant { get; }
+    internal List<string> ScopeList { get; } = [];
+    internal string AudienceText { get; private set; } = "";
+
+    /// <summary>A person signs in in the browser (authorization code with PKCE).</summary>
+    public static OAuth AuthorizationCode() => new("authorization_code");
+
+    /// <summary>A person signs in on another device with a short code (the device authorization grant).</summary>
+    public static OAuth DeviceCode() => new("device_code");
+
+    /// <summary>No person signs in: the workspace's client gets its own tokens (client credentials).</summary>
+    public static OAuth ClientCredentials() => new("client_credentials");
+
+    /// <summary>The scopes asked for, each once (at most 32).</summary>
+    public OAuth Scopes(params string[] scopes)
+    {
+        ScopeList.AddRange(scopes);
+        return this;
+    }
+
+    /// <summary>The <c>audience</c> sent with the token requests, for providers that take one.</summary>
+    public OAuth Audience(string audience)
+    {
+        AudienceText = audience;
+        return this;
+    }
+}
+
 /// <summary>The options of an agent, set in <c>Plugin.Agent(name, a =&gt; …)</c>.</summary>
 public sealed class AgentOptions
 {
@@ -358,10 +475,13 @@ public sealed class AgentOptions
     internal string Name { get; }
     internal List<string> RoleList { get; } = [];
     internal List<string> WorkspaceList { get; } = [];
-    internal List<string> DelegateList { get; } = [];
     internal string ConnectionName { get; private set; } = "";
     internal bool HasSshKey { get; private set; }
     internal bool IsAdmin { get; private set; }
+    internal List<string> CallerList { get; } = [];
+    internal List<AgentMode> ModeList { get; } = [];
+    internal List<string> ScopeList { get; } = [];
+    internal List<string> CallScopeList { get; } = [];
     internal string TitleText { get; private set; } = "";
     internal string Description { get; private set; } = "";
     internal string IconName { get; private set; } = "";
@@ -390,17 +510,6 @@ public sealed class AgentOptions
     }
 
     /// <summary>
-    /// The agents this one may bring into its group when they are not there: an agent of this plugin by its name, or
-    /// <c>&lt;dependency&gt;.&lt;agent&gt;</c>. Messaging an agent that is in the group already needs no entry.
-    /// Whoever installs the plugin sees the list.
-    /// </summary>
-    public AgentOptions Delegates(params string[] agents)
-    {
-        DelegateList.AddRange(agents);
-        return this;
-    }
-
-    /// <summary>
     /// The <c>llm</c> connection its runs use: a connection of this plugin by its name (<c>"research"</c>), or
     /// <c>&lt;dependency&gt;.&lt;name&gt;</c> (<c>"ai.anthropic"</c>). An owner or admin may choose another one of the
     /// plugin or its dependencies in the agent's settings. Whoever installs the plugin sees it.
@@ -408,6 +517,80 @@ public sealed class AgentOptions
     public AgentOptions Connection(string connection)
     {
         ConnectionName = connection;
+        return this;
+    }
+
+    /// <summary>
+    /// Who may start the agent and write to its runs, on every path (the web client, the CLI, <c>ctx.Agents</c>, A2A,
+    /// another agent bringing it into its group or writing to it): a role of this plugin or a workspace role
+    /// (<c>Role.WorkspaceMember</c>; at most 32, each once). Without any, nobody may (the plugin's own code with no
+    /// caller may still start it). Owners and admins are not exempt: name <c>Role.WorkspaceAdmin</c> to let them in.
+    /// For a call made by another agent's run the caller is that run's person now: in service mode the agent's
+    /// account, in delegated mode the current speaker. The pickers show a person only the agents they may start; a
+    /// caller who holds none of the roles is refused (403 <c>missing_role</c>).
+    /// </summary>
+    public AgentOptions Callers(params Role[] roles)
+    {
+        CallerList.AddRange(roles.Select(r => r.Name));
+        return this;
+    }
+
+    /// <summary>
+    /// How its runs may act: <see cref="AgentMode.Service"/>, <see cref="AgentMode.Delegated"/> or both, each once
+    /// (none declared: service only). Whoever installs the plugin sees how the agent acts.
+    /// <para>
+    /// A run is started in one of the declared modes (<see cref="AgentRunOptions.Mode"/>; a start naming another is 400
+    /// <c>mode_not_declared</c>); a start that names none is service mode when the agent declares it, else delegated
+    /// mode. A person starting an agent that declares delegated mode (the web client, the CLI, A2A) gets delegated
+    /// mode; a service account gets service mode. A run started while serving a call of a delegated run acts for that
+    /// run's person: in delegated mode when the agent declares it, else as itself, when that person holds one of its
+    /// callers.
+    /// </para>
+    /// <para>
+    /// An agent that declares <see cref="AgentMode.Delegated"/> declares its <see cref="Scopes"/>, calls the workspace
+    /// only from its own live runs, and does workspace operations only through its plugin's code
+    /// (<c>ctx.Workspace</c>), never directly.
+    /// </para>
+    /// </summary>
+    public AgentOptions Modes(params AgentMode[] modes)
+    {
+        ModeList.AddRange(modes);
+        return this;
+    }
+
+    /// <summary>
+    /// The scopes of this plugin that narrow what its runs may do, in both modes (<c>.Scopes(Scope.Read, Propose)</c>):
+    /// a call of a run carries only the scopes both the agent and the run's caller hold, so an endpoint, a masked
+    /// column or a guarded change that needs a scope the run lacks is refused (403 <c>missing_scope</c>) or not
+    /// shown. A scope never grants anything by itself. None declared (with <see cref="DependencyScopes"/>): no
+    /// narrowing beyond what the agent's account reaches, allowed only for an agent that acts in service mode only.
+    /// At most 32 with the dependencies' ones, each once. Whoever installs the plugin sees them.
+    /// </summary>
+    public AgentOptions Scopes(params Scope[] scopes)
+    {
+        ScopeList.AddRange(scopes.Select(s => s.Name));
+        return this;
+    }
+
+    /// <summary>
+    /// Scopes of a dependency the agent's runs keep (<c>.DependencyScopes("crm", "read")</c>, described as
+    /// <c>crm:read</c>): a call of a run into that dependency carries only these of its scopes. The dependency is
+    /// declared with <c>Plugin.DependsOn(..)</c>; its scopes are checked against its contract in <c>celobus.lock</c>.
+    /// </summary>
+    public AgentOptions DependencyScopes(string dependency, params string[] scopes)
+    {
+        ScopeList.AddRange(scopes.Select(s => $"{dependency}:{s}"));
+        return this;
+    }
+
+    /// <summary>
+    /// The scopes of this plugin a caller must carry to start the agent or write to its runs
+    /// (<c>.CallScopes(Setup)</c>): a person carries every scope, another agent's run only its own. A caller without
+    /// one is refused (403 <c>missing_scope</c>). None: no scope is needed.
+    /// </summary>
+    public AgentOptions CallScopes(params Scope[] scopes)
+    {
+        CallScopeList.AddRange(scopes.Select(s => s.Name));
         return this;
     }
 

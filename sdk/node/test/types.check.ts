@@ -1,6 +1,6 @@
 // Static types: handlers get typed input and must return typed output. Compiled (not run) by `npm test`;
 // each `@ts-expect-error` must be an error.
-import { Decimal, Secret, settingsDef, daysAgo, endpoint, entity, historyOf, job, lakeTable, layer, plugin, remote, role, t, testCtx, view, type Ctx, type Dependency, type Enqueued, type File, type FileWriter, type Row, type SqlRow, type ValueOf } from '@celobus/sdk';
+import { Decimal, HttpRequest, HttpResponse, Secret, raw, verifyHmac, settingsDef, daysAgo, endpoint, entity, historyOf, job, lakeTable, layer, plugin, remote, role, t, testCtx, view, type AgentOptions, type BodyFormat, type CallerKind, type ConnectionAuth, type Form, type ConnectionOptions, type Ctx, type Dependency, type Enqueued, type File, type FileWriter, type OAuthOptions, type Row, type SqlRow, type ValueOf } from '@celobus/sdk';
 import * as platform from '@celobus/sdk/platform';
 import { alias, avg, count, exists, label, max, sum, type Label } from '@celobus/sdk/query';
 
@@ -78,6 +78,47 @@ endpoint({
     return { runId: run.id, answer: (await ctx.agents.get(run.id)).result ?? page.partial.text };
   },
 });
+
+// delegated mode: a run acts for the speaker of each turn, narrowed by the agent's scopes; the caller says when an agent acts for a person
+endpoint({
+  input: {},
+  output: {},
+  async handler(ctx) {
+    const run = await ctx.agents.run('assistant', 'q', { mode: 'delegated', session: true });
+    const mode: 'service' | 'delegated' = run.mode;
+    const speaker: string | undefined = run.speaker && run.speaker.userId + run.speaker.displayName;
+    const chain: string[] = run.chain;
+    const seq: number = await ctx.agents.send(run.id, 'and Anna?', { onBehalfOf: 'u2' });
+    // @ts-expect-error delegated mode acts for one person at a time
+    await ctx.agents.run('assistant', 'q', { mode: 'delegated', subjects: ['u1'] });
+    // @ts-expect-error the old name of service mode
+    await ctx.agents.run('assistant', 'q', { mode: 'own' });
+    // @ts-expect-error not a mode
+    await ctx.agents.run('assistant', 'q', { mode: 'borrowed' });
+    const agent: string | undefined = ctx.caller.actors.at(-1)?.agent;
+    const external: boolean = !ctx.caller.has('external') && ctx.caller.hasScope('read');
+    const person: boolean = ctx.caller.isPerson && ctx.caller.kind !== 'delegated';
+    // @ts-expect-error a delegated call carries all the person's roles: there is no `lacks`
+    ctx.caller.lacks('external');
+    // @ts-expect-error the agents a call came through are `actors`
+    void ctx.caller.actor;
+    const group = await ctx.workspace.groups.create('Night shift');
+    await ctx.workspace.groups.addMember(group.id, 'u1');
+    const invited = await ctx.workspace.invitations.create({ emails: ['a@example.com'], role: 'member', groups: [group.id] });
+    // @ts-expect-error nobody is invited as owner
+    await ctx.workspace.invitations.create({ emails: ['a@example.com'], role: 'owner' });
+    const { status, body } = await ctx.workspace.call<{ members: unknown[] }>('members_list', {}, { idempotencyKey: 'k' });
+    void [mode, speaker, chain, seq, agent, external, person, invited.invited[0]?.expiresAt, status, body.members];
+    return {};
+  },
+});
+plugin({
+  id: 'desk',
+  agents: { assistant: { modes: ['service', 'delegated'], scopes: ['read', 'crm:read'], callScopes: ['write'] } },
+  workspaceOperations: ['groups_create', 'groups_add_member'],
+});
+// @ts-expect-error not a mode
+plugin({ id: 'desk', agents: { assistant: { modes: ['borrowed'] } } });
 
 endpoint({
   input: {},
@@ -568,4 +609,105 @@ job({
       return { hours: v.hours };
     },
   });
+}
+
+// api connections, who may use them, agents' callers and jobs' roles
+{
+  const releaser = role({ title: 'Releaser' });
+  const deploy = job({
+    payload: { tag: t.text() },
+    roles: [releaser, 'workspace.admin'],
+    as: 'system',
+    async handler(ctx, p) {
+      const gh: ConnectionAuth = await ctx.connection('github');
+      const base: string = gh.baseUrl;
+      const headers: Record<string, string> = gh.headers;
+      const until: number = gh.expiresAtMs;
+      // @ts-expect-error the URL is `baseUrl`
+      gh.base_url;
+      void [p.tag satisfies string, base, headers, until];
+    },
+  });
+  const connections: Record<string, ConnectionOptions> = {
+    github: {
+      kind: 'api',
+      title: 'GitHub',
+      baseUrl: 'https://api.github.com',
+      oauth: { grant: 'device_code', scopes: ['repo'] },
+      roles: [releaser, 'workspace.admin'],
+    },
+    entra: { kind: 'api', oauth: { grant: 'authorization_code', audience: 'api://release' }, roles: [releaser] },
+    internal: { kind: 'api', oauth: { grant: 'client_credentials' }, roles: ['workspace.member'] },
+    status: { kind: 'api', roles: ['workspace.member'] },
+  };
+  const oauth: OAuthOptions = { grant: 'client_credentials', scopes: ['read'], audience: 'api' };
+  // @ts-expect-error not a grant the platform signs in with
+  const password: OAuthOptions = { grant: 'password' };
+  // @ts-expect-error the provider is the workspace's, not the plugin's
+  const issuer: OAuthOptions = { grant: 'device_code', issuer: 'https://id.example.com' };
+  // @ts-expect-error not a kind of connection
+  const mcp: ConnectionOptions = { kind: 'mcp' };
+  const release: AgentOptions = {
+    roles: [releaser],
+    callers: [releaser, 'workspace.admin'],
+  };
+  // @ts-expect-error A2A takes `callers` and `callScopes` like every other path
+  const a2a: AgentOptions = { a2aCallers: ['workspace.admin'] };
+  // @ts-expect-error bringing an agent into a group is starting it: there are no `delegates`
+  const delegates: AgentOptions = { delegates: ['packer'] };
+  // @ts-expect-error an agent reaches connections by its roles: there is no `uses`
+  const uses: AgentOptions = { uses: ['github'] };
+  plugin({
+    id: 'release',
+    roles: { releaser },
+    connections: { ...connections, other: { kind: 'api', baseUrl: 'https://x.example.com', oauth, roles: [releaser] } },
+    usesConnections: ['jira.cloud'],
+    agents: { release },
+    jobs: { deploy },
+  });
+  void [password, issuer, mcp, uses, a2a, delegates];
+}
+
+// raw endpoints: the request as it came, an HttpResponse back; the anonymous caller and the request facts
+{
+  const hook = raw({
+    auth: 'public',
+    methods: ['POST', 'GET'],
+    timeout: '5s',
+    async handler(ctx, req) {
+      const kind: CallerKind = ctx.caller.kind;
+      const anonymous: boolean = ctx.caller.isAnonymous && kind === 'anonymous';
+      const address: string = ctx.clientAddress;
+      const url: string = ctx.requestUrl;
+      const format: BodyFormat = ctx.bodyFormat;
+      const body: Uint8Array = req.body;
+      const sig: string | undefined = req.header('x-signature');
+      const form: Form = req.form();
+      const tags: string[] = form.getAll('tag');
+      const first: string | undefined = form.get('tag');
+      const ev = req.json<{ id: string }>();
+      const id: string = ev.id;
+      if (!verifyHmac({ alg: 'sha256', secret: 'k', body, signature: sig, encoding: 'hex', prefix: 'sha256=' })) {
+        return HttpResponse.status(400).text('bad signature');
+      }
+      void [anonymous, address, url, format, tags, first, id, req.method, req.url, req.query, req.clientAddress, req.headers];
+      return HttpResponse.ok().header('x-a', '1').json({ id });
+    },
+  });
+  // @ts-expect-error not a method a raw endpoint takes
+  raw({ methods: ['TRACE'], handler: () => HttpResponse.ok() });
+  // @ts-expect-error a raw handler answers an HttpResponse
+  raw({ handler: () => ({ status: 200 }) });
+  // @ts-expect-error not an algorithm verifyHmac knows
+  verifyHmac({ alg: 'md5', secret: 'k', body: '', signature: '' });
+  const format: BodyFormat = 'form-urlencoded';
+  // @ts-expect-error not a body format
+  const wrong: BodyFormat = 'xml';
+  const req: HttpRequest = HttpRequest.test('POST', { 'content-type': 'application/json' }, '{}', { clientAddress: '192.0.2.1' });
+  const bytes: Uint8Array = HttpResponse.redirect('https://example.com/').html('<p/>').bytes;
+  const p = plugin({ id: 'shop', raw: { hook } });
+  testCtx(p, { caller: 'anonymous', clientAddress: '192.0.2.1', requestUrl: 'https://x', bodyFormat: 'json' });
+  // @ts-expect-error a test caller of kind anonymous is `caller: 'anonymous'`
+  testCtx(p, { caller: { userId: 'u', kind: 'anonymous' } });
+  void [format, wrong, req, bytes];
 }

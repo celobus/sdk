@@ -35,7 +35,7 @@ public class NotifyTests
 
     private static readonly SyscallResult Ok = new() { Ok = new Empty() };
 
-    private static FakeSyscalls Cell() => new(call => call.CallCase switch
+    private static FakeSyscalls FakePlatform() => new(call => call.CallCase switch
     {
         Syscall.CallOneofCase.TxBegin => new SyscallResult { TxBegun = new TxBegun { Tx = 5 } },
         Syscall.CallOneofCase.DbGet => Row($$"""{"id":"{{ChannelId}}","name":"fulfilment"}"""),
@@ -72,12 +72,12 @@ public class NotifyTests
     [Fact]
     public async Task AReplyTellsWhomItMentionsFollowsTheThreadAndTellsItsFollowers()
     {
-        var cell = Cell();
-        var view = await new N.PostReply().Handle(Context(cell),
+        var platform = FakePlatform();
+        var view = await new N.PostReply().Handle(Context(platform),
             new N.PostReplyRequest(new(ChannelId), new(ThreadId), "@Sarah can we hold #1042", [new(Sarah)]));
         Assert.Equal(PostId, view.Id.Value);
 
-        var sends = cell.Calls.Where(c => c.CallCase == Syscall.CallOneofCase.NotifySend).Select(c => c.NotifySend).ToList();
+        var sends = platform.Calls.Where(c => c.CallCase == Syscall.CallOneofCase.NotifySend).Select(c => c.NotifySend).ToList();
         var mention = sends[0];
         Assert.Equal((77UL, 5UL, "mention", false), (mention.RequestId, mention.Tx, mention.Kind, mention.Followers));
         Assert.Equal([Sarah], mention.To);
@@ -88,7 +88,7 @@ public class NotifyTests
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse($$"""{"c":"{{ChannelId}}","thread":"{{ThreadId}}"}"""), JsonNode.Parse(mention.Link.Args)));
         Assert.Null(mention.Ask);
 
-        var follow = cell.Calls.Single(c => c.CallCase == Syscall.CallOneofCase.NotifyFollow).NotifyFollow;
+        var follow = platform.Calls.Single(c => c.CallCase == Syscall.CallOneofCase.NotifyFollow).NotifyFollow;
         Assert.Equal((5UL, NotifyFollow.Types.Op.Follow, NotifyFollow.Types.Reason.Replied, "thread"), (follow.Tx, follow.Op, follow.Reason, follow.Noun));
         Assert.Empty(follow.Users);
 
@@ -96,15 +96,15 @@ public class NotifyTests
         Assert.Equal(("thread_reply", true, $"post:{ThreadId}"), (reply.Kind, reply.Followers, reply.Key));
         Assert.Empty(reply.To);
         Assert.Equal([Sarah], reply.Except);
-        Assert.Equal(Syscall.CallOneofCase.TxCommit, cell.Calls[^1].CallCase);
+        Assert.Equal(Syscall.CallOneofCase.TxCommit, platform.Calls[^1].CallCase);
     }
 
     [Fact]
     public async Task AnAskNamesItsButtonsByTheirEndpointsAndIsResolvedByThePressedOne()
     {
-        var cell = Cell();
-        await new N.RequestApproval().Handle(Context(cell), new N.RequestApprovalRequest(new(Sarah), "1042", "5 changes"));
-        var ask = cell.Calls.Single(c => c.CallCase == Syscall.CallOneofCase.NotifySend).NotifySend;
+        var platform = FakePlatform();
+        await new N.RequestApproval().Handle(Context(platform), new N.RequestApprovalRequest(new(Sarah), "1042", "5 changes"));
+        var ask = platform.Calls.Single(c => c.CallCase == Syscall.CallOneofCase.NotifySend).NotifySend;
         Assert.Equal(("", $"approval:{ApprovalId}", $"approval/{ApprovalId}"), (ask.Kind, ask.Key, ask.Subject));
         Assert.Equal([Sarah], ask.To);
         Assert.Equal(NotifyActor.WhoOneofCase.Caller, ask.Actor.WhoCase);
@@ -114,20 +114,20 @@ public class NotifyTests
             [("Approve", "Approve", $$"""{"id":"{{ApprovalId}}"}""", true, "check"), ("Decline", "Decline", $$"""{"id":"{{ApprovalId}}"}""", false, "x")],
             ask.Ask.Buttons.Select(b => (b.Label, b.Endpoint, b.Body, b.Primary, b.Icon)));
 
-        await new N.Approve().Handle(Context(cell), new N.ApproveRequest(new(ApprovalId)));
-        var resolve = cell.Calls.Single(c => c.CallCase == Syscall.CallOneofCase.NotifyResolve).NotifyResolve;
+        await new N.Approve().Handle(Context(platform), new N.ApproveRequest(new(ApprovalId)));
+        var resolve = platform.Calls.Single(c => c.CallCase == Syscall.CallOneofCase.NotifyResolve).NotifyResolve;
         Assert.Equal((77UL, 5UL, $"approval:{ApprovalId}", "Approved by Tom Hale"), (resolve.RequestId, resolve.Tx, resolve.Key, resolve.Outcome));
     }
 
     [Fact]
     public async Task FollowsUnfollowsAndReadsTheCallersState()
     {
-        var cell = Cell();
-        var state = await new N.FollowThread().Handle(Context(cell), new N.FollowThreadRequest(new(ThreadId), true));
+        var platform = FakePlatform();
+        var state = await new N.FollowThread().Handle(Context(platform), new N.FollowThreadRequest(new(ThreadId), true));
         Assert.True(state.Following);
-        await new N.FollowThread().Handle(Context(cell), new N.FollowThreadRequest(new(ThreadId), false));
-        await Context(cell).Notifications.Follow(new NotifyKey("topic:1"), new Follow { Reason = FollowReason.Replied, Users = [new(Sarah)] });
-        var f = cell.Calls.Select(c => c.NotifyFollow).ToList();
+        await new N.FollowThread().Handle(Context(platform), new N.FollowThreadRequest(new(ThreadId), false));
+        await Context(platform).Notifications.Follow(new NotifyKey("topic:1"), new Follow { Reason = FollowReason.Replied, Users = [new(Sarah)] });
+        var f = platform.Calls.Select(c => c.NotifyFollow).ToList();
         Assert.Equal((NotifyFollow.Types.Op.Follow, NotifyFollow.Types.Reason.Manual, 0UL), (f[0].Op, f[0].Reason, f[0].Tx));
         Assert.Equal((NotifyFollow.Types.Op.Get, $"post:{ThreadId}"), (f[1].Op, f[1].Key));
         Assert.Equal((NotifyFollow.Types.Op.Unfollow, NotifyFollow.Types.Reason.Unspecified), (f[2].Op, f[2].Reason));
@@ -137,11 +137,11 @@ public class NotifyTests
     [Fact]
     public async Task TheActorIsTheCallerAnAgentOrNobody()
     {
-        var cell = Cell();
-        var n = Context(cell).Notifications;
+        var platform = FakePlatform();
+        var n = Context(platform).Notifications;
         await n.Send(N.Kinds.Mention, new Notice { To = [new(Sarah)], Title = "hi", Agent = "fulfilment" });
         await n.Send(N.Kinds.Mention, new Notice { To = [new(Sarah)], Title = "hi", NoActor = true });
-        var actors = cell.Calls.Select(c => c.NotifySend.Actor).ToList();
+        var actors = platform.Calls.Select(c => c.NotifySend.Actor).ToList();
         Assert.Equal(("fulfilment", NotifyActor.WhoOneofCase.None_), (actors[0].Agent, actors[1].WhoCase));
     }
 

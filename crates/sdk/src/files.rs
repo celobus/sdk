@@ -30,8 +30,12 @@
 //!
 //! Errors: 404 `not_found` (not a file of this plugin), 410 `file_gone` (it was collected), 413 `file_too_large`,
 //! 507 `quota_exceeded` (the workspace's storage is full: the next write fails with it), 409 `file_size_mismatch` (the
-//! bytes written are not the size declared with `.size(n)`), 409 `read_only` (`create` in a read-only endpoint), 400
-//! `bad_request` (an empty or invalid name), 503 `unavailable` (the store cannot be reached).
+//! bytes written are not the size declared with `.size(n)`), 409 `file_not_uploaded` (nothing was written), 409
+//! `read_only` (`create` in a read-only endpoint), 400 `bad_request` (an empty or invalid name), 503 `unavailable` (the
+//! store cannot be reached), 429 `too_many_unattached` (`create` inside a request when the caller's pending or
+//! unattached files are at their cap), 507 `too_much_unattached` (the workspace's unattached bytes are at a quarter
+//! of its quota). A `File` the plugin puts in a row, an answer, a call, a job or a run that it does not hold is 409
+//! `file_unknown`.
 //!
 //! In a test context ([`Ctx::test`]) files live in memory: `create` and `open` work without the platform.
 
@@ -87,10 +91,18 @@ impl Files {
     /// The bytes stream as they are read; a dropped connection or an expired URL is resumed where reading stopped.
     /// 404 `not_found` when it is not a file of this plugin, 410 `file_gone` when it was collected.
     pub async fn open(&self, file: &File) -> Result<FileReader> {
+        self.open_at(file, 0).await
+    }
+
+    /// Opens a file of the plugin for reading from byte `offset` (the tail of a large file without reading what
+    /// comes before): as [`open`](Self::open) otherwise. An offset at or past the end reads nothing; the reader's
+    /// [`position`](FileReader::position) starts at `offset`.
+    pub async fn open_at(&self, file: &File, offset: u64) -> Result<FileReader> {
         match self.ctx.files_backend() {
             Backend::Memory(mem) => {
                 let (file, bytes) = mem.get(&file.id)?;
-                Ok(FileReader::memory(file, bytes))
+                let from = offset.min(bytes.len() as u64) as usize;
+                Ok(FileReader::memory(file, bytes.slice(from..), offset))
             }
             Backend::Http(transport) => {
                 let opener = Opener {
@@ -98,8 +110,8 @@ impl Files {
                     transport,
                     id: file.id.clone(),
                 };
-                let opened = opener.clone().open(0, None, None).await?;
-                Ok(FileReader::remote(opener, opened))
+                let opened = opener.clone().open(offset, None, None).await?;
+                Ok(FileReader::remote(opener, opened, offset))
             }
         }
     }
@@ -419,7 +431,8 @@ enum ReadState {
     Failed(Error),
 }
 
-/// A file being read (`ctx.files().open(&file)`): `AsyncRead` and `AsyncBufRead` of its bytes, from the first.
+/// A file being read (`ctx.files().open(&file)`): `AsyncRead` and `AsyncBufRead` of its bytes, from the first (from
+/// `offset` with `ctx.files().open_at(&file, offset)`).
 /// `.lines()` reads it as lines of text; `tokio::io::AsyncReadExt` (in the prelude) gives `read_to_end`, `read_exact`
 /// and the rest. A dropped connection or an expired URL is resumed where reading stopped.
 pub struct FileReader {
@@ -435,26 +448,26 @@ pub struct FileReader {
 }
 
 impl FileReader {
-    fn memory(file: File, bytes: Bytes) -> Self {
+    fn memory(file: File, bytes: Bytes, pos: u64) -> Self {
         Self {
             file,
             opener: None,
             state: ReadState::Eof,
             chunk: bytes,
-            pos: 0,
+            pos,
             skip: 0,
             url: None,
             stalls: 0,
         }
     }
 
-    fn remote(opener: Opener, opened: Opened) -> Self {
+    fn remote(opener: Opener, opened: Opened, pos: u64) -> Self {
         Self {
             file: opened.file,
             opener: Some(opener),
             state: ReadState::Body(opened.body),
             chunk: Bytes::new(),
-            pos: 0,
+            pos,
             skip: opened.skip,
             url: opened.url,
             stalls: 0,
@@ -466,7 +479,7 @@ impl FileReader {
         &self.file
     }
 
-    /// The bytes read so far.
+    /// Where reading is in the file: the offset it was opened at plus the bytes read so far.
     pub fn position(&self) -> u64 {
         self.pos
     }
@@ -602,6 +615,7 @@ impl IntoFuture for Create {
                 content_type: self.content_type,
                 size: self.size,
                 request_id: self.ctx.request().id(),
+                as_system: self.ctx.system(),
             });
             let Some(syscall_result::Result::FilesUpload(page)) = self.ctx.syscall(call).await?
             else {
@@ -649,6 +663,7 @@ async fn send_part(
                     id: page.0.id.clone(),
                     from: n,
                     request_id: ctx.request().id(),
+                    as_system: ctx.system(),
                 });
                 match ctx.syscall(call).await {
                     Ok(Some(syscall_result::Result::FilesUpload(next))) => {
@@ -848,6 +863,7 @@ impl FileWriter {
             id: page.0.id.clone(),
             etags,
             request_id: up.ctx.request().id(),
+            as_system: up.ctx.system(),
         });
         match up.ctx.syscall(call).await? {
             Some(syscall_result::Result::File(f)) => Ok(file_of(f)),

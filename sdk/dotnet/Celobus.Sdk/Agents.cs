@@ -58,7 +58,13 @@ public sealed record RunChange
     /// <summary>The run is over: nothing more is written to it.</summary>
     public bool Ended { get; init; }
 
-    /// <summary>Reads the hook's body (<c>{run_id, agent, plugin, status, turn, last_seq, topic, topic_key, ended}</c>).</summary>
+    /// <summary>
+    /// How the run acts; a delegated run whose speaker changed is told here too (read the run for its
+    /// <see cref="AgentRun.Speaker"/>).
+    /// </summary>
+    public AgentMode Mode { get; init; }
+
+    /// <summary>Reads the hook's body (<c>{run_id, agent, plugin, status, turn, last_seq, topic, topic_key, ended, mode}</c>).</summary>
     internal static RunChange FromJson(ReadOnlySpan<byte> body)
     {
         JsonElement v;
@@ -91,6 +97,7 @@ public sealed record RunChange
             Topic = S("topic"),
             TopicKey = S("topic_key"),
             Ended = ended,
+            Mode = AgentModes.Parse(S("mode")),
         };
     }
 }
@@ -128,7 +135,11 @@ public sealed record AgentRun
 
     public AgentRunError? Error { get; init; }
 
-    /// <summary>The caller of the request the run was started in (or of the HTTP call that started it).</summary>
+    /// <summary>
+    /// The caller of the request (or the member of the job run) the run was started in, or of the HTTP call that
+    /// started it; the agent's own account when the plugin itself started it (<see cref="StartedByPlugin"/> names the
+    /// plugin).
+    /// </summary>
     public required AgentActor StartedBy { get; init; }
 
     /// <summary>The plugin whose code started it; null: started over HTTP (the CLI, a client).</summary>
@@ -158,10 +169,30 @@ public sealed record AgentRun
     public string? ParentAgent { get; init; }
 
     /// <summary>
-    /// The person at the root: who started the run, or the run that started it (<see cref="StartedBy"/> when the
-    /// platform names none).
+    /// The person at the root: who started the run, the member its start named
+    /// (<see cref="AgentRunOptions.OnBehalfOf"/>), or the one the run that started it works for; the agent's own account
+    /// for a run the plugin itself started for no one (<see cref="StartedBy"/> when the platform names none).
     /// </summary>
     public required AgentActor OnBehalfOf { get; init; }
+
+    /// <summary>
+    /// How the run acts: as its agent's own account (service mode), or for the person who wrote the turn it serves
+    /// (delegated mode, <see cref="Speaker"/>).
+    /// </summary>
+    public AgentMode Mode { get; init; }
+
+    /// <summary>
+    /// Delegated mode: the person the current turn acts for (the speaker: who wrote the inputs it serves), with all
+    /// their roles. It changes only between turns (<see cref="Turn"/>). Null in service mode.
+    /// </summary>
+    public AgentActor? Speaker { get; init; }
+
+    /// <summary>
+    /// The agents of the chain of hand-offs that started the run, <c>&lt;plugin&gt;.&lt;name&gt;</c>, in delegation
+    /// order: the agent started first, then each agent it handed off to, the run's own agent last (only it for a run
+    /// a person or a plugin's code started).
+    /// </summary>
+    public IReadOnlyList<string> Chain { get; init; } = [];
 
     /// <summary>The run is over: nothing more is written to it.</summary>
     public bool Ended => Status is AgentRunStatus.Succeeded or AgentRunStatus.Failed or AgentRunStatus.Cancelled
@@ -206,6 +237,9 @@ public sealed record AgentRun
         Parent = r.Parent.Length > 0 ? r.Parent : null,
         ParentAgent = r.ParentAgent.Length > 0 ? r.ParentAgent : null,
         OnBehalfOf = Actor(r.OnBehalfOf ?? r.StartedBy),
+        Mode = AgentModes.FromWire(r.Mode),
+        Speaker = r.Speaker is { UserId.Length: > 0 } speaker ? Actor(speaker) : null,
+        Chain = [.. r.Chain],
     };
 }
 
@@ -254,7 +288,8 @@ public sealed record AgentRunOptions
 
     /// <summary>
     /// The group the run joins: one this plugin's code founded, that is, the <see cref="AgentRun.Group"/> of a run
-    /// its code started. Null: the run founds a new group.
+    /// its code started. Null: the run founds a new group (a run in service mode started while serving a call of a
+    /// delegated run answers that run, joins its group and ends with it).
     /// </summary>
     public string? Group { get; init; }
 
@@ -291,6 +326,60 @@ public sealed record AgentRunOptions
     /// one; it downloads those it needs.
     /// </summary>
     public IReadOnlyList<File>? Files { get; init; }
+
+    /// <summary>
+    /// The member the run works for (<see cref="AgentRun.OnBehalfOf"/>). In a request or a member's job run it may name
+    /// only that caller (400 <c>bad_request</c> otherwise). When the plugin itself starts the run (no caller, or
+    /// <c>ctx.AsSystem(..)</c>) it names an active person of the workspace who reaches the plugin (400
+    /// <c>bad_request</c> otherwise): they are told of the run's end (<see cref="Notify"/>), see the run and its events
+    /// with their own sign-in and may stop it. Null: such a run works for no one, and <see cref="Notify"/> and
+    /// <see cref="NotifyLink"/> are 400 <c>bad_request</c>. In service mode it never changes what the agent may do: the
+    /// agent works as its own account, with its own roles; in delegated mode they are the run's first speaker.
+    /// </summary>
+    public Id<Platform.User>? OnBehalfOf { get; init; }
+
+    /// <summary>
+    /// How the run acts: one of the modes the agent declares (<see cref="AgentOptions.Modes"/>; 400
+    /// <c>mode_not_declared</c> otherwise). Null: service mode when the agent declares it, else delegated mode. A
+    /// delegated run's first speaker is the person of the context: the caller of the request, the member of the job's run, or
+    /// <see cref="OnBehalfOf"/> (400 <c>speaker_required</c> without one); they must be an active person who reaches the
+    /// agent's plugin and holds one of its callers (403 <c>speaker_not_allowed</c>).
+    /// <para>
+    /// A start made while the plugin serves a call of a delegated run acts for the person that run serves (the
+    /// initiator): an agent that declares delegated mode runs in delegated mode; one that declares only service mode
+    /// runs as itself, and only when that person holds one of its callers (403 <c>speaker_not_allowed</c>); its result
+    /// returns to the run that started it. Either way the new run's scopes are its agent's narrowed by those of the
+    /// run that started it.
+    /// </para>
+    /// </summary>
+    public AgentMode? Mode { get; init; }
+}
+
+/// <summary>What a follow-up message to a run carries besides its text (<see cref="Agents.Send(string, string, AgentSendOptions)"/>).</summary>
+public sealed class AgentSendOptions
+{
+    /// <summary>Files given to the run, as <see cref="AgentRunOptions.Files"/> are.</summary>
+    public IReadOnlyList<File>? Files { get; init; }
+
+    /// <summary>
+    /// Delegated mode, from code with no person (a job, the run-change hook): the person who wrote the message, its
+    /// speaker. With a caller of the request it may name only that caller (400 <c>bad_request</c> otherwise).
+    /// </summary>
+    public Id<Platform.User>? OnBehalfOf { get; init; }
+}
+
+/// <summary>The names and wire values of <see cref="AgentMode"/>.</summary>
+internal static class AgentModes
+{
+    /// <summary>The mode's name: <c>own</c>, <c>caller</c>.</summary>
+    public static string Name(AgentMode mode) => mode == AgentMode.Delegated ? "delegated" : "service";
+
+    /// <summary>The mode by its name; any other name (a newer platform's, or none) is <see cref="AgentMode.Service"/>.</summary>
+    public static AgentMode Parse(string name) => name == "delegated" ? AgentMode.Delegated : AgentMode.Service;
+
+    public static AgentMode FromWire(V1.AgentMode mode) => mode == V1.AgentMode.Delegated ? AgentMode.Delegated : AgentMode.Service;
+
+    public static V1.AgentMode ToWire(AgentMode mode) => mode == AgentMode.Delegated ? V1.AgentMode.Delegated : V1.AgentMode.Service;
 }
 
 /// <summary>
@@ -340,8 +429,10 @@ public sealed record AvailableAgent
 /// <summary>
 /// The runs of the plugin's agents (<c>ctx.Agents</c>). A plugin reaches the runs of its own agents, all of them,
 /// whoever started them, and the runs its code started of other plugins' agents: its endpoints decide whom to show
-/// which run. A run is started, and a message sent, by the caller of the request being handled; outside a request
-/// both are refused with 403 <c>forbidden</c>.
+/// which run. Who starts a run, and sends a message, is the context: the caller of the request being handled; the
+/// member a job run runs as; or, with no caller (a scheduled job, a job that runs as the system, the run-change hook)
+/// or in <c>ctx.AsSystem(..)</c>, the plugin itself, for its own agents only, as the agent's own account
+/// (<see cref="AgentRunOptions.OnBehalfOf"/> names the member such a run works for).
 /// </summary>
 public readonly struct Agents
 {
@@ -358,8 +449,14 @@ public readonly struct Agents
     /// Starts a run of the agent <paramref name="agent"/> with the task <paramref name="input"/>, as the agent
     /// declares its runs unless <paramref name="options"/> say otherwise: the plugin's own agent by its name, or an
     /// agent of another plugin of the workspace as <c>&lt;plugin&gt;.&lt;name&gt;</c> (403 <c>forbidden</c> when the
-    /// caller does not reach that plugin or is an agent's account). It is started by this request's caller. 404 <c>unknown_agent</c> when
-    /// there is no such agent. With
+    /// caller does not reach that plugin or is an agent's account). It is started by this request's caller, or in a job
+    /// run by the member it runs as, who must hold one of the agent's callers (<c>AgentOptions.Callers</c>; none: nobody
+    /// may): 403 <c>missing_role</c> otherwise, and carry every scope of its <c>AgentOptions.CallScopes</c> (a person
+    /// carries every scope; a call of an agent's run only the run's): 403 <c>missing_scope</c> otherwise. With no caller (a scheduled job, a job that runs as the system, the
+    /// run-change hook) or in <c>ctx.AsSystem(..)</c> the plugin itself starts it, as the agent's own account, with no
+    /// callers to hold: its own agents only (another plugin's: 403 <c>forbidden</c>), for the member
+    /// <see cref="AgentRunOptions.OnBehalfOf"/> names or for no one. 404 <c>unknown_agent</c> when there is no such
+    /// agent. With
     /// <see cref="AgentRunOptions.Group"/> the run joins a group this plugin's code founded (the
     /// <see cref="AgentRun.Group"/> of a run its code started) instead of founding one: 404 <c>unknown_group</c> when
     /// the platform no longer remembers the group's first run or another plugin founded it, 409 <c>agent_in_group</c>
@@ -376,6 +473,8 @@ public readonly struct Agents
             Model = options?.Model ?? "",
             TimeoutS = options?.Timeout is { } t ? (uint)Math.Clamp(t.TotalSeconds, 0, uint.MaxValue) : 0,
             RequestId = _ctx.Request.Id,
+            OnBehalfOf = options?.OnBehalfOf?.ToString() ?? "",
+            AsSystem = _ctx.System,
         };
         // left unset unless said: the agent's declaration decides
         if (options?.Session is { } session) start.Session = session;
@@ -386,6 +485,8 @@ public readonly struct Agents
         if (options?.Topic is { } topic) start.Topic = topic;
         if (options?.TopicKey is { } topicKey) start.TopicKey = topicKey;
         if (options?.Files is { } files) start.Files.AddRange(files.Select(Sdk.Files.Wire));
+        // unset unless said: the agent's declaration decides
+        if (options?.Mode is { } mode) start.Mode = AgentModes.ToWire(mode);
         return RunOf(new Syscall { AgentRun = start });
     }
 
@@ -398,8 +499,9 @@ public readonly struct Agents
 
     /// <summary>
     /// The agents of the workspace this request's caller may start a run of: those of the plugins they reach, this
-    /// plugin's own among them, sorted by plugin and name. 403 <c>forbidden</c> outside a request of a signed-in
-    /// caller and for an agent's account.
+    /// plugin's own among them, whose callers (<c>AgentOptions.Callers</c>) name a role the caller holds and whose call
+    /// scopes (<c>AgentOptions.CallScopes</c>) it carries (for a call of an agent's run: the run's person now and the
+    /// run's scopes), sorted by plugin and name. 403 <c>forbidden</c> outside a request of a signed-in caller and for an agent's account.
     /// </summary>
     public async Task<IReadOnlyList<AvailableAgent>> Available()
     {
@@ -451,19 +553,46 @@ public readonly struct Agents
     }
 
     /// <summary>
-    /// Sends a follow-up message to a run that has not ended, as this request's caller; the sequence number of the
-    /// input. 409 <c>run_ended</c> when the run is over.
+    /// Sends a follow-up message to a run that has not ended, as whoever starts runs in this context (<see cref="Run"/>);
+    /// the sequence number of the input. A caller or member must hold one of the run's agent's callers
+    /// (<c>AgentOptions.Callers</c>): 403 <c>missing_role</c> otherwise, and carry its call scopes
+    /// (<c>AgentOptions.CallScopes</c>): 403 <c>missing_scope</c> otherwise; the plugin itself writes to the runs of its own
+    /// agents only (403 <c>forbidden</c> otherwise), as the agent's account. 409 <c>run_ended</c> when the run is over.
+    /// <para>
+    /// Delegated mode: the person of this request (its caller, also in <c>ctx.AsSystem(..)</c>) wrote the message and is
+    /// its speaker: the turn that serves it acts for them. Forward each person's message in that person's own request.
+    /// Without a person (a job, the run-change hook) name them with <see cref="AgentSendOptions.OnBehalfOf"/> (400
+    /// <c>speaker_required</c> otherwise). They must be an active person who reaches the agent's plugin and holds one
+    /// of its callers (403 <c>speaker_not_allowed</c>). Sent from a call of another delegated run, the message is that
+    /// run's speaker's and is taken only by a run serving the same person (409 <c>mode_mismatch</c> otherwise, as for a
+    /// message into a service-mode run working for someone else). 429 <c>run_busy</c> when 50 inputs wait already. Each
+    /// turn serves the inputs of one person, in the order they came; the speaker changes only between turns.
+    /// </para>
     /// </summary>
-    public Task<long> Send(string runId, string text) => Send(runId, text, []);
+    public Task<long> Send(string runId, string text) => Send(runId, text, new AgentSendOptions());
 
     /// <summary>
     /// Sends a follow-up message with <paramref name="files"/> given to the run as <see cref="AgentRunOptions.Files"/>
     /// are (the plugin's own files; 409 <c>file_unknown</c> otherwise).
     /// </summary>
-    public async Task<long> Send(string runId, string text, IEnumerable<File> files)
+    public Task<long> Send(string runId, string text, IEnumerable<File> files) =>
+        Send(runId, text, new AgentSendOptions { Files = [.. files] });
+
+    /// <summary>
+    /// Sends a follow-up message with files and, from code with no person, the person who wrote it
+    /// (<see cref="AgentSendOptions"/>), as <see cref="Send(string, string)"/> does.
+    /// </summary>
+    public async Task<long> Send(string runId, string text, AgentSendOptions options)
     {
-        var send = new AgentRunSend { RunId = runId, Text = text, RequestId = _ctx.Request.Id };
-        send.Files.AddRange(files.Select(Sdk.Files.Wire));
+        var send = new AgentRunSend
+        {
+            RunId = runId,
+            Text = text,
+            RequestId = _ctx.Request.Id,
+            AsSystem = _ctx.System,
+            OnBehalfOf = options.OnBehalfOf?.ToString() ?? "",
+        };
+        send.Files.AddRange((options.Files ?? []).Select(Sdk.Files.Wire));
         return (long)((await _ctx.Syscall(new Syscall { AgentSend = send })).AgentInput ?? throw Unexpected()).Seq;
     }
 

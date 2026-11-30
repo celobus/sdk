@@ -138,7 +138,7 @@ test("a refresh sends its table and partitions and reads what it did", async () 
   // a filter that names every partition is still a refresh of partitions
   await ctx.lake().refresh(stock, { partition: Filter.all() });
   const calls = seen.map((c) => c.lakeRefresh);
-  assert.deepEqual(calls[0], { requestId: "77", table: "stock" });
+  assert.deepEqual(calls[0], { requestId: "77", table: "stock", asSystem: "" });
   assert.deepEqual(calls[1].filter, { condition: { field: "month", op: "EQ", values: [{ stringValue: "2026-01-01" }] } });
   assert.deepEqual(calls[2].filter, {});
 });
@@ -308,6 +308,15 @@ test("a history read names the history and answers its rows", async () => {
   await assert.rejects(async () => ctx.lake().history(ticket).get("x"), (e) => e.code === "internal");
 });
 
+test("a change an agent's delegated run made names the person and the agent it was made via", async () => {
+  helpdesk.describe();
+  const via = "0190f3c2-0000-7000-8000-0000000000b2";
+  const { ctx, seen } = ctxWith(() => ({ dbRows: { rows: [Buffer.from(JSON.stringify({ ...ROW, viaUserId: via })), Buffer.from(JSON.stringify(ROW))], nextPageToken: "" } }));
+  const rows = await ctx.lake().history(ticket).where(h.f.viaUserId.eq(via)).all();
+  assert.deepEqual(rows.map((r) => [r.changedBy, r.via, "viaUserId" in r]), [[ROW.changedBy, via, false], [ROW.changedBy, undefined, false]]);
+  assert.match(JSON.stringify(seen[0].query.query), /"field":"via_user_id"/);
+});
+
 test("a row the platform sends without its history columns is refused", async () => {
   const { ctx } = ctxWith(() => ({ dbRows: { rows: [Buffer.from('{"id":"x"}')], nextPageToken: "" } }));
   await assert.rejects(ctx.lake().history(ticket).all(), (e) => e.code === "internal" && /history row/.test(String(e.cause?.message)));
@@ -354,6 +363,10 @@ test("a parse, a history root and a refresh survive the session's encoding", asy
   assert.ok(all.filter !== null && all.filter !== undefined, JSON.stringify(all));
   assert.equal(day.filter.condition.field, "day");
   assert.ok(whole.filter === null || whole.filter === undefined, JSON.stringify(whole));
+  assert.deepEqual([all, day, whole].map((r) => r.asSystem), ["", "", ""]);
+  // from a system context: its reason
+  await ctx.asSystem("payment webhook").lake().refresh(stock);
+  assert.equal(encoded(seen.at(-1)).lakeRefresh.asSystem, "payment webhook");
   assert.equal(whole.table, "stock");
 });
 

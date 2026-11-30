@@ -190,7 +190,7 @@ public sealed class Lake
             throw new InvalidOperationException($"{typeof(T).Name} has no [LakeTable] attribute");
         if (Schema.LakeOwner(typeof(T)) is { } owner)
             throw new InvalidOperationException($"{typeof(T).Name} is a lake table of {owner}: a plugin refreshes only its own");
-        var r = new LakeRefresh { RequestId = _ctx.Request.Id, Table = Schema.LakeName(typeof(T)) };
+        var r = new LakeRefresh { RequestId = _ctx.Request.Id, Table = Schema.LakeName(typeof(T)), AsSystem = _ctx.System };
         if (filter is not null) r.Filter = filter;
         var answer = (await _ctx.Syscall(new Syscall { LakeRefresh = r })).LakeRefreshed
                      ?? throw PluginError.Unavailable("platform: the lake refresh was answered with something else");
@@ -322,7 +322,7 @@ public sealed class LakeWriter<T> where T : class
             var w = new LakeWrite
             {
                 RequestId = _ctx.Request.Id, Table = table, Mode = mode, Key = first ? key : "", Write = write,
-                Last = i + 1 == parts.Count,
+                Last = i + 1 == parts.Count, AsSystem = _ctx.System,
             };
             if (first && filter is not null) w.Filter = filter;
             w.Rows.AddRange(parts[i]);

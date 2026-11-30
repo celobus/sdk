@@ -2,7 +2,7 @@
 // A task is created and its processing enqueued in one transaction (a request that asks to fail rolls both back);
 // a daily report is enqueued once per day (a singleton); a heartbeat runs every minute and logs a few lines; a flaky
 // job fails its first attempt and succeeds on the second; a doomed job fails for good; a slow job works in steps of
-// a second and stops when it is aborted (its timeout is 10 s). Files: a document keeps the files it was given (a
+// a second and stops when it is aborted (its timeout is 10 s); an admin starts those three (Run now). Files: a document keeps the files it was given (a
 // field with a size limit and accepted types), its first file is imported by a job that reads it line by line, and an
 // export answers a file it writes. Its `--describe` must equal ../descriptor.json.
 using Celobus.Sdk;
@@ -17,6 +17,8 @@ public static class JobsdemoPlugin
     public static Plugin Define() => Plugin.Create("jobsdemo")
         .Title("Jobs demo")
         .Describe("The SDK conformance plugin of background jobs.")
+        // the api connection of its dependency `tracker` its code may read (`ctx.Connection("tracker.api")`)
+        .UsesConnection("tracker.api")
         .Role(Member)
         .Entity<Task>()
         .Access<Task>(a =>

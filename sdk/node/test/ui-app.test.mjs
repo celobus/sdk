@@ -197,7 +197,8 @@ test("options of catalog 1 nodes: split fill, resize and expand; list; toggle; f
         .stepTime(step.f.time)
         .stepTool(step.f.tool)
         .stepEvidence(step.f.evidence)
-        .stepLines(step.f.lines),
+        .stepLines(step.f.lines)
+        .rights(channelView.f.title),
     ).fill().resize(340, 820, 420, 400).expand(wide);
   });
   const split = d.ui.screens[0].layout.split;
@@ -237,6 +238,7 @@ test("options of catalog 1 nodes: split fill, resize and expand; list; toggle; f
     step_tool: "tool",
     step_evidence: "evidence",
     step_lines: "lines",
+    rights: "title",
   });
   // a split without the options stays as it was
   assert.deepEqual(describeScreen(() => ui.split(ui.divider(), ui.divider())).ui.screens[0].layout, {
@@ -268,6 +270,7 @@ test("header: leading, subtitle segments, faces, pills, icons, menu, tabs, expan
         ])
         .subtitleAction(open)
         .context("# returns")
+        .rights(q.field(channelView.f.title))
         .faces(q.field(channelView.f.people), "9 members", open)
         .facesWhen(q.field(channelView.f.following).eq(true))
         .facesAriaLabel("9 members: open the members")
@@ -306,6 +309,7 @@ test("header: leading, subtitle segments, faces, pills, icons, menu, tabs, expan
     ],
     subtitle_action: "open",
     context: "# returns",
+    rights: data("title"),
     faces: { value: data("people"), label: "9 members", action: "open", visible: { eq: [data("following"), { lit: true }] }, aria_label: "9 members: open the members" },
     buttons: [
       { label: "End session", action: "close", visible: { gt: [data("ends"), { lit: "0" }] } },
@@ -377,7 +381,7 @@ test("stream and post: every option of the template, a shared template, kinds, t
     const shared = ui.post(msg).author(msg.f.by).time(msg.f.time).markdown(msg.f.text).summary(ui.path(msg.f.thread, summary.f.count), thread);
     return ui.stack([
       ui.stream(msgs).key(msg.f.id).postWith(full).head(channelView.f.root, "Start of the thread").unread(msgs.field(channelView.f.unread))
-        .olderLabel("Load earlier").label("Messages"),
+        .olderLabel("Load earlier").label("Messages").id("thread").carry("Thread"),
       ui.stream(msgs).key(msg.f.id).postWith(shared).kindsLine(msg.f.kind, "event", who.f(face.f.name), msg.f.text, msg.f.time).tail(live)
         .onSeen(seen),
       ui.stream(msgs).key(msg.f.id).postWith(shared.clone().noSummary()).anchorTop().olderButton("More"),
@@ -393,6 +397,8 @@ test("stream and post: every option of the template, a shared template, kinds, t
     unread: { data: { query: "channel", field: "unread" } },
     older_label: "Load earlier",
     label: "Messages",
+    id: "thread",
+    carry: { title: "Thread" },
     item: {
       post: {
         author: "who.name",
@@ -590,4 +596,78 @@ test("forms: a pick input over a directory, notes under the inputs", () => {
   assert.deepEqual(form.submit_label, { key: "invite.submit", args: { first: { form: "people.first" } } });
   assert.deepEqual(form.phone_submit_label, "Invite");
   assert.deepEqual(d.ui.texts.en["invite.submit"], "Invite {first}");
+});
+
+test("a post's proposals: the repeated field, each proposal's paths, the actions and labels; form.proposal", () => {
+  const line = t.message("ProposalLine", { label: t.text(), value: t.text() });
+  const proposal = t.message("Proposal", { id: t.text(), title: t.text(), lines: t.array(line), state: t.text(), note: t.text(), can: t.bool() });
+  const row = t.message("Proposing", { id: t.text(), proposals: t.array(proposal) });
+  const [confirm, decline] = [{ name: "confirm" }, { name: "decline" }];
+  const least = ui.post(row).proposals(row.f.proposals, proposal.f.id, proposal.f.title, proposal.f.lines, proposal.f.state, confirm);
+  assert.deepEqual(least.p.proposals, { field: "proposals", key: "id", title: "title", lines: "lines", state: "state", confirm: "confirm" });
+  const all = least.clone().proposalsDecline(decline).proposalsNote(proposal.f.note).proposalsCan(proposal.f.can).proposalsLabels("Confirm", "Decline");
+  assert.deepEqual(all.p.proposals, {
+    field: "proposals", key: "id", title: "title", lines: "lines", state: "state", confirm: "confirm",
+    decline: "decline", note: "note", can: "can", confirm_label: "Confirm", decline_label: "Decline",
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(ui.form.proposal())), { v: { form: "proposal" } });
+});
+
+test("catalog 4 sessions: split sidebar, phone_default, a rich side list, the composer's recipients", () => {
+  const d = describeScreen((s) => {
+    const c = s.param(params.f.c);
+    const wide = s.state("wide", t.bool(), false);
+    s.state("fresh", t.bool(), true, { phone: false });
+    s.stateReset("tab", t.text(), "notes", [c], { phone: "list" });
+    const q = s.state("q", t.text(), "");
+    const agent = s.state("agent", t.text(), "");
+    const people = s.query("people", ui.call(getChannel, { id: c }).rows(channelView.f.people));
+    const open = s.action("open", (a) => a.toast("open"));
+    const send = s.action("send", (a) => a.toast("send"));
+    const rename = s.action("rename", (a) => a.toast("rename"));
+    return ui.split(
+      ui.list(people, face.f.name)
+        .subtitle(face.f.role)
+        .tile(face.f.icon, face.f.engine)
+        .selected(c, face.f.id)
+        .section(face.f.role)
+        .search("Find a session")
+        .searchState(q)
+        .rowButton(ui.menu([ui.menuItem("Rename", rename)]))
+        .open(open),
+      ui.stack([
+        ui.list(people, face.f.name).tile(face.f.icon).selected(agent, face.f.name),
+        ui.composer(send).to(ui.recipients(people, face.f.name, face.f.role).tile(face.f.icon, face.f.engine).avatar(face.f.avatar)
+          .default(agent).state(agent).title("To")),
+        ui.composer(send).to(ui.recipients(people, face.f.id, face.f.name)),
+      ]),
+    ).fill().sidebar(280, { min: 240, max: 400 }).expand(wide);
+  });
+  const sc = d.ui.screens[0];
+  assert.deepEqual(sc.state.slice(1, 3), [
+    { name: "fresh", type: "bool", default: true, phone_default: false },
+    { name: "tab", type: "string", default: "notes", phone_default: "list", reset: ["c"] },
+  ]);
+  assert.deepEqual(sc.state[0], { name: "wide", type: "bool", default: false });
+  const split = sc.layout.split;
+  assert.deepEqual(split.sidebar, { width: 280, min: 240, max: 400 });
+  assert.equal(split.resize, undefined);
+  const side = split.list.list;
+  assert.deepEqual(side.tile, { icon: "icon", engine: "engine" });
+  assert.deepEqual(side.select, { state: "c", key: "id" });
+  assert.equal(side.section, "role");
+  assert.equal(side.search, "Find a session");
+  assert.equal(side.search_state, "q");
+  assert.equal(side.row_actions.length, 1);
+  assert.ok(side.row_actions[0].menu);
+  const [plain, composer, bare] = split.detail.stack.children;
+  assert.deepEqual(plain.list.tile, { icon: "icon" });
+  assert.deepEqual(plain.list.select, { state: "agent", key: "name" });
+  assert.deepEqual(composer.composer.to, {
+    query: "people", value: "name", label: "role", icon: "icon", engine: "engine", avatar: "avatar",
+    default: { state: "agent" }, state: "agent", title: "To",
+  });
+  assert.deepEqual(bare.composer.to, { query: "people", value: "id", label: "name" });
+  // a sidebar without a range has no min or max
+  assert.deepEqual(describeScreen(() => ui.split(ui.divider(), ui.divider()).fill().sidebar(300)).ui.screens[0].layout.split.sidebar, { width: 300 });
 });

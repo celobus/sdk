@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
-# SDK conformance: the plugins `hello`, `shop` (a UI), `notify` (notifications), `jobsdemo` (background jobs,
-# analytic views and the Data Lake, in sdk/conformance/jobs) and `prefs` (settings, in sdk/conformance/settings; with
-# `--form` it lays its settings form out by hand and checks each change, and must equal descriptor-form.json there) are
-# declared the same way in every SDK (sdk/conformance/<plugin>/<lang>/);
+# SDK conformance: the plugins `hello`, `shop` (a UI; agents with callers, modes, scopes and call scopes, and one with
+# no scopes; a scheduled job that starts its agent for a member; a public endpoint and a public raw endpoint with GET and POST), `notify` (notifications;
+# api connections: each OAuth grant with scopes and an audience, a base URL, one without OAuth, their roles),
+# `jobsdemo` (background jobs with and without roles, analytic views and the Data Lake, a dependency's api connection
+# in uses_connections, in sdk/conformance/jobs), `prefs` (settings, in sdk/conformance/settings; with
+# `--form` it lays its settings form out by hand and checks each change, and must equal descriptor-form.json there) and
+# `atlas` (catalog revision 4: time travel with every read, control, grain and option, compare on charts and maps,
+# every map layer type, a maps connection; a sessions screen: a sidebar split, a rich list, a state with a phone
+# default, a composer's recipients, an assistant in delegated mode with scopes and call scopes that a new session
+# starts and a message is sent to, the head's rights from the run's speaker; an entity with a scope on an update, a
+# guard's rule and a mask; an endpoint calling the dependency `crm`, whose write the assistant's scopes leave out)
+# are declared the same way in every SDK (sdk/conformance/<plugin>/<lang>/);
 # each is built, run with --describe, and its output, canonicalized (object keys sorted by `jq -S .`, arrays as
 # printed), must equal sdk/conformance/<plugin>/descriptor.json. Each SDK's unit tests then build the conformance query
 # (sdk/conformance/query/revenue.json) and must send that tree, from the analytic engine (`engine = ANALYTIC`) too, and
@@ -37,6 +45,7 @@ NOTIFY=sdk/conformance/notify/descriptor.json
 JOBS=sdk/conformance/jobs/descriptor.json
 SETTINGS=sdk/conformance/settings/descriptor.json
 SETTINGS_FORM=sdk/conformance/settings/descriptor-form.json
+ATLAS=sdk/conformance/atlas/descriptor.json
 LANGS=("$@")
 [[ ${#LANGS[@]} -eq 0 ]] && LANGS=(rust ts csharp)
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
@@ -83,13 +92,14 @@ for lang in "${LANGS[@]}"; do
   case "$lang" in
     rust)
       cargo build -q -p celobus-conformance-hello -p celobus-conformance-shop -p celobus-conformance-notify -p celobus-conformance-jobs \
-        -p celobus-conformance-settings
+        -p celobus-conformance-settings -p celobus-conformance-atlas
       compare rust target/debug/hello
       FIXTURE=$SHOP compare rust-shop target/debug/shop
       FIXTURE=$NOTIFY compare rust-notify target/debug/notify
       FIXTURE=$JOBS compare rust-jobs target/debug/jobsdemo
       FIXTURE=$SETTINGS compare rust-settings target/debug/prefs
       FIXTURE=$SETTINGS_FORM compare rust-settings-form target/debug/prefs --form
+      FIXTURE=$ATLAS compare rust-atlas target/debug/atlas
       query rust-query '1 passed' cargo test -q -p celobus-sdk --lib the_conformance_query_is_the_shared_tree
       query rust-analytic '1 passed' cargo test -q -p celobus-sdk --lib an_analytic_read_names_its_engine
       query rust-view-query '1 passed' cargo test -q -p celobus-conformance-jobs the_conformance_view_query_is_the_shared_tree
@@ -115,6 +125,8 @@ for lang in "${LANGS[@]}"; do
         (cd sdk/conformance/settings/ts && npm ci --silent && npm run --silent build) >/dev/null
         FIXTURE=$SETTINGS compare ts-settings node sdk/conformance/settings/ts/dist/main.js
         FIXTURE=$SETTINGS_FORM compare ts-settings-form node sdk/conformance/settings/ts/dist/main.js --form
+        (cd sdk/conformance/atlas/ts && npm ci --silent && npm run --silent build) >/dev/null
+        FIXTURE=$ATLAS compare ts-atlas node sdk/conformance/atlas/ts/dist/main.js
         query ts-query 'pass 1$' node --test --test-name-pattern "the conformance query is the shared tree" sdk/node/test/query.test.mjs
         query ts-analytic 'pass 1$' node --test --test-name-pattern "the conformance query reads the analytic engine" sdk/node/test/query.test.mjs
         query ts-view-query 'pass 1$' node --test --test-name-pattern "the conformance view query is the shared tree" sdk/node/test/views.test.mjs
@@ -141,6 +153,8 @@ for lang in "${LANGS[@]}"; do
         dotnet build -c Release --nologo -v q sdk/conformance/settings/csharp >/dev/null
         FIXTURE=$SETTINGS compare csharp-settings dotnet sdk/conformance/settings/csharp/bin/Release/net10.0/Prefs.dll
         FIXTURE=$SETTINGS_FORM compare csharp-settings-form dotnet sdk/conformance/settings/csharp/bin/Release/net10.0/Prefs.dll --form
+        dotnet build -c Release --nologo -v q sdk/conformance/atlas/csharp >/dev/null
+        FIXTURE=$ATLAS compare csharp-atlas dotnet sdk/conformance/atlas/csharp/bin/Release/net10.0/Atlas.dll
         query csharp-query 'Passed: +1,' dotnet test --nologo -v q sdk/dotnet/Celobus.Sdk.Tests \
           --filter 'FullyQualifiedName~QueryLinqTests.TheConformanceQueryIsTheSharedTree&FullyQualifiedName!~Analytic'
         query csharp-analytic 'Passed: +1,' dotnet test --nologo -v q sdk/dotnet/Celobus.Sdk.Tests \

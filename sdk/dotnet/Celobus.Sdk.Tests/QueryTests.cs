@@ -47,7 +47,7 @@ public class QueryTests
     [Fact]
     public async Task QueryReadsADependencysEntity()
     {
-        var cell = new FakeSyscalls(call => call.CallCase switch
+        var platform = new FakeSyscalls(call => call.CallCase switch
         {
             Syscall.CallOneofCase.DbGet => Rows(Customer(Ann, "Ann", "ann@example.com")),
             Syscall.CallOneofCase.DbFind when call.DbFind.All => Rows(Customer(Ann, "Ann", null), Customer(Ann, "Bob", null)),
@@ -58,7 +58,7 @@ public class QueryTests
             Syscall.CallOneofCase.DbCount => new SyscallResult { DbCount = new DbCountResult { Count = 4 } },
             _ => new SyscallResult { Error = "invalid: no" },
         });
-        var customers = Context(cell).Query<Deps.Customers.Customer>();
+        var customers = Context(platform).Query<Deps.Customers.Customer>();
 
         var ann = await customers.Get(new Id<Deps.Customers.Customer>(Ann), withDeleted: true);
         Assert.Equal(("Ann", "ann@example.com", 3L), (ann.Value.Name, ann.Value.Email, ann.Version));
@@ -79,48 +79,48 @@ public class QueryTests
         Assert.Equal("Ann", (await customers.Find().First())!.Value.Name);
 
         // every call names the provider and its entity
-        Assert.All(cell.Calls, c => Assert.Equal(("customers", "customer"), c.CallCase switch
+        Assert.All(platform.Calls, c => Assert.Equal(("customers", "customer"), c.CallCase switch
         {
             Syscall.CallOneofCase.DbGet => (c.DbGet.Dependency, c.DbGet.Entity),
             Syscall.CallOneofCase.DbFind => (c.DbFind.Dependency, c.DbFind.Entity),
             Syscall.CallOneofCase.DbCount => (c.DbCount.Dependency, c.DbCount.Entity),
             _ => ("?", "?"),
         }));
-        var get = cell.Calls[0].DbGet;
+        var get = platform.Calls[0].DbGet;
         Assert.Equal((77UL, 0UL, Ann, true), (get.RequestId, get.Tx, get.Id, get.WithDeleted));
-        var find = cell.Calls[1].DbFind;
+        var find = platform.Calls[1].DbFind;
         Assert.Equal((5U, "p1", true, false), (find.Limit, find.PageToken, find.WithDeleted, find.All));
         Assert.Equal([("name", true), ("created_at", false)], find.Order.Select(o => (o.Field, o.Desc)).ToArray());
         Assert.Equal(("name", "Ann"), (find.Filter.Or.Items[0].Condition.Field, find.Filter.Or.Items[0].Condition.Values[0].StringValue));
         Assert.Equal(("email", DbCondition.Types.Op.IsNotNull), (find.Filter.Or.Items[1].Condition.Field, find.Filter.Or.Items[1].Condition.Op));
-        Assert.True(cell.Calls[2].DbFind.All);
-        Assert.Equal(("name", DbCondition.Types.Op.Ne), (cell.Calls[3].DbCount.Filter.Condition.Field, cell.Calls[3].DbCount.Filter.Condition.Op));
-        Assert.Equal(1U, cell.Calls[4].DbFind.Limit);
+        Assert.True(platform.Calls[2].DbFind.All);
+        Assert.Equal(("name", DbCondition.Types.Op.Ne), (platform.Calls[3].DbCount.Filter.Condition.Field, platform.Calls[3].DbCount.Filter.Condition.Op));
+        Assert.Equal(1U, platform.Calls[4].DbFind.Limit);
     }
 
     [Fact]
     public async Task QueryInATransactionCarriesItsIdAndOwnReadsSendNoDependency()
     {
-        var cell = new FakeSyscalls(call => call.CallCase switch
+        var platform = new FakeSyscalls(call => call.CallCase switch
         {
             Syscall.CallOneofCase.TxBegin => new SyscallResult { TxBegun = new TxBegun { Tx = 9 } },
             Syscall.CallOneofCase.DbCount => new SyscallResult { DbCount = new DbCountResult { Count = 1 } },
             _ => new SyscallResult { Ok = new Empty() },
         });
-        await Context(cell).Transaction(async tx =>
+        await Context(platform).Transaction(async tx =>
         {
             await tx.Query<Deps.Customers.Customer>().Count();
             await tx.Db<Memo>().Count();
         });
-        Assert.Equal((9UL, "customers"), (cell.Calls[1].DbCount.Tx, cell.Calls[1].DbCount.Dependency));
-        Assert.Equal((9UL, "", "memo"), (cell.Calls[2].DbCount.Tx, cell.Calls[2].DbCount.Dependency, cell.Calls[2].DbCount.Entity));
+        Assert.Equal((9UL, "customers"), (platform.Calls[1].DbCount.Tx, platform.Calls[1].DbCount.Dependency));
+        Assert.Equal((9UL, "", "memo"), (platform.Calls[2].DbCount.Tx, platform.Calls[2].DbCount.Dependency, platform.Calls[2].DbCount.Entity));
     }
 
     [Fact]
     public async Task QueryRefusalsAreMappedAsTheDbOnes()
     {
-        var cell = new FakeSyscalls(_ => new SyscallResult { Error = "permission_denied: the plugin does not read customers.customer" });
-        var denied = await Assert.ThrowsAsync<PluginError>(() => Context(cell).Query<Deps.Customers.Customer>().Count());
+        var platform = new FakeSyscalls(_ => new SyscallResult { Error = "permission_denied: the plugin does not read customers.customer" });
+        var denied = await Assert.ThrowsAsync<PluginError>(() => Context(platform).Query<Deps.Customers.Customer>().Count());
         Assert.Equal((403, "permission_denied"), (denied.Status, denied.Code));
     }
 
@@ -140,7 +140,7 @@ public class QueryTests
     [Fact]
     public async Task SqlSendsTheQueryAndItsParamsAsAJsonArray()
     {
-        var cell = new FakeSyscalls(call => call.CallCase switch
+        var platform = new FakeSyscalls(call => call.CallCase switch
         {
             Syscall.CallOneofCase.TxBegin => new SyscallResult { TxBegun = new TxBegun { Tx = 4 } },
             Syscall.CallOneofCase.Sql => Rows(
@@ -148,7 +148,7 @@ public class QueryTests
                 ByteString.CopyFromUtf8("""{"owner_id":"u2","notes":2}""")),
             _ => new SyscallResult { Ok = new Empty() },
         });
-        var ctx = Context(cell);
+        var ctx = Context(platform);
         // typed: each row read by column name
         var rows = await ctx.Sql<Tally>(ByOwner, 2L);
         Assert.Equal([("u1", 3L), ("u2", 2L)], rows.Select(r => (r.OwnerId.Value, r.Notes)));
@@ -159,32 +159,32 @@ public class QueryTests
         var everyone = await ctx.Transaction(tx => tx.Sql<Tally>(ByOwner, 1L));
         Assert.Equal(2, everyone.Count);
 
-        var sent = cell.Calls[0].Sql;
+        var sent = platform.Calls[0].Sql;
         Assert.Equal((77UL, 0UL, ByOwner, false), (sent.RequestId, sent.Tx, sent.Query, sent.Unsafe));
         Assert.Equal("""["2"]""", sent.Params.ToStringUtf8());
-        Assert.Equal("[]", cell.Calls[1].Sql.Params.ToStringUtf8());
-        Assert.Equal(Syscall.CallOneofCase.TxBegin, cell.Calls[2].CallCase);
-        var inTx = cell.Calls[3].Sql;
+        Assert.Equal("[]", platform.Calls[1].Sql.Params.ToStringUtf8());
+        Assert.Equal(Syscall.CallOneofCase.TxBegin, platform.Calls[2].CallCase);
+        var inTx = platform.Calls[3].Sql;
         Assert.Equal((4UL, ByOwner, """["1"]"""), (inTx.Tx, inTx.Query, inTx.Params.ToStringUtf8()));
     }
 
     [Fact]
     public async Task SqlBindsEveryValueInOrderAsJson()
     {
-        var cell = new FakeSyscalls(_ => Rows());
-        await Context(cell).Sql("select $1, $2, $3, $4, $5, $6, $7", "a", 1, 2L, true, null,
+        var platform = new FakeSyscalls(_ => Rows());
+        await Context(platform).Sql("select $1, $2, $3, $4, $5, $6, $7", "a", 1, 2L, true, null,
             new Id<Platform.User>("u1"), new DateTimeOffset(2026, 11, 12, 10, 0, 0, TimeSpan.Zero));
-        Assert.Equal("""["a",1,"2",true,null,"u1","2026-11-12T10:00:00Z"]""", cell.Calls[0].Sql.Params.ToStringUtf8());
+        Assert.Equal("""["a",1,"2",true,null,"u1","2026-11-12T10:00:00Z"]""", platform.Calls[0].Sql.Params.ToStringUtf8());
     }
 
     [Fact]
     public async Task UnsafeSqlSendsUnsafeAndAnswersTheReturningRows()
     {
-        var cell = new FakeSyscalls(_ => Rows(ByteString.CopyFromUtf8("""{"owner_id":"u1","notes":1}""")));
-        var gone = await Context(cell).UnsafeSql<Tally>(
+        var platform = new FakeSyscalls(_ => Rows(ByteString.CopyFromUtf8("""{"owner_id":"u1","notes":1}""")));
+        var gone = await Context(platform).UnsafeSql<Tally>(
             "delete from tests_memo where owner_id = $1 returning owner_id, 1 as notes", "u1");
         Assert.Equal(("u1", 1L), (gone[0].OwnerId.Value, gone[0].Notes));
-        var sent = cell.Calls[0].Sql;
+        var sent = platform.Calls[0].Sql;
         Assert.Equal((77UL, 0UL, true, """["u1"]"""), (sent.RequestId, sent.Tx, sent.Unsafe, sent.Params.ToStringUtf8()));
         Assert.StartsWith("delete from tests_memo", sent.Query);
     }
@@ -192,8 +192,8 @@ public class QueryTests
     [Fact]
     public async Task SqlRefusalsAreMappedAsTheDbOnes()
     {
-        var cell = new FakeSyscalls(_ => new SyscallResult { Error = "query_rows_limit: more than 1000 rows" });
-        var limit = await Assert.ThrowsAsync<PluginError>(() => Context(cell).Sql("select * from tests_memo"));
+        var platform = new FakeSyscalls(_ => new SyscallResult { Error = "query_rows_limit: more than 1000 rows" });
+        var limit = await Assert.ThrowsAsync<PluginError>(() => Context(platform).Sql("select * from tests_memo"));
         Assert.Equal((422, "query_rows_limit"), (limit.Status, limit.Code));
 
         var invalid = new FakeSyscalls(_ => new SyscallResult { Error = "invalid: the query: syntax error at or near \"selec\"" });

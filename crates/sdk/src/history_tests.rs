@@ -187,7 +187,7 @@ fn platform() -> (Ctx, Seen) {
     ctx_with(move |call| match call {
         syscall::Call::Query(_) => Ok(syscall_result::Result::DbRows(pb::DbRows {
             rows: vec![bytes::Bytes::from(
-                r#"{"id":"0190f3c2-0000-7000-8000-000000000101","status":"open","validFrom":"2026-11-01T10:00:00Z","validTo":null,"change":"insert","changedBy":"0190f3c2-0000-7000-8000-0000000000a1","changedByKind":"person","changedByPlugin":"helpdesk"}"#,
+                r#"{"id":"0190f3c2-0000-7000-8000-000000000101","status":"open","validFrom":"2026-11-01T10:00:00Z","validTo":null,"change":"insert","changedBy":"0190f3c2-0000-7000-8000-0000000000a1","changedByKind":"person","changedByPlugin":"helpdesk","viaUserId":"0190f3c2-0000-7000-8000-0000000000b2"}"#,
             )],
             ..Default::default()
         })),
@@ -215,6 +215,11 @@ async fn a_history_read_names_the_history_and_answers_its_rows() {
     );
     assert!(r.valid_to.is_none() && r.day.is_none());
     assert_eq!(r.changed_by_plugin.as_deref(), Some("helpdesk"));
+    // made through an agent's delegated run: the agent's account
+    assert_eq!(
+        r.via.as_ref().map(|v| v.to_string()).as_deref(),
+        Some("0190f3c2-0000-7000-8000-0000000000b2")
+    );
     assert_eq!(r.get(Ticket::status).unwrap(), Some(TicketStatus::Open));
     assert_eq!(r.get(Ticket::assignee).unwrap(), None);
     let calls = seen.lock().unwrap().clone();

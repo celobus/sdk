@@ -5,7 +5,7 @@ use std::io::Write as _;
 use std::time::Duration;
 
 use crate::descriptor::*;
-use crate::endpoint::Endpoint;
+use crate::endpoint::{Auth, Endpoint, Raw};
 use crate::identity::{Agent, Capability, Role, Scope};
 use crate::message::{Message, Registry};
 
@@ -64,6 +64,8 @@ pub struct Plugin {
     permissions: Vec<String>,
     agents: Vec<Agent>,
     connections: Vec<crate::identity::Connection>,
+    uses_connections: Vec<String>,
+    workspace_operations: Vec<String>,
     dependencies: Vec<(String, Vec<String>)>,
     /// what the plugin reads of its dependencies' exported entities, by provider
     reads: Vec<(String, Vec<crate::sql::Read>)>,
@@ -82,6 +84,8 @@ pub struct Plugin {
         Result<celobus_descriptor::view::View, String>,
     )>,
     pub(crate) endpoints: Vec<Endpoint>,
+    /// the raw endpoints, written after the typed ones
+    pub(crate) raws: Vec<Raw>,
     topics: Vec<crate::ui::TopicDecl>,
     ui: Option<crate::ui::doc::Ui>,
     /// the run-change hook (`on_run_change`)
@@ -134,6 +138,8 @@ impl Plugin {
             permissions: Vec::new(),
             agents: Vec::new(),
             connections: Vec::new(),
+            uses_connections: Vec::new(),
+            workspace_operations: Vec::new(),
             dependencies: Vec::new(),
             reads: Vec::new(),
             notifications: Vec::new(),
@@ -143,6 +149,7 @@ impl Plugin {
             messages: Vec::new(),
             views: Vec::new(),
             endpoints: Vec::new(),
+            raws: Vec::new(),
             topics: Vec::new(),
             ui: None,
             on_run_change: None,
@@ -216,6 +223,25 @@ impl Plugin {
     /// model"))`. Installing the plugin creates it, not set up, in the workspace.
     pub fn connection(mut self, connection: crate::identity::Connection) -> Self {
         self.connections.push(connection);
+        self
+    }
+
+    /// An `api` connection of a dependency the plugin's code reads with `ctx.connection("<dependency>.<name>")`
+    /// (`.uses_connection("jira.cloud")`); its own connections it reads without an entry. Whoever installs the
+    /// plugin sees the list.
+    pub fn uses_connection(mut self, connection: impl Into<String>) -> Self {
+        self.uses_connections.push(connection.into());
+        self
+    }
+
+    /// A workspace operation the plugin's code does as its callers with `ctx.workspace()`
+    /// (`.workspace_operation("groups_add_member")`): an operation on the workspace's members, invitations, groups or access
+    /// (`invitations_create`, `invitations_revoke`, `groups_create`, `groups_rename`, `groups_delete`,
+    /// `groups_add_member`, `groups_remove_member`, `access_grant`, `access_revoke`, …), each once
+    /// (`E_WORKSPACE_OPERATION_UNKNOWN` otherwise). One the plugin does not declare is refused (403 `forbidden`).
+    /// Whoever installs the plugin sees the list ("does as its callers: invite people, change groups, grant roles").
+    pub fn workspace_operation(mut self, operation: impl Into<String>) -> Self {
+        self.workspace_operations.push(operation.into());
         self
     }
 
@@ -424,6 +450,14 @@ impl Plugin {
 
     pub fn endpoint(mut self, endpoint: Endpoint) -> Self {
         self.endpoints.push(endpoint);
+        self
+    }
+
+    /// A raw endpoint: an HTTP handler that takes the request as it came and answers an HTTP response
+    /// (`Raw::new("PaymentHook", payment_hook).auth(Auth::Public).methods([Method::Post])`). The descriptor lists the
+    /// raw endpoints after the typed ones.
+    pub fn raw(mut self, raw: Raw) -> Self {
+        self.raws.push(raw);
         self
     }
 
@@ -932,6 +966,28 @@ impl Plugin {
                     "the timeout is 1 ms to 600 s".into(),
                 );
             }
+            if e.auth == Auth::Public {
+                public_access(
+                    &mut errors,
+                    &path,
+                    name,
+                    !e.roles.is_empty(),
+                    e.scopes.is_some(),
+                );
+                let mut seen_messages = Vec::new();
+                if holds_file(&messages, e.input, &mut seen_messages) {
+                    err(
+                        &mut errors,
+                        "E_ENDPOINT_PUBLIC_FILES",
+                        format!("{path}.input"),
+                        format!(
+                            "the public endpoint `{name}` takes files in {}; anyone could upload them: take a file \
+                             from signed-in callers only, or a raw endpoint's body",
+                            e.input
+                        ),
+                    );
+                }
+            }
             endpoints.push(EndpointDecl {
                 name: name.to_string(),
                 input: e.input.to_string(),
@@ -945,6 +1001,105 @@ impl Plugin {
                 read_only: e.ui && e.read_only,
                 ui: e.ui,
                 invalidates: e.invalidates.iter().map(|i| i.json()).collect(),
+                raw: false,
+                methods: vec![],
+            });
+        }
+        // the raw endpoints, after the typed ones (their names share one namespace)
+        for (i, r) in self.raws.iter().enumerate() {
+            let path = format!("raw[{i}]");
+            if !pascal_ok(&r.name) {
+                err(
+                    &mut errors,
+                    "E_ENDPOINT_NAME",
+                    path.clone(),
+                    format!(
+                        "{:?} is not an endpoint name: PascalCase, such as PaymentHook",
+                        r.name
+                    ),
+                );
+            } else if !seen.insert(r.name.as_str()) {
+                err(
+                    &mut errors,
+                    "E_ENDPOINT_DUP",
+                    path.clone(),
+                    format!("endpoint `{}` is declared twice", r.name),
+                );
+            }
+            for role in &r.roles {
+                if !(role.is_workspace() || declared_roles.contains(role.name())) {
+                    err(
+                        &mut errors,
+                        "E_ENDPOINT_ROLE_UNKNOWN",
+                        format!("{path}.roles"),
+                        format!(
+                            "role `{}` is neither declared by the plugin nor workspace.*",
+                            role.name()
+                        ),
+                    );
+                }
+            }
+            let scopes = r.scope_names();
+            for scope in &scopes {
+                if !known_scopes.contains(scope) {
+                    err(
+                        &mut errors,
+                        "E_ENDPOINT_SCOPE_UNKNOWN",
+                        format!("{path}.scopes"),
+                        format!("scope `{scope}` is not declared"),
+                    );
+                }
+            }
+            if r.timeout < Duration::from_millis(1) || r.timeout > MAX_TIMEOUT {
+                err(
+                    &mut errors,
+                    "E_ENDPOINT_TIMEOUT_RANGE",
+                    format!("{path}.timeout"),
+                    "the timeout is 1 ms to 600 s".into(),
+                );
+            }
+            if r.auth == Auth::Public {
+                public_access(
+                    &mut errors,
+                    &path,
+                    &r.name,
+                    !r.roles.is_empty(),
+                    r.scopes.is_some(),
+                );
+            }
+            if r.methods.as_ref().is_some_and(Vec::is_empty) {
+                err(
+                    &mut errors,
+                    "E_ENDPOINT_RAW_SHAPE",
+                    format!("{path}.methods"),
+                    format!(
+                        "the raw endpoint `{}` takes no method: name at least one of GET, HEAD, POST, PUT, PATCH, \
+                         DELETE, OPTIONS (or leave the default, POST)",
+                        r.name
+                    ),
+                );
+            }
+            let methods = r.method_list();
+            endpoints.push(EndpointDecl {
+                name: r.name.clone(),
+                input: String::new(),
+                output: String::new(),
+                description: r.description.clone(),
+                auth: r.auth.as_str().to_string(),
+                roles: r.roles.iter().map(|r| r.name().to_string()).collect(),
+                scopes: scopes.iter().map(|s| s.to_string()).collect(),
+                idempotency: crate::endpoint::Idempotency::Off.as_str().to_string(),
+                timeout_ms: r.timeout.as_millis() as u64,
+                read_only: false,
+                ui: false,
+                invalidates: vec![],
+                raw: true,
+                // the default, POST alone, is written as no list
+                methods: if methods == [crate::endpoint::Method::Post] {
+                    vec![]
+                } else {
+                    methods.iter().map(|m| m.as_str().to_string()).collect()
+                },
             });
         }
 
@@ -1196,6 +1351,7 @@ impl Plugin {
         }
         let mut d = Descriptor {
             schema: 1,
+            contract: celobus_descriptor::CONTRACT,
             id: self.id.clone(),
             version: self.version.clone(),
             title: self.title.clone().unwrap_or_else(|| humanize(&self.id)),
@@ -1242,10 +1398,13 @@ impl Plugin {
                     name: a.name.clone(),
                     roles: a.roles.clone(),
                     workspace: a.workspace.clone(),
-                    delegates: a.delegates.clone(),
                     connection: a.connection.clone(),
                     ssh_key: a.ssh_key,
                     admin: a.admin,
+                    callers: a.callers.clone(),
+                    modes: a.modes.iter().map(|m| m.name().to_string()).collect(),
+                    scopes: a.scopes.clone(),
+                    call_scopes: a.call_scopes.clone(),
                     title: a.title.clone(),
                     description: a.description.clone(),
                     icon: a.icon.clone(),
@@ -1265,8 +1424,17 @@ impl Plugin {
                     kind: c.kind.name().into(),
                     title: c.title.clone(),
                     description: c.description.clone(),
+                    base_url: c.base_url.clone(),
+                    oauth: c.oauth.as_ref().map(|o| OAuthDecl {
+                        grant: o.grant.into(),
+                        scopes: o.scopes.clone(),
+                        audience: o.audience.clone(),
+                    }),
+                    roles: c.roles.clone(),
                 })
                 .collect(),
+            uses_connections: self.uses_connections.clone(),
+            workspace_operations: self.workspace_operations.clone(),
             dependencies,
             enums,
             messages,
@@ -1331,9 +1499,18 @@ impl Plugin {
                 }
             }
         }
-        // the jobs', the views' and the lake's rules are the package's own (E_JOB_*, E_VIEW_*, E_LAKE_*, E_HISTORY_*):
-        // the same check runs at build and at install
+        // the jobs', the views' and the lake's rules are the package's own (E_JOB_*, E_VIEW_*, E_LAKE_*, E_HISTORY_*),
+        // and so are the role lists of connections and agents (E_CONNECTION_ROLES, E_AGENT_CALLERS) and an agent's
+        // scopes (E_AGENT_SCOPES, E_AGENT_CALL_SCOPES): the same check runs at build and at install
+        let role_lists = d.agents.iter().any(|a| {
+            !a.callers.is_empty()
+                || !a.modes.is_empty()
+                || !a.scopes.is_empty()
+                || !a.call_scopes.is_empty()
+        }) || d.connections.iter().any(|c| !c.roles.is_empty())
+            || !d.workspace_operations.is_empty();
         if (!d.jobs.is_empty()
+            || role_lists
             || !d.views.is_empty()
             || !d.lake_tables.is_empty()
             || !d.lake_models.is_empty()
@@ -1356,6 +1533,15 @@ impl Plugin {
                         || e.code.starts_with("E_LOAD_")
                         || e.code.starts_with("E_SETTINGS_")
                         || e.code == "E_FIELD_VALIDATOR_SCOPE"
+                        || e.code == "E_AGENT_CALLERS"
+                        || e.code == "E_AGENT_MODE_UNKNOWN"
+                        || e.code == "E_AGENT_SCOPES"
+                        || e.code == "E_AGENT_CALL_SCOPES"
+                        || e.code == "E_WORKSPACE_OPERATION_UNKNOWN"
+                        // a connection's list of roles; whether its kind takes roles is left to the check
+                        || (e.code == "E_CONNECTION_ROLES"
+                            && !e.message.starts_with("an api connection names")
+                            && !e.message.starts_with("only an api connection"))
                 })
                 .map(|e| {
                     let message = match e.help {
@@ -1460,6 +1646,53 @@ fn settings_section(
         on_change: s.on_change.is_some(),
         form,
     }
+}
+
+/// A public endpoint names no roles and no scopes: nobody's roles or token gate it.
+fn public_access(
+    errors: &mut Vec<DescribeError>,
+    path: &str,
+    name: &str,
+    roles: bool,
+    scopes: bool,
+) {
+    for (declared, what) in [(roles, "roles"), (scopes, "scopes")] {
+        if declared {
+            errors.push(DescribeError::new(
+                "E_ENDPOINT_PUBLIC_ACCESS",
+                format!("{path}.{what}"),
+                format!(
+                    "the public endpoint `{name}` names {what}; anyone may call it, so it takes none: drop them, or \
+                     make the endpoint `user`"
+                ),
+            ));
+        }
+    }
+}
+
+/// Whether the message `name` holds a file: a `file` field, or a message field with one at any depth.
+fn holds_file<'a>(messages: &'a [MessageDecl], name: &'a str, seen: &mut Vec<&'a str>) -> bool {
+    if seen.contains(&name) {
+        return false;
+    }
+    seen.push(name);
+    let Some(m) = messages.iter().find(|m| m.name == name) else {
+        return false;
+    };
+    m.fields.iter().any(|f| {
+        f.ty == "file"
+            || f.ty
+                .strip_prefix("message:")
+                .is_some_and(|inner| holds_file(messages, inner, seen))
+    })
+}
+
+/// `PlaceOrder`: an upper-case ASCII letter, then ASCII letters and digits, at most 64.
+fn pascal_ok(name: &str) -> bool {
+    let b = name.as_bytes();
+    (1..=64).contains(&b.len())
+        && b[0].is_ascii_uppercase()
+        && b.iter().all(|c| c.is_ascii_alphanumeric())
 }
 
 fn plugin_id_ok(id: &str) -> bool {

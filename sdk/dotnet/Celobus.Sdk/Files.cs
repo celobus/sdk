@@ -19,9 +19,15 @@ public sealed record FileDetails(File File, string Etag, DateTimeOffset CreatedA
 /// The plugin's files (<c>ctx.Files</c>): <see cref="Open"/> reads one as a <see cref="Stream"/>,
 /// <see cref="Create"/> writes a new one, <see cref="Head"/> tells what is known of one. A plugin reaches only its own
 /// files: those it was given (a request's or a job payload's <c>File</c> fields, a call's answer, a row it reads) and
-/// those it made; any other id is 404 <c>not_found</c>, a file collected since 410 <c>file_gone</c>. The platform is
-/// unreachable: 503 <c>unavailable</c>. There is no delete: a file goes when nothing holds it (remove it from the
-/// record).
+/// those it made. There is no delete: a file goes when nothing holds it (remove it from the record).
+/// <para>Errors: 404 <c>not_found</c> (not a file of this plugin), 410 <c>file_gone</c> (it was collected), 413
+/// <c>file_too_large</c>, 507 <c>quota_exceeded</c> (the workspace's storage is full: the next write fails with it),
+/// 409 <c>file_size_mismatch</c> (the bytes written are not the size declared), 409 <c>file_not_uploaded</c> (nothing
+/// was written), 409 <c>read_only</c> (<c>Create</c> in a read-only endpoint), 400 <c>bad_request</c> (an empty or
+/// invalid name), 503 <c>unavailable</c> (the store cannot be reached), 429 <c>too_many_unattached</c>
+/// (<c>Create</c> inside a request when the caller's pending or unattached files are at their cap), 507
+/// <c>too_much_unattached</c> (the workspace's unattached bytes are at a quarter of its quota). A <c>File</c> the
+/// plugin puts in a row, an answer, a call, a job or a run that it does not hold is 409 <c>file_unknown</c>.</para>
 /// </summary>
 public readonly struct Files
 {
@@ -66,7 +72,10 @@ public readonly struct Files
     public async Task<FileWriter> Create(string name, string contentType, long? size = null)
     {
         if (size is < 0) throw new ArgumentOutOfRangeException(nameof(size), "a size is 0 bytes or more");
-        var call = new V1.FilesCreate { Name = name ?? "", ContentType = contentType ?? "", RequestId = _ctx.Request.Id };
+        var call = new V1.FilesCreate
+        {
+            Name = name ?? "", ContentType = contentType ?? "", RequestId = _ctx.Request.Id, AsSystem = _ctx.System,
+        };
         if (size is { } n) call.Size = (ulong)n;
         var upload = (await _ctx.Syscall(new V1.Syscall { FilesCreate = call })).FilesUpload ?? throw Unexpected();
         return new FileWriter(_ctx, upload, size);
@@ -364,7 +373,7 @@ public sealed class FileWriter : Stream
     {
         if (_urls.TryGetValue(part, out var url) && DateTimeOffset.UtcNow + FileTransfer.Margin < _expires) return url;
         // the next page of URLs (or the same ones signed again), from this part on
-        var call = new V1.FilesParts { Id = _id, From = (uint)part, RequestId = _ctx.Request.Id };
+        var call = new V1.FilesParts { Id = _id, From = (uint)part, RequestId = _ctx.Request.Id, AsSystem = _ctx.System };
         _urls.Clear();
         Page((await _ctx.Syscall(new V1.Syscall { FilesParts = call })).FilesUpload ?? throw Files.Unexpected());
         return _urls.TryGetValue(part, out url) ? url : throw FileTransfer.Failed(_id, $"no URL for part {part}");
@@ -476,7 +485,7 @@ public sealed class FileWriter : Stream
             throw new PluginError(409, "file_size_mismatch", $"file {_id}: {_written} bytes written, {n} declared");
         // the last part (the only one, empty, for an empty file)
         if (_buffered > 0 || _next == 1) await PutPart(_ctx.Cancelled);
-        var call = new V1.FilesFinish { Id = _id, RequestId = _ctx.Request.Id };
+        var call = new V1.FilesFinish { Id = _id, RequestId = _ctx.Request.Id, AsSystem = _ctx.System };
         // every part's tag, or none: the platform then lists the parts itself
         if (_etags.All(t => !string.IsNullOrEmpty(t))) call.Etags.AddRange(_etags.Select(t => t!));
         var file = (await _ctx.Syscall(new V1.Syscall { FilesFinish = call })).File ?? throw Files.Unexpected();

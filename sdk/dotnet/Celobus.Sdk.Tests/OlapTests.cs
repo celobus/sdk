@@ -89,6 +89,15 @@ public class OlapTests
     }
 
     [Fact]
+    public async Task ASystemContextsRequestCarriesItsReason()
+    {
+        var ctx = LakeModelTests.CtxWith(_ => new SyscallResult { AnalyticsTicket = new AnalyticsTicket { Ticket = "t1" } }, out var platform);
+        await ctx.Analytics().Snapshot().Load<ShopMetric>().RequestAsync();
+        await ctx.AsSystem("payment webhook").Analytics().Snapshot().Load<ShopMetric>().RequestAsync();
+        Assert.Equal(["", "payment webhook"], platform.Calls.Select(c => c.AnalyticsLoad.AsSystem));
+    }
+
+    [Fact]
     public async Task ARequestAnswersATicketAndWaitFollowsItToItsEnd()
     {
         var asked = 0;

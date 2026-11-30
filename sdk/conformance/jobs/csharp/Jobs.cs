@@ -8,7 +8,7 @@ namespace Jobsdemo;
 
 public sealed class ProcessTaskJob : Job<ProcessTask>
 {
-    public override void Configure(JobOptions j) => j.Describe("Marks a task processed");
+    public override void Configure(JobOptions j) => j.Describe("Marks a task processed").Roles(JobsdemoPlugin.Member);
 
     public override async Done Run(Ctx ctx, ProcessTask p)
     {
@@ -21,7 +21,7 @@ public sealed class ProcessTaskJob : Job<ProcessTask>
 /// <summary>Reads the file line by line, never whole.</summary>
 public sealed class ImportFileJob : Job<ImportFile>
 {
-    public override void Configure(JobOptions j) => j.Describe("Imports a file line by line");
+    public override void Configure(JobOptions j) => j.Describe("Imports a file line by line").Roles(JobsdemoPlugin.Member);
 
     public override async Done Run(Ctx ctx, ImportFile p)
     {
@@ -35,7 +35,7 @@ public sealed class ImportFileJob : Job<ImportFile>
 
 public sealed class DailyReportJob : Job<DailyReport>
 {
-    public override void Configure(JobOptions j) => j.Describe("Writes the day's report");
+    public override void Configure(JobOptions j) => j.Describe("Writes the day's report").Roles(JobsdemoPlugin.Member).AsSystem();
 
     public override Done Run(Ctx ctx, DailyReport p)
     {
@@ -61,7 +61,7 @@ public sealed class HeartbeatJob : Job<Heartbeat>
 public sealed class FlakyJob : Job<Flaky>
 {
     public override void Configure(JobOptions j) =>
-        j.Describe("Fails its first attempt").Retry(Retry.Fixed(2, TimeSpan.FromSeconds(5)));
+        j.Describe("Fails its first attempt").Roles(Role.WorkspaceAdmin).Retry(Retry.Fixed(2, TimeSpan.FromSeconds(5)));
 
     public override Done Run(Ctx ctx, Flaky p)
     {
@@ -78,7 +78,7 @@ public sealed class FlakyJob : Job<Flaky>
 public sealed class DoomedJob : Job<Doomed>
 {
     public override void Configure(JobOptions j) =>
-        j.Describe("Fails for good").Retry(Retry.Exponential(3, TimeSpan.FromSeconds(10)));
+        j.Describe("Fails for good").Roles(Role.WorkspaceAdmin).Retry(Retry.Exponential(3, TimeSpan.FromSeconds(10)));
 
     public override Done Run(Ctx ctx, Doomed p)
     {
@@ -90,7 +90,7 @@ public sealed class DoomedJob : Job<Doomed>
 public sealed class SlowJob : Job<Slow>
 {
     public override void Configure(JobOptions j) =>
-        j.Describe("Works in steps until it is stopped").Timeout(TimeSpan.FromSeconds(10)).Concurrency(2);
+        j.Describe("Works in steps until it is stopped").Roles(Role.WorkspaceAdmin).Timeout(TimeSpan.FromSeconds(10)).Concurrency(2);
 
     public override async Done Run(Ctx ctx, Slow p)
     {

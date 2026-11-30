@@ -52,6 +52,10 @@ message Register {
   // how many runs of its jobs the process starts at once (its job pool); 0 = it runs no jobs. The platform never
   // hands it more runs at once than this, so a run's timeout starts when its handler starts.
   uint32 job_slots = 7;
+  // The SDK knows callers of kind DELEGATED (a person through an agent's delegated run). A process that does not
+  // say so is never sent such a call: an SDK from before it would take it for the person's own
+  // (`delegated_mode_unsupported`, 403).
+  bool delegated_mode = 8;
 }
 
 message Response {
@@ -63,8 +67,8 @@ message Response {
 
 message Syscall {
   uint64 id = 1;       // chosen by the plugin; echoed in SyscallResult
-  reserved 2, 3, 4, 6, 7, 8, 29, 38;  // removed
-  reserved "kv_get", "kv_set", "kv_delete", "authz_check", "sql_read";
+  reserved 2, 3, 4, 6, 7, 8, 29, 38, 60;  // removed
+  reserved "kv_get", "kv_set", "kv_delete", "authz_check", "sql_read", "agent_subjects";
   oneof call {
     Invoke invoke = 5;
     MembersList members_list = 9;
@@ -107,6 +111,10 @@ message Syscall {
     FilesFinish files_finish = 51;
     FilesOpen files_open = 52;
     FilesHead files_head = 53;
+    ConnectionGet connection = 54;
+    AccessWho access_who = 58;          // access introspection
+    AccessWhy access_why = 59;
+    WorkspaceCall workspace_call = 61;      // a workspace operation as the request's caller
   }
 }
 
@@ -501,6 +509,9 @@ message LakeWrite {
   repeated bytes rows = 6;   // this chunk's rows
   uint64 write = 7;          // 0: a new write; else the write this chunk continues
   bool last = 8;             // the last chunk: the write commits
+  // the reason of a system context (`ctx.as_system`); empty: the caller's. A handler of a public endpoint called
+  // without a token writes only from a system context (403 `forbidden` otherwise)
+  string as_system = 9;
 }
 // The answer to each chunk: the write's id, the rows it holds so far; with the last chunk, whether it was
 // committed, or skipped (an APPEND whose key the table has).
@@ -532,7 +543,7 @@ message LakeWritten {
 //  * A model over the plugin's entities or analytic views reads them as the plugin's system context, past their
 //    rules and (when it says so) their masks, recorded in the audit as any system read: `capability_missing` when
 //    the plugin's bypass of `read` does not cover every entity under it; `unavailable` while the workspace's analytic
-//    copy is not ready on the replica that runs it, its data is older than the workspace's limit, or it is older than
+//    copy is not ready yet where the refresh runs, its data is older than the workspace's limit, or it is older than
 //    the copy the table's rows of the same partitions (or of the whole table) were last computed from and cannot catch
 //    up (retry): a copy behind first waits for it to catch up with the database, up to 10 s. Its answer carries the
 //    copy's `as_of`.
@@ -550,6 +561,10 @@ message LakeRefresh {
   uint64 request_id = 1;
   string table = 2;          // the table's name in the plugin's descriptor (`stock`)
   DbFilter filter = 3;       // the partitions replaced; unset: the whole table
+  // the reason of a system context (`ctx.as_system`); empty: the caller's. A handler of a public endpoint called
+  // without a token refreshes only from a system context (403 `forbidden` otherwise); the audit of the model's reads
+  // carries the reason
+  string as_system = 4;
 }
 // The rows written, and the time (unix milliseconds) of the analytic copy's data a model over entities or views
 // read (0 for a model over lake tables). `stale_partitions`: after a refresh of partitions, how many partitions the
@@ -565,8 +580,8 @@ message LakeRefreshed {
 // An entity stored in OLAP (`storage` `olap` in the descriptor) is read only by the analytic engine; its rows are
 // what its load (the descriptor's `loads`: a query over lake tables and histories) gave when a snapshot last ran it.
 // Nothing else writes it, and between two snapshots that load it it does not change, whatever happens in the lake.
-// The call returns at once with a ticket; the snapshot is made later, in the background, and every replica of the
-// workspace adopts it (`AnalyticsLoadStatus` says when).
+// The call returns at once with a ticket; the snapshot is made later, in the background, and takes effect for the
+// whole workspace (`AnalyticsLoadStatus` says when).
 //  * `entities` names the plugin's own entities stored in OLAP (at least one, each with its load; `invalid`
 //    otherwise). A request that arrives while the plugin has one waiting is merged into it: the answer is that ticket,
 //    its entities widened. A request that arrives while a snapshot is being made waits for the next one. Requests of
@@ -590,6 +605,9 @@ message LakeRefreshed {
 message AnalyticsLoad {
   uint64 request_id = 1;
   repeated string entities = 2;   // the plugin's entities stored in OLAP (`store_metric`)
+  // the reason of a system context (`ctx.as_system`); empty: the caller's. A handler of a public endpoint called
+  // without a token asks for loads only from a system context (403 `forbidden` otherwise)
+  string as_system = 3;
 }
 
 // A ticket's state (`ticket.wait()`, `ticket.status()`): one the calling plugin was given (`not_found` otherwise).
@@ -881,12 +899,29 @@ message GroupsPage  { repeated Group groups = 1; string next_page_token = 2; }
 // Agent runs from a plugin's code. A plugin starts the runs of its own
 // agents (`agent` is a name it declares) and of the agents of the workspace's other plugins that the caller of the
 // request it handles reaches (`<plugin>.<name>`; never for a caller that is an agent's account: `forbidden`). It reads and acts on the runs of its own agents and on the runs
-// its code started; any other run answers `not_found`. Errors are `<code>: <message>` in SyscallResult.error:
-// `unknown_agent`, `not_found` (404), `run_ended` (409), `bad_request` (400), `forbidden` and the admission refusals
-// (403).
+// its code started; any other run answers `not_found`. Starting a run and writing to one (AgentRunSend) also need the
+// caller to hold one of the roles the agent's declaration lists in `callers` (AgentDecl.callers; an empty list lets
+// nobody in, owners and admins included: `missing_role` otherwise) and to carry every scope it lists in
+// `call_scopes` (AgentDecl.call_scopes; a person carries every scope: `missing_scope` otherwise). For a call made by
+// an agent's run the caller is that run's principal now (in service mode the agent's account, in delegated mode the
+// current speaker) with the run's scopes. Errors are `<code>: <message>` in SyscallResult.error: `unknown_agent`,
+// `not_found` (404), `run_ended` (409), `bad_request` (400), `forbidden`, `missing_role`, `missing_scope` and the
+// admission refusals (403).
+//
+// Who starts a run, and sends a message, is the context of `request_id`:
+// - a request of a signed-in caller: that caller, as above;
+// - a job's run enqueued by a member (it runs as them): that member, holding one of the agent's `callers`; only the
+//   plugin's own agents (another plugin's: `forbidden`);
+// - no caller — a scheduled job, a job that runs as the system, the run-change hook, the settings check, code with
+//   no request (`request_id` 0) — or `as_system` set: **the plugin itself**, for its own agents only (another
+//   plugin's: `forbidden`), with no `callers` check: what the agent may do is its declaration, reviewed at install.
+//   `started_by` is then the agent's own account and `started_by_plugin` the plugin.
+// A request or job run that has ended is refused (`cancelled`), never taken for the plugin.
 message AgentRunStart {
   // the agent: its name in the calling plugin (`assistant`), or `<plugin>.<name>` of an agent of another installed
-  // plugin, which the caller of the request (`request_id`) must reach as for `POST /sys/agent-runs` (`forbidden`)
+  // plugin, which the caller of the request (`request_id`) must reach as for `POST /sys/agent-runs` (`forbidden`);
+  // either way the caller holds one of the agent's `callers` (`missing_role`) and carries its `call_scopes`
+  // (`missing_scope`)
   string agent = 1;
   string input = 2;            // the task
   // What a start leaves out is what the agent's declaration says, then the platform's default.
@@ -894,13 +929,15 @@ message AgentRunStart {
   string model = 4;            // empty = unset
   optional bool session = 5;
   uint32 timeout_s = 6;        // 0 = unset
-  // the id of the Request this plugin is handling: its caller is who started the run (`started_by`). A start
-  // without a request in progress is refused (`forbidden`)
+  // the id of the Request or job run this plugin is handling: who starts the run (`started_by`), as above. 0: code
+  // with no request, which starts as the plugin itself
   uint64 request_id = 7;
   // The group the run joins: the id of a group this plugin's code founded, that is, of
-  // a run its code started without one. Empty: the run founds a new group. `unknown_group` (404) when the platform no
-  // longer remembers the group's first run or another plugin founded it, `agent_in_group` (409) when the agent has
-  // a live run in the group already, `group_full` (409) when the group has its eight live runs.
+  // a run its code started without one. Empty: the run founds a new group — but a run in service mode started while
+  // serving a call of a delegated run answers that run and joins its group, ending with it.
+  // `unknown_group` (404) when the platform no longer remembers the group's first run or another plugin founded it,
+  // `agent_in_group` (409) when the agent has a live run in the group already, `group_full` (409) when the group
+  // has its eight live runs.
   string group = 8;
   // Tell the person the run works for when it finishes; a failure always notifies.
   bool notify = 9;
@@ -915,6 +952,27 @@ message AgentRunStart {
   // Files the run is given (the plugin's own files: `file_unknown` otherwise). They are kept while the run lives, the
   // agent may read them, and its input lists each one; it downloads those it needs.
   repeated File files = 13;
+  // The member (a user id) the run works for (`AgentRun.on_behalf_of`). Empty: whoever starts it. In a request or a
+  // member's job run it is that caller or empty (`bad_request` otherwise). When the plugin itself starts the run it
+  // names an active person of the workspace who reaches the plugin (`bad_request` otherwise): that person is told of
+  // the run's end (`notify`), sees the run and its events with their own token and may stop it; empty: the run works
+  // for no one, and `notify` and `notify_link` are `bad_request`. In service mode it never changes what the agent
+  // may do: the agent works as its own account, with its own roles, whoever it works for; in delegated mode that
+  // person is the first speaker (see `mode`).
+  string on_behalf_of = 14;
+  // The reason of a system context (`ctx.as_system`): the plugin itself starts the run, whoever the caller of the
+  // request is. Empty: the context of `request_id`.
+  string as_system = 15;
+  // How the run acts: one of the modes the agent declares (`mode_not_declared`
+  // otherwise). Unset: service mode when the agent declares it, else delegated mode. A delegated run's first speaker
+  // is the person of the context: the caller of the request, the member of the job run, or `on_behalf_of`
+  // (`speaker_required` without one). A start made while serving a call of a delegated run acts for that run's
+  // speaker, in delegated mode when the agent declares it; an agent that declares only service mode runs as itself,
+  // and only when that person holds one of its `callers` (`speaker_not_allowed`). Either way the new run's scopes
+  // are the agent's narrowed by those of the run that started it.
+  AgentMode mode = 16;
+  reserved 17;   // removed
+  reserved "subjects";
 }
 message AgentRunGet { string run_id = 1; }
 // The events after `after` (a sequence number; 0 = from the first), oldest first, at most `limit` (0 = all the run
@@ -925,9 +983,25 @@ message AgentRunEvents { string run_id = 1; uint64 after = 2; uint32 limit = 3; 
 // narrows them to one agent: a name of its own, or `<plugin>.<name>`. limit: 0 = 50, at most 200. `group` narrows
 // them to the runs of one group (AgentRun.group).
 message AgentRunList { string agent = 1; uint32 limit = 2; string group = 3; }
-// A follow-up input of a run that has not ended, recorded as sent by the caller of the request in progress
-// (`request_id`, as in AgentRunStart), with files given to the run as AgentRunStart.files are.
-message AgentRunSend { string run_id = 1; string text = 2; uint64 request_id = 3; repeated File files = 4; }
+// A follow-up input of a run that has not ended, recorded as sent by whoever acts in the context of `request_id`
+// (as in AgentRunStart), with files given to the run as AgentRunStart.files are. A caller or member holds one of the
+// run's agent's `callers` (`missing_role` otherwise); the plugin itself (no caller, or `as_system`) sends only to the
+// runs of its own agents (`forbidden` otherwise), recorded as sent by the agent's account. Who may see the run is up
+// to the plugin's code. Into a delegated run, the input is a person's, and that person is the speaker of the turn
+// that serves it: the caller or member of `request_id` (`as_system` changes nothing here; in a call made by an
+// agent's delegated run, that run's speaker), else `on_behalf_of`; no person is `speaker_required`, a person who
+// holds none of the agent's `callers` is `speaker_not_allowed`. The turn that serves an input acts with the agent's
+// scopes narrowed by those of every input of the turn.
+message AgentRunSend {
+  string run_id = 1;
+  string text = 2;
+  uint64 request_id = 3;
+  repeated File files = 4;
+  string as_system = 5;   // the reason of a system context (`ctx.as_system`): sent as the plugin itself
+  // Delegated mode, from code with no caller (a job, or no request): the person (a user id) who wrote the input.
+  // With a caller it is empty or that caller (`bad_request` otherwise).
+  string on_behalf_of = 6;
+}
 message AgentRunCancel { string run_id = 1; }   // stop now
 message AgentRunClose { string run_id = 1; }    // end a session after its turn
 
@@ -943,12 +1017,14 @@ message AgentRun {
   string input = 8;
   string result = 9;                // of the last finished turn; empty: none yet
   AgentRunError error = 10;         // unset unless the run failed or timed out
-  AgentRunActor started_by = 11;    // the caller of the request the run was started in, or of the HTTP call
+  // the caller of the request (or the member of the job run) the run was started in, or of the HTTP call; the
+  // agent's own account when the plugin itself started it (`started_by_plugin` names the plugin)
+  AgentRunActor started_by = 11;
   string started_by_plugin = 12;    // the plugin whose code started it; empty: started over HTTP
   int64 created_at = 13;            // unix milliseconds, like the two below
   int64 updated_at = 14;
   int64 deadline_at = 15;
-  uint32 turn = 16;
+  uint32 turn = 16;                 // the turn being served
   uint64 last_seq = 17;             // the sequence number of its last event
   string pod = 18;                  // where the run executes, as last reported; for diagnostics
   // The group the run belongs to: the id of the group's first run (its own id for a run that founded one). The
@@ -956,8 +1032,24 @@ message AgentRun {
   string group = 19;
   string parent = 20;               // the agent run that started this one; empty: a person or a plugin's code did
   string parent_agent = 21;         // that run's agent, `<plugin>.<name>`; empty with `parent`
-  AgentRunActor on_behalf_of = 22;  // the person at the root: who started the run, or the run that started it
+  // the person at the root: who started the run, the member a start named (AgentRunStart.on_behalf_of), or whom the
+  // run that started it works for; the agent's own account for a run the plugin itself started for no one
+  AgentRunActor on_behalf_of = 22;
+  AgentMode mode = 23;                     // how the run acts: service or delegated
+  reserved 24;                             // removed
+  reserved "subjects";
+  // the agents of the chain of hand-offs that started the run, `<plugin>.<name>`, in delegation order: the agent
+  // started first, then each agent it handed off to, the run's own agent last (only it: a run a person or a plugin's
+  // code started)
+  repeated string chain = 25;
+  // delegated mode: the person the current turn acts for, who wrote the inputs it serves; unset in service mode
+  AgentRunActor speaker = 26;
 }
+// How a run acts. Its agent's scopes narrow what it may do in both modes. SERVICE: as the agent's own account, with
+// its declared roles, whoever asked (the default). DELEGATED: for the person who wrote the inputs each turn serves
+// (the speaker, AgentRun.speaker): every call is that person's, with all their roles, checked on every call; what it
+// writes is the person's, made via the agent.
+enum AgentMode { AGENT_MODE_UNSPECIFIED = 0; AGENT_MODE_SERVICE = 1; AGENT_MODE_DELEGATED = 2; }
 message AgentRunError { string code = 1; string message = 2; }
 message AgentRunActor { string user_id = 1; string display_name = 2; }
 // One event of a run. `json` is the whole event as the HTTP route returns it (a JSON object: `seq`, `at`, `type`
@@ -978,9 +1070,32 @@ message AgentRunsPage { repeated AgentRun runs = 1; }
 message AgentRunInput { uint64 seq = 1; }   // the sequence number of the input a send recorded
 
 // The agents of the workspace's installed plugins that the caller of the request in progress (`request_id`) may
-// start a run of: those of the plugins they reach, the calling plugin's own among them. Refused (`forbidden`) without
-// a request of a signed-in caller.
+// start a run of: those of the plugins they reach, the calling plugin's own among them, whose `callers` name a role
+// they hold and whose `call_scopes` they carry (for a call of an agent's run: the run's principal now and its
+// scopes). Refused (`forbidden`) without a request of a signed-in caller.
 message AgentsAvailable { uint64 request_id = 1; }
+
+// A workspace operation, done as the caller of the request
+// `request_id` — never as the plugin: their workspace permissions apply, and the audit log names them, the plugin and,
+// from an agent's run, the chain of agents it came through ("via"). `operation` is the name of a workspace operation
+// (`invitations_create`, `groups_create`, `groups_add_member`, `access_grant`, …) that the plugin declares in its
+// `workspace_operations` (`forbidden` otherwise); `input_json` its input, a JSON object (the path placeholders and the
+// body's fields). Without a caller (a job, the system context, no request): `forbidden`. In a delegated call the
+// operation is the speaker's, by their base role and permissions; the agent's own permissions add nothing.
+// `idempotency_key`: a repeated key answers
+// the first result for 24 hours (empty: the request and the call's ordinal in it). Errors: the operation's own
+// (`status` and `body_json` as the workspace API answers them), `unavailable` (the outcome is unknown: call again
+// with the same key).
+message WorkspaceCall {
+  string operation = 1;
+  string input_json = 2;
+  string idempotency_key = 3;
+  uint64 request_id = 4;
+}
+message WorkspaceCallResult {
+  uint32 status = 1;        // the HTTP status of the operation (2xx: done)
+  string body_json = 2;     // its answer, a JSON value
+}
 // An agent as its installed package describes it.
 message AvailableAgent {
   string agent = 1;            // `<plugin>.<name>`: what AgentRunStart.agent takes
@@ -1009,7 +1124,11 @@ message AvailableAgents { repeated AvailableAgent agents = 1; }
 // `not_found` (404: not a file of this plugin), `file_gone` (410: the file was collected), `file_too_large` (413),
 // `quota_exceeded` (507: the workspace's storage is full), `file_size_mismatch` (409: the bytes written are not the
 // size declared), `file_not_uploaded` (409: nothing was written), `read_only` (409: FilesCreate in a read-only
-// endpoint), `bad_request` (400: an empty or invalid name), `unavailable` (503: the object store cannot be reached).
+// endpoint), `bad_request` (400: an empty or invalid name), `unavailable` (503: the object store cannot be reached),
+// `too_many_unattached` (429: FilesCreate inside a request when the caller's pending or unattached files are at their
+// cap), `too_much_unattached` (507: FilesCreate or a later part when the workspace's unattached bytes are at a quarter
+// of its quota). A File the plugin puts in a row, an answer, a call, a job or a run that it does not hold is
+// `file_unknown` (409).
 
 // A file as plugins see it: in JSON `{"id", "name", "type", "size"}`. `name` and `type` are what the uploader
 // declared (the type is `application/octet-stream` when the bytes do not match a declared image, audio, video or PDF
@@ -1041,6 +1160,10 @@ message FilesCreate {
   string content_type = 2;       // empty: application/octet-stream
   optional uint64 size = 3;      // the size when known: reserved at once (else part by part)
   uint64 request_id = 4;
+  // the reason of a system context (`ctx.as_system`); empty: the caller's. A handler of a public endpoint called
+  // without a token makes files only from a system context (403 `forbidden` otherwise); such a file is the
+  // plugin's own, made for no caller
+  string as_system = 5;
 }
 // Where to write the parts of a file being written: `parts` parts of `part_size` bytes (the last one the remainder),
 // numbered from 1. `urls` are the signed PUT URLs of the parts `first`, `first + 1`, …; each takes exactly its part's
@@ -1059,12 +1182,14 @@ message FilesParts {
   string id = 1;
   uint32 from = 2;
   uint64 request_id = 3;
+  string as_system = 4;          // as FilesCreate's: the context the file is written in
 }
 // Ends writing: the parts' ETags in part order (empty: the platform lists them itself). Answered with the File.
 message FilesFinish {
   string id = 1;
   repeated string etags = 2;
   uint64 request_id = 3;
+  string as_system = 4;          // as FilesCreate's: the context the file is written in
 }
 // Opens one of the plugin's files for reading: a signed GET URL (ranged reads allowed), answered with FilesRead.
 // `offset` is where the caller means to start reading; ask again when the URL has expired.
@@ -1090,6 +1215,101 @@ message FileInfo {
   string created_by = 4;         // the user id of who uploaded or made it; empty: the plugin itself
 }
 
+// The credentials of a connection the plugin declares, fresh: the URL and the
+// headers a call to the outside API sends. `name` is `<name>` of one of the plugin's connections, or
+// `<dependency>.<name>` of one it declares in `uses_connections`. A connection on OAuth 2.0 is refreshed by the
+// platform; the headers are good until `expires_at_ms` (ask again before then, or after the API answers 401). The
+// caller of the request or job run (`request_id`) holds one of the connection's `roles` (a dependency's connection:
+// one of the roles the dependency lists); with no caller (`request_id` 0, or a run as the system) the call passes.
+// Errors: `unknown_connection`, `missing_role` (the caller holds none of the connection's roles), `not_set_up`,
+// `needs_sign_in` (an owner or admin has to sign in to it again), `unavailable`, `cancelled` (the request or run has
+// ended).
+message ConnectionGet {
+  string name = 1;
+  uint64 request_id = 2;         // the request (or job run) it is asked for; 0: none
+}
+message ConnectionAuth {
+  string name = 1;               // as asked
+  string base_url = 2;           // empty: none set
+  // every header a call sends: the auth's (`Authorization: Bearer …`), the secret ones and the plain ones
+  map<string, string> headers = 3;
+  int64 expires_at_ms = 4;       // unix milliseconds; 0: no expiry
+}
+
+// Access introspection: which active members of the workspace hold a permission on one
+// row of the calling plugin's entity, and why — the same people the entity's access rules admit when they read,
+// change or act on the row themselves, with each one's reasons (a role, a relation, a `via` with its path, `holds`,
+// a workspace admin standing in for a role, every member). People and service accounts alike; an agent's account
+// says whose agent it is.
+//
+// `perm` is `read`, `update`, `delete`, an action the entity declares (`permits`), or `mask:<field>` (who reads a
+// masked field of the row: who reads the row and holds one of the mask's roles; a field without a mask: who reads
+// the row). `create` is no permission on a row (`invalid`).
+//
+// Who may ask: the caller of the request or job run (`request_id`) when they hold `perm` on the row themselves; a
+// workspace admin about any row; the system context (`as_system`, within the plugin's `authz:bypass` scope of the
+// entity's `read`, recorded in the workspace's audit) about any row. Anyone else, a row that does not exist and a
+// deleted row are `not_found` (404), as a read of a hidden row is. Errors: `invalid` (400: an unknown entity, field or
+// action, `create`), `not_found` (404), `capability_missing` (403), `unavailable` (503).
+//
+// The call is never part of a declared transaction: it sees committed rows, so ask about a row created or changed in
+// a transaction after it commits (before, a new row is `not_found`).
+//
+// AccessWho answers the holders, sorted by name, at most `limit`, with how many there are in all (`total`) and
+// whether the list was cut (`truncated`). `search` keeps the people whose name contains it (case-insensitive).
+message AccessWho {
+  uint64 request_id = 1;         // the request (or job run) it is asked for; 0: none
+  string entity = 2;             // the entity's name in the calling plugin's descriptor
+  string id = 3;                 // the row's key as protobuf JSON writes it
+  string perm = 4;               // read | update | delete | <action> | mask:<field>
+  string search = 5;             // part of a name; empty: everyone
+  uint32 limit = 6;              // 0: 100; at most 500
+  string as_system = 7;          // the reason of a system context (`ctx.as_system`)
+}
+// AccessWhy answers whether one member (`user_id`) holds `perm` on the row, and why: the reasons they hold it, or
+// the grants they fail. A user id that is no active member holds nothing.
+message AccessWhy {
+  uint64 request_id = 1;
+  string entity = 2;
+  string id = 3;
+  string perm = 4;
+  string user_id = 5;
+  string as_system = 6;
+}
+// One reason: `text` for a person to read ("role crm.owner", "leader_id → employee.oversee → supervisor"), its
+// `kind`, and through a `via` the hops it took (`path`: "leader_id → employee.oversee", then the reason on that
+// row).
+message AccessReason {
+  string text = 1;
+  enum Kind {
+    EVERYONE = 0;    // every member (`authenticated`), or everyone (`public`)
+    ROLE = 1;        // a role of the plugin or of the workspace
+    RELATION = 2;    // a relation of the row names them, or a group of theirs
+    VIA = 3;         // through a row the row refers to
+    HOLDS = 4;       // through an action's grant (`holds`)
+    ADMIN = 5;       // a workspace admin, standing in for a role that is not strict
+  }
+  Kind kind = 2;
+  repeated string path = 3;
+}
+message AccessHolder {
+  string user_id = 1;
+  string name = 2;               // the member's display name
+  enum Kind { PERSON = 0; SERVICE = 1; AGENT = 2; }
+  Kind kind = 3;                 // AGENT: the account of a plugin's agent
+  string agent = 4;              // AGENT: `<plugin>.<agent>`
+  repeated AccessReason reasons = 5;
+}
+message AccessList {
+  repeated AccessHolder people = 1;
+  uint32 total = 2;              // how many hold it (of those `search` keeps)
+  bool truncated = 3;            // more hold it than `people` lists
+}
+message AccessExplanation {
+  bool allowed = 1;
+  repeated AccessReason reasons = 2;   // allowed: why; else the grants they fail
+}
+
 // Call another plugin of the workspace (through the platform).
 message Invoke {
   string plugin = 1;
@@ -1108,8 +1328,10 @@ message Invoke {
 // to run as the system always does). With `tx`, the run is written in that transaction and exists only if it
 // commits; without, it is recorded when the call returns. Errors: `invalid` (job not declared, payload not the
 // job's message, `at` more than a year ahead), `payload_too_large` (over 64 KiB: put larger input in an entity and
-// pass its id), `queue_full` (429: 10,000 pending runs of the plugin), `cancelled` (the run making the call was
-// aborted). A singleton enqueue inside a transaction may wait for a concurrent transaction enqueuing the same key.
+// pass its id), `queue_full` (429: 10,000 pending runs of the plugin), `missing_role` (the caller holds none of the
+// job's `roles`; a job without roles is enqueued by the system only: a schedule, a run as the system, code with no
+// caller), `cancelled` (the request or run making the call has ended or was aborted). A singleton enqueue inside a
+// transaction may wait for a concurrent transaction enqueuing the same key.
 message JobEnqueue {
   string job = 1;                // the job's key in the plugin (`remind_unpaid`)
   string payload = 2;            // the job's message, protobuf JSON mapping
@@ -1122,6 +1344,10 @@ message JobEnqueue {
   string singleton = 5;
   uint64 request_id = 6;         // as on every call
   uint64 tx = 7;                 // 0: not in a transaction
+  // the reason of a system context (`ctx.as_system`); empty: the caller's. A handler of a public endpoint called
+  // without a token enqueues only from a system context (here or in a transaction it began; 403 `forbidden`
+  // otherwise); for any other caller it changes nothing
+  string as_system = 8;
 }
 // existing: the key was taken by an earlier run, whose id and state are returned (its payload is kept, not replaced)
 message JobEnqueued {
@@ -1144,6 +1370,9 @@ enum RunState {
 message JobCancel {
   string run_id = 1;
   uint64 request_id = 2;
+  // the reason of a system context (`ctx.as_system`); empty: the caller's. A handler of a public endpoint called
+  // without a token cancels only from a system context (403 `forbidden` otherwise)
+  string as_system = 3;
 }
 message JobCancelled { bool cancelled = 1; }   // false: it had already ended
 
@@ -1262,26 +1491,55 @@ message Request {
   string query = 4;
   repeated Header headers = 5;
   bytes body = 6;
-  // who calls: set by the platform (never by a plugin); unset for system calls
+  // who calls: set by the platform (never by a plugin); unset for system calls. A caller of a public endpoint who
+  // sent no token is a principal of kind ANONYMOUS, never an unset one.
   Principal principal = 7;
+  // the client's address as the platform's edge saw it (behind its own proxies); empty for calls from inside the
+  // platform. The only client address a handler may trust: forwarding headers never reach it.
+  string client_address = 8;
+  // the public URL the request was made to (scheme, host, path, query), for senders that sign the URL; empty for
+  // calls from inside the platform
+  string url = 9;
+  // what the caller sent: JSON, or a form the platform turned into the request message's JSON (typed endpoints).
+  // A raw endpoint gets the body as it came, with BODY_FORMAT_UNSPECIFIED.
+  enum BodyFormat { BODY_FORMAT_UNSPECIFIED = 0; JSON = 1; FORM_URLENCODED = 2; FORM_MULTIPART = 3; }
+  BodyFormat body_format = 10;
 }
 
 // The caller of a plugin request, resolved by the platform. An invoke between plugins carries the original caller.
 message Principal {
   string user_id = 1;
-  enum Kind { KIND_UNSPECIFIED = 0; PERSON = 1; SERVICE = 2; }
+  // DELEGATED: a person, through an agent's run in delegated mode (`actors`); never taken for PERSON
+  // ANONYMOUS: the caller of a public endpoint who sent no token: no user id, roles, groups or scopes
+  enum Kind { KIND_UNSPECIFIED = 0; PERSON = 1; SERVICE = 2; DELEGATED = 3; ANONYMOUS = 4; }
   Kind kind = 2;
   string display_name = 3;
-  // effective roles: workspace.owner|admin|member (expanded) and plugin roles <plugin>.<role>
+  // effective roles: workspace.owner|admin|member (expanded) and plugin roles <plugin>.<role>. For a DELEGATED call,
+  // all the effective roles of the person the call acts for.
   repeated string roles = 4;
   repeated string groups = 5;   // group ids
-  // the token's scopes for the target plugin, expanded: plugin:* / plugin:<name> -> every scope the
-  // plugin declares, as <plugin>:<scope>
+  // The caller's scopes for the target plugin, expanded as <plugin>:<scope> (a token's plugin:* / plugin:<name> ->
+  // every scope the plugin declares). A person holds every scope. A call from an agent's run (either mode) carries
+  // only the scopes both the run's caller and the agent hold: the agent's declared scopes, narrowed by those of
+  // whoever wrote into the turn being served.
   repeated string scopes = 6;
   // When the caller is an agent working on a run: that run's id (empty otherwise). An agent calls the endpoints of
   // the plugin whose code started its run only from that run, so a plugin may tie what the agent does to the record
   // the run was started for (the conversation it answers in, the import it was asked for).
   string agent_run = 7;
+  reserved 8, 9, 10;   // removed
+  reserved "actor", "subjects", "roles_wide";
+  // The agents the call came through, in delegation order: the first is the agent the person (or the plugin) started
+  // first, the last the agent making this call. Empty for a call that does not come from an agent's run. For a
+  // DELEGATED call `user_id`, `display_name`, `roles` and `groups` are the person the call acts for (the speaker:
+  // who wrote the inputs of the turn the run serves); for a call of a run in service mode the last actor is the
+  // agent itself, whose account is also `user_id`.
+  repeated PrincipalActor actors = 11;
+}
+message PrincipalActor {
+  string user_id = 1;        // the agent's account
+  string display_name = 2;   // the agent's title
+  string agent = 3;          // `<plugin>.<name>`
 }
 
 // A workspace member as plugins see it (directory).
@@ -1333,6 +1591,10 @@ message SyscallResult {
     File file = 31;                         // FilesFinish
     FilesRead files_read = 32;              // FilesOpen
     FileInfo file_info = 33;                // FilesHead
+    ConnectionAuth connection = 34;         // ConnectionGet
+    AccessList access_list = 38;            // AccessWho
+    AccessExplanation access_explanation = 39;  // AccessWhy
+    WorkspaceCallResult workspace_call = 40;    // WorkspaceCall
   }
   DbErrorDetails error_details = 17;        // with some `error` codes of the Db* calls
 }
@@ -1359,12 +1621,36 @@ message PluginManifest {
   // The connections the plugin declares: installing it creates them, not set up, in the
   // workspace; an owner or admin fills them in; uninstalling removes them.
   repeated ConnectionDecl connections = 8;
+  // The `api` connections of its dependencies the plugin's code reads (`<dependency>.<name>`; its own it reads
+  // without an entry).
+  repeated string uses_connections = 9;
+  // The workspace operations the plugin's code does as its callers (WorkspaceCall): operation names
+  // (`invitations_create`, `groups_add_member`, `access_grant`, …). The install review shows them.
+  repeated string workspace_operations = 10;
 }
 message ConnectionDecl {
   string name = 1;           // snake_case, unique in the plugin
-  string kind = 2;           // llm | stt | maps
+  string kind = 2;           // llm | stt | maps | api
   string title = 3;
   string description = 4;
+  // api: the URL of the outside API, when the plugin knows it; an owner or admin may change it
+  string base_url = 5;
+  // api: the OAuth 2.0 the plugin's calls need (the grant, scopes, audience), defaults an owner or admin may change;
+  // unset: they choose the auth
+  OAuthDecl oauth = 6;
+  // api: who may read its credentials, required and non-empty for an api connection (refused on the other kinds): a
+  // role of this plugin by its bare name, or `workspace.owner`, `workspace.admin`, `workspace.member`. Plugin code
+  // reads them for a caller holding one of these roles (code with no caller always may); an agent, when its own roles
+  // include one. At most 32, no duplicates. Only a new version of the plugin changes them.
+  repeated string roles = 7;
+}
+// What the plugin needs of OAuth 2.0: the grant, the scopes and the audience of its tokens. Where the provider is (its
+// discovery document, its issuer or its endpoints) and the client (id and secret) are always the workspace's own: an
+// owner or admin sets them up and registers the client at the provider.
+message OAuthDecl {
+  string grant = 1;          // authorization_code | device_code | client_credentials
+  repeated string scopes = 2;
+  string audience = 3;       // sent as `audience` (Auth0, Okta)
 }
 message RoleDecl {
   string name = 1;           // without the plugin prefix
@@ -1380,10 +1666,8 @@ message AgentDecl {
   // the workspace permissions the agent asks for: with
   // one, it does the workspace operations that take it as an admin would
   repeated string workspace = 3;
-  // The agents this one may bring into its group when they are not there: an agent of
-  // the same plugin by its name, or `<dependency>.<agent>`. Messaging an agent that is in the group already needs
-  // no entry here.
-  repeated string delegates = 4;
+  reserved 4, 10;   // removed
+  reserved "delegates", "a2a_callers";
   // The `llm` connection its runs use: `<name>` of a connection of this plugin, or `<dependency>.<name>`. Empty: none
   // (a run fails `unconfigured` until an owner or admin chooses one in the agent's settings).
   string connection = 5;
@@ -1392,6 +1676,26 @@ message AgentDecl {
   // The agent's service account asks for base role admin instead of member:
   // only an owner installs or upgrades to a version that asks for it. Never owner.
   bool admin = 7;
+  reserved 8;
+  reserved "uses";
+  // Who may start the agent and write to its runs, on every path (the web client, the CLI, plugin code, A2A, another
+  // agent bringing it into its group or writing to it): a role of this plugin by its bare name, or
+  // `workspace.owner`, `workspace.admin`, `workspace.member`. Empty: nobody (the plugin's own code with no caller may
+  // still start it). Owners and admins are not exempt: name `workspace.admin` to let them in. At most 32, no
+  // duplicates.
+  repeated string callers = 9;
+  // How its runs may act (AgentMode): SERVICE, DELEGATED or both. Empty: SERVICE only. An agent that declares
+  // DELEGATED calls the workspace only from its own live runs, and does workspace operations only through its
+  // plugin's code.
+  repeated AgentMode modes = 11;
+  // The scopes that narrow what its runs may do, in both modes: a scope of this plugin by its bare name (`read`), or
+  // a dependency's as `<dependency>:<scope>` (`crm:read`). A run never holds a scope its caller lacks. Empty: no
+  // narrowing beyond what the agent's account reaches (service mode only: an agent that declares DELEGATED declares
+  // its scopes). At most 32, no duplicates.
+  repeated string scopes = 12;
+  // The scopes of this plugin, by their bare names, a caller must carry to start the agent or write to its runs (a
+  // person carries every scope; another agent's run carries its own scopes). Empty: none.
+  repeated string call_scopes = 13;
 }
 // method = "/<package>.<Service>/<Method>"; empty any_role and scope = the default (an active member)
 message MethodRequirement { string method = 1; string scope = 2; repeated string any_role = 3; }

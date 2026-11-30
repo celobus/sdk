@@ -36,6 +36,7 @@ internal sealed class Runtime
 
     private readonly PluginDefinition _def;
     private readonly Dictionary<string, EndpointRegistration> _routes;
+    private readonly Dictionary<string, RawRegistration> _raw;
     private readonly string _runChangePath;
     private readonly string _settingsCheckPath;
     private readonly JsonLogger _log;
@@ -53,6 +54,8 @@ internal sealed class Runtime
     {
         _def = def;
         _routes = def.Endpoints.ToDictionary(e => Names.Path(def.Id, e.Name), StringComparer.Ordinal);
+        _raw = [];
+        foreach (var r in def.RawEndpoints) _raw.TryAdd(Names.Path(def.Id, r.Name), r);
         _runChangePath = Names.Path(def.Id, RunChangeMethod);
         _settingsCheckPath = Names.Path(def.Id, SettingsDescribe.CheckMethod);
         _log = new JsonLogger("celobus.sdk", [new("plugin", def.Id)]);
@@ -155,6 +158,8 @@ internal sealed class Runtime
             ManifestDigest = "",
             Token = Environment.GetEnvironmentVariable("CELOBUS_PLUGIN_TOKEN") ?? "",
             JobSlots = (uint)JobSlots,
+            // this SDK reads a person through an agent's delegated run as CallerKind.Delegated
+            DelegatedMode = true,
         };
         register.Depends.AddRange(_def.Dependencies.Select(d => d.Plugin).Distinct());
         outbox.Writer.TryWrite(new PluginMessage { Register = register });
@@ -269,6 +274,7 @@ internal sealed class Runtime
         var path = req.Path;
         var q = path.IndexOf('?');
         if (q >= 0) path = path[..q];
+        if (_raw.TryGetValue(path, out var raw)) return await DispatchRaw(raw, req, syscalls, session);
         // the run-change hook is a request of the platform itself: it carries no caller, so one with a caller came from outside
         var hook = _def.OnRunChange is not null && path == _runChangePath && req.Principal is null ? _def.OnRunChange : null;
         // so is the settings check hook
@@ -350,11 +356,11 @@ internal sealed class Runtime
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(session);
         deadline.CancelAfter(timeout);
-        var request = new RequestInfo(req.Id, name, DateTimeOffset.UtcNow + timeout, Header(req, "idempotency-key"));
+        var request = Info(req, name, timeout);
         var log = _log.With(new("request_id", req.Id), new("endpoint", name));
         var ctx = new Ctx(syscalls, _info, request, new Caller(_def.Id, req.Principal),
             log, deadline.Token);
-        try
+        return await Run(name, timeout, log, deadline, session, async () =>
         {
             var bytes = await handle(ctx);
             if (bytes is null)
@@ -363,6 +369,59 @@ internal sealed class Runtime
                 return Error(PluginError.Internal());
             }
             return Answer(200, bytes);
+        });
+    }
+
+    /// <summary>
+    /// Serves a raw endpoint: the request as it came, for every method it declares (others are 405 with
+    /// <c>allow</c>); its response's status, headers in order and body go back as they are.
+    /// </summary>
+    private async Task<Response> DispatchRaw(RawRegistration raw, Request req, ISyscalls syscalls, CancellationToken session)
+    {
+        var methods = raw.Options.EffectiveMethods;
+        if (!methods.Contains(req.Method.ToUpperInvariant()))
+        {
+            var refused = Error(new PluginError(405, "method_not_allowed", $"{raw.Name} takes {string.Join(", ", methods)}, not {req.Method}"));
+            refused.Headers.Add(new Header { Name = "allow", Value = string.Join(", ", methods) });
+            return refused;
+        }
+        var timeout = raw.Options.TimeoutValue;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(session);
+        deadline.CancelAfter(timeout);
+        var log = _log.With(new("request_id", req.Id), new("endpoint", raw.Name));
+        var ctx = new Ctx(syscalls, _info, Info(req, raw.Name, timeout), new Caller(_def.Id, req.Principal), log, deadline.Token);
+        var http = HttpRequest.From(req);
+        return await Run(raw.Name, timeout, log, deadline, session, async () =>
+        {
+            var answer = await raw.Endpoint.Handle(ctx, http);
+            if (answer is null)
+            {
+                log.LogError("the handler returned null");
+                return Error(PluginError.Internal());
+            }
+            var r = new Response { Status = (uint)answer.StatusCode, Body = ByteString.CopyFrom(answer.Content.Span) };
+            foreach (var (n, v) in answer.Headers) r.Headers.Add(new Header { Name = n, Value = v });
+            return r;
+        });
+    }
+
+    private static RequestInfo Info(Request req, string name, TimeSpan timeout) =>
+        new(req.Id, name, DateTimeOffset.UtcNow + timeout, Header(req, "idempotency-key"), req.ClientAddress, req.Url,
+            req.BodyFormat switch
+            {
+                Request.Types.BodyFormat.Json => BodyFormat.Json,
+                Request.Types.BodyFormat.FormUrlencoded => BodyFormat.FormUrlencoded,
+                Request.Types.BodyFormat.FormMultipart => BodyFormat.FormMultipart,
+                _ => BodyFormat.Unspecified,
+            });
+
+    /// <summary>Runs a handler, mapping its errors, its deadline and the session's end to answers.</summary>
+    private static async Task<Response> Run(string name, TimeSpan timeout, ILogger log, CancellationTokenSource deadline,
+        CancellationToken session, Func<Task<Response>> handle)
+    {
+        try
+        {
+            return await handle();
         }
         catch (PluginError e)
         {

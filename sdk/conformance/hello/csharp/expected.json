@@ -18,6 +18,7 @@
       "reason": "Counts every note."
     }
   ],
+  "contract": 2,
   "dependencies": [
     {
       "calls": [
@@ -123,6 +124,19 @@
         "read"
       ],
       "timeout_ms": 30000
+    },
+    {
+      "auth": "user",
+      "description": "Lists who reads a note.",
+      "idempotency": "off",
+      "input": "NoteReadersRequest",
+      "name": "NoteReaders",
+      "output": "NoteReadersReply",
+      "roles": [],
+      "scopes": [
+        "read"
+      ],
+      "timeout_ms": 30000
     }
   ],
   "entities": [
@@ -152,7 +166,21 @@
             ]
           }
         ],
-        "permits": [],
+        "permits": [
+          {
+            "action": "share",
+            "grant": {
+              "any": [
+                {
+                  "rel": "owner"
+                },
+                {
+                  "role": "manager"
+                }
+              ]
+            }
+          }
+        ],
         "read": {
           "any": [
             {
@@ -643,6 +671,44 @@
       ],
       "kind": "message",
       "name": "NoteTally"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:hello.note"
+        }
+      ],
+      "kind": "message",
+      "name": "NoteReadersRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "names",
+          "number": 1,
+          "optional": false,
+          "repeated": true,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "total",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "int32"
+        }
+      ],
+      "kind": "message",
+      "name": "NoteReadersReply"
     },
     {
       "description": "",

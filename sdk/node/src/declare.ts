@@ -7,6 +7,7 @@ import type { EntityDef, EnumDef, Infer, IoType, IoValue, MessageDef, Shape, Vie
 import type { InvalidationLike, TopicLike, UiDoc } from "./ui.js";
 import type { LakeTableDef, LayerDef } from "./lake.js";
 import type { SettingsDef } from "./settings.js";
+import type { HttpRequest, HttpResponse } from "./http.js";
 
 export type DefaultFor = "none" | "member" | "admin";
 
@@ -45,7 +46,11 @@ export type Timeout = number | `${number}ms` | `${number}s` | `${number}m`;
 
 export interface EndpointOptions<I extends IoType, O extends IoType> {
   description?: string;
-  /** A message (`t.message(...)`), an entity, or inline fields (the message `<Name>Request`). */
+  /**
+   * A message (`t.message(...)`), an entity, or inline fields (the message `<Name>Request`). A caller may send it as
+   * JSON or as a form (urlencoded, or multipart's plain parts) whose fields the platform maps onto its top-level
+   * fields by name; `ctx.bodyFormat` says which came.
+   */
   input: I;
   /** A message, an entity (the handler returns a row), or inline fields (the message `<Name>Reply`). */
   output: O;
@@ -54,7 +59,11 @@ export interface EndpointOptions<I extends IoType, O extends IoType> {
   /** All of these scopes; default `['write']`, or `['read']` when `readOnly`. */
   scopes?: readonly string[];
   readOnly?: boolean;
-  /** Default `user`. */
+  /**
+   * Default `user`. `public`: anyone may call it, without a token (`ctx.caller.kind` is then `anonymous`); a caller who
+   * sends one is still checked and seen. A public endpoint declares no roles and no scopes, and no file fields in its
+   * input.
+   */
   auth?: Auth;
   /** Default `off`. */
   idempotency?: Idempotency;
@@ -107,6 +116,54 @@ export function endpoint<I extends IoType, O extends IoType>(options: EndpointOp
   return noted(new EndpointDef(options), "endpoint", options);
 }
 
+/** A method a raw endpoint takes. */
+export type HttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS";
+
+export interface RawOptions {
+  description?: string;
+  /**
+   * Default `user`. `public`: anyone may call it, without a token (`ctx.caller.kind` is then `anonymous`); a caller who
+   * sends one is still checked and seen. A public endpoint declares no roles and no scopes.
+   */
+  auth?: Auth;
+  /** Any of these roles (default: any member who passes the scopes); none on a public endpoint. */
+  roles?: readonly RoleLike[];
+  /** All of these scopes; default `['write']`, none on a public endpoint. */
+  scopes?: readonly string[];
+  /**
+   * The methods it takes (default `['POST']`): any of `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`. Any
+   * other method is refused with 405 before the handler runs. Declare `OPTIONS` to answer browsers' preflights yourself.
+   */
+  methods?: readonly HttpMethod[];
+  /** Default 30 s, at most 600 s. */
+  timeout?: Timeout;
+  /**
+   * Gets the request as it came (method, URL, headers, body bytes, the caller's address) and answers an
+   * `HttpResponse`: any status 200 … 599, headers, a body. A thrown error answers as on a typed endpoint (its status,
+   * a JSON error body).
+   */
+  handler(ctx: Ctx, req: HttpRequest): Promise<HttpResponse> | HttpResponse;
+}
+
+/**
+ * A raw endpoint: its name is its key in `plugin({ raw })` in PascalCase (`paymentHook` → `PaymentHook`), at
+ * `/w/<workspace>/p/<plugin>/<id>.v1.<Service>/<Name>` like a typed one.
+ */
+export class RawDef {
+  readonly __raw = true as const;
+  constructor(readonly options: RawOptions) {}
+}
+
+/**
+ * `export const paymentHook = raw({ auth: 'public', methods: ['POST', 'GET'], async handler(ctx, req) { .. } })`,
+ * listed in `plugin({ raw: { paymentHook } })`. A webhook verifies the sender's signature over `req.body`
+ * (`verifyHmac`), stores the event once (`ctx.asSystem(reason)`: an anonymous caller writes nothing itself) and answers
+ * fast; the work runs from the stored row.
+ */
+export function raw(options: RawOptions): RawDef {
+  return noted(new RawDef(options), "raw", options);
+}
+
 /**
  * @internal The name each endpoint has in its plugin's descriptor and its request message (an inline input's
  * generated one), set when the plugin is described: what an ask's button sends.
@@ -152,6 +209,14 @@ export interface JobOptions<P extends JobPayloadType> {
   cron?: string;
   /** `'system'`: its runs run as the plugin's system principal, whoever enqueued them. Unset: as the enqueuer. */
   as?: "system";
+  /**
+   * Who may enqueue it besides the plugin's code with no caller: a caller holding one of these roles, a role of this
+   * plugin or a workspace role (`workspace.member`; at most 32, each once). Anyone else is refused with `missing_role`,
+   * and so is everyone when it has no roles. Its runs run as the caller who enqueued them (as the system with
+   * `as: 'system'`); a scheduled run always runs as the system. The workspace's "run now" follows the same rule for the
+   * person who starts it.
+   */
+  roles?: readonly RoleLike[];
   /** Unset: 3 retries, 30 s apart, backing off exponentially. */
   retry?: JobRetry;
   /** How long an attempt may run, 1 s to 1 h (default 5 minutes); past it `ctx.signal` aborts and the attempt fails as `timeout`. */
@@ -180,7 +245,7 @@ export class JobDef<P extends JobPayloadType = JobPayloadType> {
 
 /**
  * `export const remindUnpaid = job({ payload: { olderThanDays: t.int() }, cron: '0 9 * * 1-5', as: 'system',
- * async handler(ctx, p) { .. } })`, listed in `plugin({ jobs: { remindUnpaid } })`.
+ * roles: [workspace.admin], async handler(ctx, p) { .. } })`, listed in `plugin({ jobs: { remindUnpaid } })`.
  */
 export function job<P extends JobPayloadType>(options: JobOptions<P>): JobDef<P> {
   return noted(new JobDef(options), "job", options);
@@ -217,6 +282,18 @@ export type AgentEngine = "claude" | "codex" | "pi";
 export type AgentTimeout = `${number}s` | `${number}m` | `${number}h`;
 
 /**
+ * How a run of an agent acts. `service`: as the agent's own account, with its declared roles, whoever asked.
+ * `delegated`: for one person at a time, the speaker: whoever wrote the turn it serves (`AgentRun.speaker`). Each turn
+ * serves the inputs of one person, in the order they came, and the speaker changes only between turns. Every call acts
+ * as the speaker with all their roles (`ctx.caller.kind` is `delegated`, `ctx.caller.actors` the agents it came
+ * through); a speaker who left the workspace has that call refused (403 `speaker_left`), and a call of a turn that has
+ * ended is 409 `turn_ended`. A run started from it acts for the same person. What it writes is the person's, made via
+ * the agent. In both modes the agent's `scopes` narrow what its runs may do: a call carries only the scopes both the
+ * agent and whoever wrote into the turn hold.
+ */
+export type AgentMode = "service" | "delegated";
+
+/**
  * An agent of the plugin: a service account with the roles it holds, and how its runs are made. Its system
  * prompt, its skills and its extra MCP servers are files of the plugin: `agents/<name>/soul.md`,
  * `agents/<name>/skills/<skill>/SKILL.md`, `agents/<name>/mcp.json`.
@@ -228,12 +305,6 @@ export interface AgentOptions {
    * operations that take it as a workspace admin would. Whoever installs the plugin sees the list.
    */
   workspace?: readonly string[];
-  /**
-   * The agents this one may bring into its group when they are not there: an agent of this plugin by its name, or
-   * `<dependency>.<agent>`. Messaging an agent that is in the group already needs no entry. Whoever installs the
-   * plugin sees the list.
-   */
-  delegates?: readonly string[];
   /**
    * The `llm` connection its runs use: a connection of this plugin by its key (`research`), or `<dependency>.<name>`
    * (`ai.anthropic`). An owner or admin may choose another one of the plugin or its dependencies in the agent's
@@ -251,6 +322,37 @@ export interface AgentOptions {
    * for it, and whoever installs the plugin sees it; an owner may still change the account's role. Never owner.
    */
   admin?: boolean;
+  /**
+   * Who may start the agent and write to its runs, on every path (the web client, the CLI, `ctx.agents`, A2A, another
+   * agent bringing it into its group or writing to it): a role of this plugin or a workspace role
+   * (`workspace.member`; at most 32, each once). Without any, nobody may (the plugin's own code with no caller still
+   * may). Owners and admins are not exempt: name `workspace.admin` to let them in. The pickers show a person only the
+   * agents they may start.
+   */
+  callers?: readonly RoleLike[];
+  /**
+   * How its runs may act (`['service', 'delegated']`): `service` (as the agent's own account, with its roles),
+   * `delegated` (for the person who wrote the turn it serves, with that person's roles), or both. Without any:
+   * `service` only. A run started by a person over the web client, the CLI or A2A of an agent that declares both acts
+   * in `delegated` mode; only the plugin's code starts one in `service` mode (`AgentRunOptions.mode`). An agent that
+   * declares `delegated` declares its `scopes`, calls the workspace only from its own live runs, and does workspace
+   * operations only through its plugin's code (`ctx.workspace`). Whoever installs the plugin sees how the agent acts.
+   */
+  modes?: readonly AgentMode[];
+  /**
+   * The scopes that narrow what its runs may do, in both modes (`['read', 'propose', 'crm:read']`): a scope of this
+   * plugin by its name, or a dependency's as `<dependency>:<scope>`. A call of its run carries only those of them
+   * whoever wrote into the turn holds too (a person holds every scope); an endpoint, an access rule or a dependency's
+   * endpoint that needs a scope the run lacks refuses it (403 `missing_scope`). A scope never grants anything by
+   * itself. Without any: no narrowing beyond what the agent's account reaches (`service` only). At most 32, each once.
+   * Whoever installs the plugin sees them.
+   */
+  scopes?: readonly string[];
+  /**
+   * The scopes of this plugin, by their names, a caller must carry to start the agent or write to its runs (403
+   * `missing_scope` otherwise; a person carries every scope, another agent's run its own scopes). Without any: none.
+   */
+  callScopes?: readonly string[];
   /** The agent's display name. */
   title?: string;
   /** What the agent is for, in a sentence. */
@@ -288,14 +390,61 @@ export interface AgentOptions {
  * A connection the plugin declares: installing the plugin creates it, not set up, in the
  * workspace, and an owner or admin fills it in. `llm`: a language model provider for agents; `stt`: speech recognition
  * for dictation; `maps`: a basemap provider for the plugin's maps (`ui.viz.geo.map().connection(..)`; not set up, it
- * draws OpenStreetMap). The plugin's code never sees it.
+ * draws OpenStreetMap); `api`: an outside API the plugin's code (`ctx.connection(name)`) and its agents call, used by
+ * the holders of its `roles`.
+ *
+ * ```ts
+ * connections: {
+ *   github: {
+ *     kind: "api", title: "GitHub", baseUrl: "https://api.github.com",
+ *     oauth: { grant: "device_code", scopes: ["repo"] },
+ *     roles: [release, workspace.admin],
+ *   },
+ * }
+ * ```
  */
 export interface ConnectionOptions {
-  kind: "llm" | "stt" | "maps";
+  kind: "llm" | "stt" | "maps" | "api";
   /** Its display name (at most 80 characters). */
   title?: string;
   /** What it is for, in a sentence (at most 500 characters). */
   description?: string;
+  /**
+   * `api`: the API's URL (`https://api.github.com`), when the plugin knows it: an http(s) URL without a query. An owner
+   * or admin may change it; `ctx.connection(name)` gives the one in effect.
+   */
+  baseUrl?: string;
+  /**
+   * `api`: the API signs in with OAuth 2.0: what the plugin's calls need, the grant, the scopes and the audience,
+   * defaults an owner or admin may change. The provider (where it is: a discovery URL, an issuer or the endpoints) and
+   * the client (its id and secret) are set up by the workspace's owner or admin; the platform signs in, keeps the
+   * tokens and refreshes them.
+   */
+  oauth?: OAuthOptions;
+  /**
+   * `api` (required): who may read its credentials, a role of this plugin or a workspace role (`workspace.admin`; at
+   * most 32, each once). `ctx.connection(name)` answers a caller holding one of them (code with no caller always) and
+   * refuses anyone else with `missing_role`; an agent reaches it when its own roles include one. Only a new version of
+   * the plugin changes the list; whoever installs it sees the list. Other kinds take no roles: the platform itself uses
+   * them.
+   */
+  roles?: readonly RoleLike[];
+}
+
+/**
+ * The OAuth 2.0 an `api` connection signs in with: what the plugin's calls need. The provider itself is set up by the
+ * workspace's owner or admin on the connection.
+ */
+export interface OAuthOptions {
+  /**
+   * `authorization_code`: a person signs in in the browser; `device_code`: a person signs in on another device with a
+   * short code; `client_credentials`: no person, the workspace's client gets its own tokens.
+   */
+  grant: "authorization_code" | "device_code" | "client_credentials";
+  /** The scopes asked for, each once (at most 32). */
+  scopes?: readonly string[];
+  /** The `audience` sent with the token requests, for providers that take one. */
+  audience?: string;
 }
 
 /**
@@ -329,6 +478,19 @@ export interface PluginOptions {
   agents?: Record<string, AgentOptions>;
   /** The plugin's connections by name (`anthropic: { kind: 'llm', title: 'Shared Anthropic' }`); a camelCase key is the snake_case name. */
   connections?: Record<string, ConnectionOptions>;
+  /**
+   * The `api` connections of its dependencies the plugin's code reads with `ctx.connection("<dependency>.<name>")`
+   * (`['jira.cloud']`); its own it reads without an entry. Whoever installs the plugin sees the list.
+   */
+  usesConnections?: readonly string[];
+  /**
+   * The workspace operations the plugin's code does as its callers with `ctx.workspace` (`['groups_add_member',
+   * 'invitations_create']`): operations on the workspace's members, invitations, groups or
+   * access (`invitations_create`, `invitations_revoke`,
+   * `groups_create`, `groups_rename`, `groups_delete`, `groups_add_member`, `groups_remove_member`, `access_grant`,
+   * `access_revoke`, …). One not listed is refused (403 `forbidden`). Whoever installs the plugin sees the list.
+   */
+  workspaceOperations?: readonly string[];
   dependencies?: readonly (string | Dependency)[];
   entities?: Record<string, EntityDef<any>>;
   /**
@@ -355,6 +517,11 @@ export interface PluginOptions {
    */
   historyDependencies?: readonly EntityDef<any, true>[];
   endpoints?: Record<string, EndpointDef<any, any>>;
+  /**
+   * The plugin's raw endpoints by key (`raw: { paymentHook }`, each `raw({..})`): handlers of the HTTP request as it
+   * came, named in PascalCase like the endpoints (`PaymentHook`); a name is either a typed endpoint's or a raw one's.
+   */
+  raw?: Record<string, RawDef>;
   /**
    * The kinds of notification the plugin sends (`notification('mention', {..})`, `ctx.notifications`); they need the
    * capability `push:send`.

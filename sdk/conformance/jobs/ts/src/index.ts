@@ -2,7 +2,7 @@
 // versions. A task is created and its processing enqueued in one transaction (a request that asks to fail rolls both
 // back); a daily report is enqueued once per day (a singleton); a heartbeat runs every minute and logs a few lines; a
 // flaky job fails its first attempt and succeeds on the second; a doomed job fails for good; a slow job works in steps
-// of a second and stops when it is aborted (its timeout is 10 s). Files: a document keeps the files it was given (a
+// of a second and stops when it is aborted (its timeout is 10 s); an admin starts those three (Run now). Files: a document keeps the files it was given (a
 // field with a size limit and accepted types), its first file is imported by a job that reads it line by line, and an
 // export answers a file it writes. `--describe` must print sdk/conformance/jobs/descriptor.json.
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -113,6 +113,7 @@ export const longEstimate = view({
 export const processTask = job({
   description: 'Marks a task processed',
   payload: { task: t.ref(() => task) },
+  roles: [member],
   async handler(ctx, p) {
     const row = await ctx.db(task).get(p.task);
     ctx.log.info(`processing task ${row.title}`);
@@ -124,6 +125,7 @@ export const processTask = job({
 export const importFile = job({
   description: 'Imports a file line by line',
   payload: { file: t.file({ accept: ['text/csv'] }) },
+  roles: [member],
   async handler(ctx, p) {
     let n = 0;
     for await (const line of (await ctx.files.open(p.file)).lines()) if (line !== '') n += 1;
@@ -134,6 +136,8 @@ export const importFile = job({
 export const dailyReport = job({
   description: "Writes the day's report",
   payload: { day: t.text() },
+  roles: [member],
+  as: 'system',
   async handler(ctx, p) {
     ctx.log.info(`report for ${p.day} (run ${ctx.job.runId})`);
   },
@@ -155,6 +159,7 @@ export const heartbeat = job({
 export const flaky = job({
   description: 'Fails its first attempt',
   payload: {},
+  roles: ['workspace.admin'],
   retry: { retries: 2, delay: '5s', backoff: 'fixed' },
   async handler(ctx) {
     if (ctx.job.attempt === 1) {
@@ -168,6 +173,7 @@ export const flaky = job({
 export const doomed = job({
   description: 'Fails for good',
   payload: {},
+  roles: ['workspace.admin'],
   retry: { retries: 3, delay: '10s', backoff: 'exponential' },
   async handler(ctx) {
     ctx.log.error('giving up');
@@ -178,6 +184,7 @@ export const doomed = job({
 export const slow = job({
   description: 'Works in steps until it is stopped',
   payload: { seconds: t.int() }, // 0: 30, past the timeout
+  roles: ['workspace.admin'],
   timeout: '10s',
   concurrency: 2,
   async handler(ctx, p) {
@@ -524,6 +531,7 @@ export const readStageDays = endpoint({
 export const taskBatch = job({
   description: 'Appends a batch of tasks to the lake',
   payload: { rows: t.int() },
+  roles: ['workspace.admin'],
   async handler(ctx, p) {
     const table = ctx.lake().table(taskLoad);
     await table.append(loads(p.rows, 0));
@@ -618,6 +626,8 @@ export default plugin({
   title: 'Jobs demo',
   description: 'The SDK conformance plugin of background jobs.',
   roles: { member },
+  // the api connection of its dependency `tracker` its code may read (`ctx.connection('tracker.api')`)
+  usesConnections: ['tracker.api'],
   capabilities: {
     'authz:bypass': {
       reason: "The lake's models copy the estimates and the budgets",

@@ -273,6 +273,34 @@ pub fn plugin() -> Plugin {
         )
         .notification(MENTION)
         .notification(THREAD_REPLY)
+        .connection(
+            Connection::api("relay")
+                .title("Message relay")
+                .base_url("https://relay.example.com/v1")
+                .oauth(OAuth::client_credentials().scopes(["messages.send"]))
+                .roles([MEMBER, Role::WORKSPACE_ADMIN]),
+        )
+        .connection(
+            Connection::api("desk")
+                .title("Help desk")
+                .describe("Opens a ticket when a thread asks for help.")
+                .oauth(OAuth::device_code().scopes(["tickets.read", "tickets.write"]))
+                .roles([MEMBER]),
+        )
+        .connection(
+            Connection::api("calendar")
+                .oauth(
+                    OAuth::authorization_code()
+                        .scopes(["calendar.read"])
+                        .audience("https://calendar.example.com"),
+                )
+                .roles([Role::WORKSPACE_ADMIN]),
+        )
+        .connection(
+            Connection::api("status")
+                .base_url("https://status.example.com/api")
+                .roles([MEMBER, Role::WORKSPACE_MEMBER]),
+        )
         .entity::<Channel>()
         .access::<Channel>(Access::build(|a| {
             a.read(MEMBER);

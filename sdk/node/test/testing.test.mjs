@@ -52,6 +52,22 @@ test("a test caller has the roles, groups and scopes it is given, as full names"
   assert.equal(ctx.caller.hasScope("crm:read"), true);
   assert.equal(testCtx(crm, { caller: { userId: "u1", roles: ["sales"] } }).caller.has(sales), true);
   assert.equal(testCtx(crm, { caller: { userId: "bot", kind: "service", displayName: "Bot" } }).caller.kind, "service");
+  // an agent's delegated run acting for a person: never taken for the person themselves; all the person's roles,
+  // the scopes the run carries
+  const assistant = { userId: "sa-1", displayName: "Assistant", agent: "crm.assistant" };
+  const scout = { userId: "sa-2", displayName: "Scout", agent: "crm.scout" };
+  const via = testCtx(crm, {
+    caller: { userId: "u1", kind: "delegated", actors: [assistant, scout], roles: [sales, "workspace.member"], scopes: ["read"] },
+  }).caller;
+  assert.deepEqual(
+    [via.kind, via.isPerson, via.actors.map((a) => a.agent), via.has(sales), via.has("workspace.member"), via.hasScope("read"), via.hasScope("write")],
+    ["delegated", false, ["crm.assistant", "crm.scout"], true, true, true, false],
+  );
+  // a service-mode run's call: the agent's own account, the chain ending with it
+  const svc = testCtx(crm, { caller: { userId: "sa-1", kind: "service", actors: [assistant] } }).caller;
+  assert.deepEqual([svc.kind, svc.isPerson, svc.actors], ["service", false, [assistant]]);
+  assert.deepEqual(ctx.caller.actors, []);
+  assert.equal(ctx.caller.isPerson, true);
   assert.throws(() => testCtx(crm, { caller: { userId: "u1", roles: [role({ title: "Other" })] } }), /not in plugin/);
 
   const handler = crm.options.endpoints.whoAmI.options.handler;

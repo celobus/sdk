@@ -52,6 +52,7 @@ fn member() -> pb::Principal {
         groups: vec![],
         scopes: vec!["jobsdemo:read".into(), "jobsdemo:write".into()],
         agent_run: String::new(),
+        ..Default::default()
     }
 }
 

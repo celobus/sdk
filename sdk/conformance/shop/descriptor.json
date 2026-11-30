@@ -1,17 +1,29 @@
 {
   "agents": [
     {
-      "connection": "models",
-      "delegates": [
-        "packer"
+      "call_scopes": [
+        "read"
       ],
+      "callers": [
+        "clerk",
+        "workspace.admin"
+      ],
+      "connection": "models",
       "description": "Answers questions about orders.",
       "engine": "codex",
       "icon": "package",
       "model": "gpt-5.5",
+      "modes": [
+        "service",
+        "delegated"
+      ],
       "name": "helper",
       "roles": [
         "clerk"
+      ],
+      "scopes": [
+        "read",
+        "write"
       ],
       "session": true,
       "skills": [
@@ -24,6 +36,9 @@
     },
     {
       "admin": true,
+      "callers": [
+        "workspace.admin"
+      ],
       "description": "Says how an order is packed.",
       "name": "packer",
       "roles": []
@@ -42,6 +57,7 @@
       "name": "speech"
     }
   ],
+  "contract": 2,
   "dependencies": [],
   "description": "",
   "endpoints": [
@@ -301,6 +317,33 @@
       ],
       "timeout_ms": 30000,
       "ui": true
+    },
+    {
+      "auth": "public",
+      "description": "Signs up for the newsletter.",
+      "idempotency": "off",
+      "input": "SubscribeRequest",
+      "name": "Subscribe",
+      "output": "Done",
+      "roles": [],
+      "scopes": [],
+      "timeout_ms": 30000
+    },
+    {
+      "auth": "public",
+      "description": "Takes the payment provider's events.",
+      "idempotency": "off",
+      "input": "",
+      "methods": [
+        "POST",
+        "GET"
+      ],
+      "name": "PaymentHook",
+      "output": "",
+      "raw": true,
+      "roles": [],
+      "scopes": [],
+      "timeout_ms": 30000
     }
   ],
   "entities": [],
@@ -315,6 +358,15 @@
     }
   ],
   "id": "shop",
+  "jobs": [
+    {
+      "as_system": true,
+      "cron": "0 8 * * 1-5",
+      "description": "Asks the helper about open orders for each clerk",
+      "name": "morning_digest",
+      "payload": "MorningDigest"
+    }
+  ],
   "messages": [
     {
       "description": "",
@@ -952,6 +1004,14 @@
           "optional": false,
           "repeated": true,
           "type": "file"
+        },
+        {
+          "description": "",
+          "name": "proposals",
+          "number": 16,
+          "optional": false,
+          "repeated": true,
+          "type": "message:Proposal"
         }
       ],
       "kind": "message",
@@ -1104,6 +1164,84 @@
       ],
       "kind": "message",
       "name": "JobStep"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "title",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "lines",
+          "number": 3,
+          "optional": false,
+          "repeated": true,
+          "type": "message:ProposalLine"
+        },
+        {
+          "description": "",
+          "name": "state",
+          "number": 4,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "note",
+          "number": 5,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "can",
+          "number": 6,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        }
+      ],
+      "kind": "message",
+      "name": "Proposal"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "label",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "value",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "ProposalLine"
     },
     {
       "description": "",
@@ -1527,6 +1665,14 @@
           "optional": false,
           "repeated": false,
           "type": "string"
+        },
+        {
+          "description": "",
+          "name": "proposal",
+          "number": 5,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
         }
       ],
       "kind": "message",
@@ -1592,6 +1738,43 @@
       ],
       "kind": "message",
       "name": "AssignRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "email",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "consent",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        },
+        {
+          "description": "",
+          "name": "source",
+          "number": 3,
+          "optional": true,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "SubscribeRequest"
+    },
+    {
+      "description": "",
+      "fields": [],
+      "kind": "job",
+      "name": "MorningDigest"
     },
     {
       "description": "",
@@ -2302,6 +2485,41 @@
                 }
               }
             ]
+          },
+          {
+            "name": "add",
+            "steps": [
+              {
+                "call": {
+                  "args": [
+                    {
+                      "field": "order",
+                      "value": {
+                        "data": {
+                          "field": "number",
+                          "query": "order"
+                        }
+                      }
+                    },
+                    {
+                      "field": "text",
+                      "value": {
+                        "form": "text"
+                      }
+                    }
+                  ],
+                  "endpoint": "AddNote"
+                }
+              },
+              {
+                "merge": {
+                  "query": "notes",
+                  "row": {
+                    "result": "note"
+                  }
+                }
+              }
+            ]
           }
         ],
         "id": "order",
@@ -2478,6 +2696,45 @@
                     1
                   ]
                 }
+              },
+              {
+                "side": true,
+                "stack": {
+                  "children": [
+                    {
+                      "text": {
+                        "style": "label",
+                        "text": "Discussion"
+                      }
+                    },
+                    {
+                      "stream": {
+                        "empty": "No notes yet.",
+                        "id": "discussion",
+                        "item": {
+                          "post": {
+                            "author": "by",
+                            "text": {
+                              "field": "text"
+                            },
+                            "time": "time"
+                          }
+                        },
+                        "key": "id",
+                        "query": "notes"
+                      }
+                    },
+                    {
+                      "composer": {
+                        "for": "discussion",
+                        "placeholder": "Write a note",
+                        "send": "add"
+                      }
+                    }
+                  ],
+                  "direction": "vertical",
+                  "gap": "normal"
+                }
               }
             ],
             "direction": "vertical",
@@ -2516,6 +2773,22 @@
               }
             ],
             "name": "order"
+          },
+          {
+            "args": [
+              {
+                "field": "order",
+                "value": {
+                  "data": {
+                    "field": "number",
+                    "query": "order"
+                  }
+                }
+              }
+            ],
+            "endpoint": "GetActivity",
+            "name": "notes",
+            "rows": "notes"
           }
         ],
         "title": {
@@ -3035,6 +3308,66 @@
             ]
           },
           {
+            "name": "confirm_proposal",
+            "steps": [
+              {
+                "call": {
+                  "args": [
+                    {
+                      "field": "note",
+                      "value": {
+                        "row": "id"
+                      }
+                    },
+                    {
+                      "field": "action",
+                      "value": {
+                        "lit": "confirm_proposal"
+                      }
+                    },
+                    {
+                      "field": "proposal",
+                      "value": {
+                        "form": "proposal"
+                      }
+                    }
+                  ],
+                  "endpoint": "NoteAction"
+                }
+              }
+            ]
+          },
+          {
+            "name": "decline_proposal",
+            "steps": [
+              {
+                "call": {
+                  "args": [
+                    {
+                      "field": "note",
+                      "value": {
+                        "row": "id"
+                      }
+                    },
+                    {
+                      "field": "action",
+                      "value": {
+                        "lit": "decline_proposal"
+                      }
+                    },
+                    {
+                      "field": "proposal",
+                      "value": {
+                        "form": "proposal"
+                      }
+                    }
+                  ],
+                  "endpoint": "NoteAction"
+                }
+              }
+            ]
+          },
+          {
             "name": "open_job",
             "steps": [
               {
@@ -3501,6 +3834,9 @@
                   },
                   {
                     "stream": {
+                      "carry": {
+                        "title": "Order notes"
+                      },
                       "days": "time",
                       "empty": "No notes yet.",
                       "id": "notes",
@@ -3646,6 +3982,19 @@
                             "started": "job.started",
                             "state": "job.state",
                             "steps": "job.steps"
+                          },
+                          "proposals": {
+                            "can": "can",
+                            "confirm": "confirm_proposal",
+                            "confirm_label": "Confirm",
+                            "decline": "decline_proposal",
+                            "decline_label": "Decline",
+                            "field": "proposals",
+                            "key": "id",
+                            "lines": "lines",
+                            "note": "note",
+                            "state": "state",
+                            "title": "title"
                           },
                           "reactions": {
                             "action": "react",
@@ -3892,6 +4241,19 @@
                             "started": "job.started",
                             "state": "job.state",
                             "steps": "job.steps"
+                          },
+                          "proposals": {
+                            "can": "can",
+                            "confirm": "confirm_proposal",
+                            "confirm_label": "Confirm",
+                            "decline": "decline_proposal",
+                            "decline_label": "Decline",
+                            "field": "proposals",
+                            "key": "id",
+                            "lines": "lines",
+                            "note": "note",
+                            "state": "state",
+                            "title": "title"
                           },
                           "reactions": {
                             "action": "react",
@@ -4277,5 +4639,9 @@
       }
     }
   },
-  "version": "1.0.0"
+  "version": "1.0.0",
+  "workspace_operations": [
+    "groups_add_member",
+    "invitations_create"
+  ]
 }

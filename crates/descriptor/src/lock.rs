@@ -117,6 +117,61 @@ pub struct LockedDependency {
     /// (`E_OLAP_REF`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub olap_entities: Vec<String>,
+    /// The dependency's scopes by their bare names (`read` and `write` among them), when it was pinned:
+    /// `celobus plugin check` refuses an agent's scope `<dependency>:<scope>` it does not have
+    /// ([`agent_dependency_scopes`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+}
+
+/// The scopes a dependency's lock entry records for `d` (see [`LockedDependency::scopes`]): the implicit ones, then
+/// those it declares.
+pub fn dependency_scopes(d: &Descriptor) -> Vec<String> {
+    let mut out: Vec<String> = crate::IMPLICIT_SCOPES
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    for s in &d.scopes {
+        if !out.contains(&s.name) {
+            out.push(s.name.clone());
+        }
+    }
+    out
+}
+
+/// The agents' scopes of another plugin (`<dependency>:<scope>`) against the dependency's contract pinned in the lock
+/// (`E_AGENT_SCOPES`): the dependency must declare the scope (`read` and `write` always exist). A dependency the lock
+/// does not pin is left to the dependency checks.
+pub fn agent_dependency_scopes(d: &Descriptor, lock: &Lock) -> Vec<crate::Error> {
+    let mut out = vec![];
+    for a in &d.agents {
+        for (j, s) in a.scopes.iter().enumerate() {
+            let Some((plugin, name)) = s.split_once(':') else {
+                continue;
+            };
+            let Some(dep) = lock.dependencies.iter().find(|x| x.plugin == plugin) else {
+                continue;
+            };
+            let known =
+                crate::IMPLICIT_SCOPES.contains(&name) || dep.scopes.iter().any(|x| x == name);
+            if !known {
+                out.push(
+                    crate::Error::new(
+                        "E_AGENT_SCOPES",
+                        format!("agents[{}].scopes[{j}]", a.name),
+                        format!(
+                            "{s:?}: {plugin} {} declares no scope {name:?}",
+                            dep.version
+                        ),
+                    )
+                    .help(format!(
+                        "name a scope {plugin} declares; when a newer version declares it, run celobus plugin add {plugin}"
+                    )),
+                );
+            }
+        }
+    }
+    out
 }
 
 /// The fields a dependent reads of `entity` of the provider `d`: `id` and every field with its wire type, when the
@@ -725,11 +780,40 @@ pub fn compare(old: &Descriptor, new: &Descriptor) -> Vec<Change> {
         }
     }
     changes.extend(gates(old, new));
+    changes.extend(opened(old, new));
     changes.extend(exports(old, new));
     changes.extend(crate::ui_check::ui_changes(old, new));
     changes.extend(crate::settings::changes(old, new));
     changes
 }
+
+/// A widening: an endpoint `new` opens to the internet that `old` did not (a new public endpoint, or one whose auth
+/// became public). Not breaking; the install and upgrade review shows it, and it needs a minor version.
+fn opened(old: &Descriptor, new: &Descriptor) -> Vec<Change> {
+    new.endpoints
+        .iter()
+        .filter(|n| n.is_public())
+        .filter_map(|n| {
+            let path = format!("endpoints[{}]", n.name);
+            let message = match old.endpoints.iter().find(|o| o.name == n.name) {
+                None => format!(
+                    "{} is a new public endpoint: anyone may call it without signing in",
+                    n.name
+                ),
+                Some(o) if !o.is_public() => format!(
+                    "{} became public (it was {}): anyone may call it without signing in",
+                    n.name,
+                    format!("{:?}", o.auth).to_lowercase()
+                ),
+                Some(_) => return None,
+            };
+            Some(Change::new(OPENED, path, message, false))
+        })
+        .collect()
+}
+
+/// The code of [`opened`]'s changes.
+pub const OPENED: &str = "W_CONTRACT_ENDPOINT_PUBLIC";
 
 /// The permissions an entity exports for `via` are a contract with the plugins that build on them: removing one
 /// is breaking; changing its grant changes what the dependents grant (a warning, named in the plan). An exported
@@ -768,11 +852,28 @@ fn exports(old: &Descriptor, new: &Descriptor) -> Vec<Change> {
                     Some(_) => {}
                 }
             }
-            let masked = |a: Option<&crate::access::Access>, field: &str| {
-                a.is_some_and(|a| a.masks.iter().any(|m| m.field == field))
+            let mask = |a: Option<&'_ crate::access::Access>, field: &str| {
+                a.and_then(|a| a.masks.iter().find(|m| m.field == field).cloned())
             };
             for f in &n.fields {
-                if !masked(Some(oa), &f.name) && masked(n.access.as_ref(), &f.name) {
+                let (was, now) = (mask(Some(oa), &f.name), mask(n.access.as_ref(), &f.name));
+                if let (Some(was), Some(now)) = (&was, &now)
+                    && now.scopes.iter().any(|s| !was.scopes.contains(s))
+                {
+                    out.push(Change::new(
+                        "W_CONTRACT_EXPORT_CHANGED",
+                        format!("entities[{}].access.masks", o.name),
+                        format!(
+                            "the mask of {}.{} needs scope {} now: the plugins that read {} see it empty unless the reader holds it",
+                            o.name,
+                            f.name,
+                            now.scopes.join(", "),
+                            o.name
+                        ),
+                        false,
+                    ));
+                }
+                if was.is_none() && now.is_some() {
                     out.push(Change::new(
                         "W_CONTRACT_EXPORT_CHANGED",
                         format!("entities[{}].access.masks", o.name),
@@ -794,7 +895,8 @@ fn exports(old: &Descriptor, new: &Descriptor) -> Vec<Change> {
             let path = format!("entities[{}].access.export", o.name);
             match na {
                 Some(na) if na.export.contains(perm) => {
-                    if na.grant(perm) != oa.grant(perm) {
+                    if na.grant(perm) != oa.grant(perm) || na.scopes_of(perm) != oa.scopes_of(perm)
+                    {
                         out.push(Change::new(
                             "W_CONTRACT_EXPORT_CHANGED",
                             path,
@@ -844,8 +946,8 @@ impl Bump {
 }
 
 /// What a release from the published `old` to `new` needs: major for a breaking change ([`compare`]), minor when
-/// the contract grew (an endpoint, message, field, enum value, entity, role, scope, capability or agent) or the
-/// settings changed without breaking ([`crate::settings::changes`]), else patch. The second value names what decided
+/// the contract grew (an endpoint, message, field, enum value, entity, role, scope, capability or agent), an endpoint
+/// became public ([`OPENED`]) or the settings changed without breaking ([`crate::settings::changes`]), else patch. The second value names what decided
 /// it.
 pub fn bump_needed(old: &Descriptor, new: &Descriptor) -> (Bump, Vec<String>) {
     let changes = compare(old, new);
@@ -862,7 +964,7 @@ pub fn bump_needed(old: &Descriptor, new: &Descriptor) -> (Bump, Vec<String>) {
     added.extend(
         changes
             .into_iter()
-            .filter(|c| c.code.starts_with("W_SETTINGS_"))
+            .filter(|c| c.code.starts_with("W_SETTINGS_") || c.code == OPENED)
             .map(|c| c.message),
     );
     if !added.is_empty() {
@@ -919,7 +1021,10 @@ fn auth_admits(a: Auth) -> &'static [Auth] {
 fn gates(old: &Descriptor, new: &Descriptor) -> Vec<Change> {
     let mut out = vec![];
     let scopes = |e: &crate::Endpoint| -> BTreeSet<String> {
-        if e.scopes.is_empty() {
+        if e.is_public() {
+            // a public endpoint needs no scope
+            BTreeSet::new()
+        } else if e.scopes.is_empty() {
             [DEFAULT_SCOPE.to_string()].into()
         } else {
             e.scopes.iter().cloned().collect()
@@ -1191,19 +1296,64 @@ mod tests {
         assert_eq!(c.len(), 1);
         assert_eq!(c[0].code, "E_CONTRACT_GATE_NARROWED");
         assert!(c[0].message.contains("orders_write") && c[0].message.contains("manager"));
-        assert!(
-            compare(
-                &ep(json!([]), json!([]), "any"),
-                &ep(json!(["clerk"]), json!([]), "public")
-            )
-            .len()
-                == 1
-        );
+        let codes: Vec<&str> = compare(
+            &ep(json!([]), json!([]), "any"),
+            &ep(json!(["clerk"]), json!([]), "public"),
+        )
+        .iter()
+        .map(|c| c.code)
+        .collect();
+        assert_eq!(codes, ["E_CONTRACT_GATE_NARROWED", OPENED]);
 
         assert!(is_major_bump("1.4.2", "2.0.0"));
         assert!(!is_major_bump("1.4.2", "1.5.0"));
         assert!(is_major_bump("0.3.1", "0.4.0"));
         assert!(!is_major_bump("0.3.1", "0.3.2"));
+    }
+
+    #[test]
+    fn an_endpoint_opened_to_the_internet_is_a_widening() {
+        let d = |endpoints: Value| {
+            desc(json!({ "messages": [{ "name": "R", "fields": [] }], "endpoints": endpoints }))
+        };
+        let typed = |auth: &str, scopes: Value| json!({ "name": "Subscribe", "input": "R", "output": "R", "auth": auth, "scopes": scopes });
+        let hook = json!({ "name": "PaymentHook", "input": "", "output": "", "auth": "public", "raw": true,
+                           "methods": ["POST"] });
+        let old = d(json!([typed("user", json!(["write"]))]));
+        // a typed endpoint made public (its scope dropped), and a new public raw endpoint
+        let new = d(json!([typed("public", json!([])), hook.clone()]));
+        let c = compare(&old, &new);
+        assert_eq!(
+            c.iter()
+                .map(|c| (c.code, c.path.as_str(), c.breaking))
+                .collect::<Vec<_>>(),
+            [
+                (OPENED, "endpoints[Subscribe]", false),
+                (OPENED, "endpoints[PaymentHook]", false)
+            ]
+        );
+        assert!(
+            c[0].message.contains("became public (it was user)"),
+            "{}",
+            c[0].message
+        );
+        assert!(
+            c[1].message.contains("new public endpoint"),
+            "{}",
+            c[1].message
+        );
+        // already public: nothing to say
+        assert!(compare(&new, &new).is_empty());
+        // public back to user narrows the gate (it needs a scope again), as any narrower auth does
+        let codes: Vec<&str> = compare(&new, &d(json!([typed("user", json!([])), hook])))
+            .iter()
+            .map(|c| c.code)
+            .collect();
+        assert_eq!(codes, ["E_CONTRACT_GATE_NARROWED"]);
+        // opening one needs a minor version
+        let (b, why) = bump_needed(&old, &d(json!([typed("public", json!([]))])));
+        assert_eq!(b, Bump::Minor);
+        assert!(why[0].contains("became public"), "{why:?}");
     }
 
     #[test]

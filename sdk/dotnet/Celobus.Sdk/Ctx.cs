@@ -101,7 +101,9 @@ public sealed class Ctx
     /// The same context with the system's rights on the plugin's own entities: its repository calls (and the
     /// transactions it begins) bypass the access rules within the scope the plugin declares for <c>authz:bypass</c>
     /// (<c>.Bypass&lt;Note&gt;(Perm.Read)</c>; outside it, 403 <c>capability_missing</c>), read masked columns, and are
-    /// recorded in the workspace's audit with the caller, the request and <paramref name="reason"/>.
+    /// recorded in the workspace's audit with the caller, the request and <paramref name="reason"/>. Its
+    /// <c>Agents.Run</c> and <c>Agents.Send</c> act as the plugin itself, on its own agents
+    /// (<see cref="AgentRunOptions.OnBehalfOf"/>).
     /// </summary>
     public Ctx AsSystem(string reason) => new(_syscalls, Plugin, Request, Caller, Log, Cancelled, Tx, reason, Job);
 
@@ -142,11 +144,60 @@ public sealed class Ctx
     public Agents Agents => new(this);
 
     /// <summary>
+    /// Workspace operations as the caller of the request (Workspace.cs): invite people, change groups, grant roles, or
+    /// any operation the plugin declares with <c>Plugin.WorkspaceOperations</c>, with the caller's own workspace
+    /// permissions, never the plugin's.
+    /// </summary>
+    public Workspace Workspace => new(this);
+
+    /// <summary>
     /// The plugin's files (Files.cs): <c>Open(file)</c> reads one as a <see cref="Stream"/>, <c>Create(name, type)</c>
     /// writes a new one, <c>Head(file)</c> tells what is known of it. A plugin reaches only its own files: those it was
     /// given (a request's or a job payload's <c>File</c> fields, a call's answer, a row) and those it made.
     /// </summary>
     public Files Files => new(this);
+
+    /// <summary>
+    /// Access introspection of the plugin's own entities (Introspection.cs): <c>Who&lt;T&gt;(id, perm)</c> holds a
+    /// permission on a row, and why; <c>Explain&lt;T&gt;(id, perm, user)</c> whether one member does.
+    /// </summary>
+    public AccessIntrospection Access => new(this);
+
+    /// <summary>
+    /// The credentials of an <c>api</c> connection, fresh: <c>&lt;name&gt;</c> of one of the plugin's connections, or
+    /// <c>&lt;dependency&gt;.&lt;name&gt;</c> of one it declares with <c>Plugin.UsesConnection</c>. A connection on
+    /// OAuth 2.0 is refreshed by the platform; the plugin never sees a refresh token or a client secret. The plugin's
+    /// code calls the API itself:
+    /// <code>
+    /// var gh = await ctx.Connection("github");
+    /// using var req = new HttpRequestMessage(HttpMethod.Get, $"{gh.BaseUrl}/user/repos");
+    /// foreach (var (name, value) in gh.Headers) req.Headers.TryAddWithoutValidation(name, value);
+    /// </code>
+    /// The caller of the request or job run must hold one of the connection's roles (a dependency's connection: one of
+    /// the roles the dependency lists); code with no caller (a schedule, a job run as the system) always may.
+    /// Errors: 404 <c>unknown_connection</c> (not a connection the plugin may read), 403 <c>missing_role</c> (the caller
+    /// holds none of the connection's roles, <c>Connection.Roles</c>), 409 <c>not_set_up</c> (an owner or admin has not
+    /// filled it in), 409 <c>needs_sign_in</c> (an owner or admin has to sign in to it again: tell the person so), 503
+    /// <c>cancelled</c> (the request or run has ended), 503 <c>unavailable</c> (try again in a moment).
+    /// </summary>
+    public async Task<ConnectionAuth> Connection(string name)
+    {
+        var r = await RawSyscall(new Syscall { Connection = new ConnectionGet { Name = name, RequestId = Request.Id } });
+        if (!string.IsNullOrEmpty(r.Error))
+        {
+            // an `unavailable` refusal comes as `unavailable: <why>`: keep the why
+            const string unavailable = "unavailable: ";
+            throw r.Error.StartsWith(unavailable, StringComparison.Ordinal)
+                ? PluginError.Unavailable(r.Error[unavailable.Length..])
+                : SyscallFailed(r.Error, r.ErrorDetails);
+        }
+        var c = r.Connection ?? throw new PluginError(500, "internal", "the platform answered connection with something else");
+        return new ConnectionAuth(
+            c.Name.Length > 0 ? c.Name : name,
+            c.BaseUrl,
+            new Dictionary<string, string>(c.Headers),
+            c.ExpiresAtMs);
+    }
 
     /// <summary>What reads and writes the bytes of files (<see cref="Files"/>).</summary>
     internal HttpClient Http => _syscalls.Http;
@@ -407,7 +458,7 @@ public sealed class Ctx
     }
 
     /// <summary>
-    /// A syscall; an admission refusal (<c>call_undeclared: …</c>, <c>missing_role: …</c>) becomes 403 with its code,
+    /// A syscall; an admission refusal (<c>call_undeclared: …</c>, <c>missing_role: …</c>, <c>missing_scope: …</c>) becomes 403 with its code,
     /// a refusal of an agent or a notification call (<c>unknown_agent: …</c>, <c>follow_limit: …</c>) its own status and code, any other
     /// error result <see cref="PluginError.Unavailable(string)"/>.
     /// </summary>
@@ -423,12 +474,21 @@ public sealed class Ctx
     /// <summary>
     /// What the platform refuses an <c>agent_*</c> syscall with, and the status each code answers: an agent or a run the
     /// plugin does not have is 404, a run that ended the platform's <c>run_ended</c> conflict; of a start in a group,
-    /// a group the plugin did not found is 404, an agent that is in the group already and a full group are conflicts.
+    /// a group the plugin did not found is 404, an agent that is in the group already and a full group are conflicts; of
+    /// delegated mode, a mode the agent does not declare (<c>mode_not_declared</c>) and a start or message with no person
+    /// to act for (<c>speaker_required</c>) are 400, a person who may not drive the agent (<c>speaker_not_allowed</c>)
+    /// or who left the workspace (<c>speaker_left</c>) 403, a call of a turn that has ended (<c>turn_ended</c>), a start
+    /// across modes (<c>mode_not_supported</c>) and a message between runs that serve different people
+    /// (<c>mode_mismatch</c>) conflicts, a run with 50 waiting inputs (<c>run_busy</c>) 429. A workspace call's
+    /// <c>forbidden</c> is 403 too.
     /// </summary>
     private static readonly Dictionary<string, int> AgentRefusals = new()
     {
         ["unknown_agent"] = 404, ["not_found"] = 404, ["run_ended"] = 409, ["bad_request"] = 400, ["forbidden"] = 403,
         ["unknown_group"] = 404, ["agent_in_group"] = 409, ["group_full"] = 409,
+        // delegated mode
+        ["mode_not_declared"] = 400, ["speaker_required"] = 400, ["speaker_not_allowed"] = 403, ["speaker_left"] = 403,
+        ["turn_ended"] = 409, ["mode_not_supported"] = 409, ["mode_mismatch"] = 409, ["run_busy"] = 429,
     };
 
     /// <summary>What the platform refuses a <c>notify_*</c> syscall with besides the db codes (<c>invalid</c>, <c>capability_missing</c>).</summary>
@@ -436,7 +496,7 @@ public sealed class Ctx
 
     /// <summary>
     /// What the platform refuses a job call with besides the db codes (<c>invalid</c>, <c>not_found</c>): a full queue,
-    /// a payload over 64 KiB, and any call of a run that was stopped (<c>cancelled</c>).
+    /// a payload over 64 KiB, and any call of a request or run that has ended or was stopped (<c>cancelled</c>).
     /// </summary>
     private static readonly Dictionary<string, int> JobRefusals = new() { ["queue_full"] = 429, ["payload_too_large"] = 413, ["cancelled"] = 503 };
 
@@ -450,6 +510,12 @@ public sealed class Ctx
         ["file_gone"] = 410, ["file_too_large"] = 413, ["quota_exceeded"] = 507, ["file_size_mismatch"] = 409,
         ["file_not_uploaded"] = 409, ["read_only"] = 409, ["file_unknown"] = 409, ["too_much_unattached"] = 507,
         ["too_many_unattached"] = 429,
+    };
+
+    /// <summary>What the platform refuses <c>ctx.Connection(name)</c> with besides <c>unavailable</c>.</summary>
+    private static readonly Dictionary<string, int> ConnectionRefusals = new()
+    {
+        ["unknown_connection"] = 404, ["not_set_up"] = 409, ["needs_sign_in"] = 409,
     };
 
     /// <summary>
@@ -474,7 +540,8 @@ public sealed class Ctx
         var i = error.IndexOf(": ", StringComparison.Ordinal);
         if (i > 0 && Denials.Contains(error[..i])) return PluginError.Domain(error[..i], 403, error[(i + 2)..]);
         if (i > 0 && (AgentRefusals.TryGetValue(error[..i], out var status) || NotifyRefusals.TryGetValue(error[..i], out status)
-                      || JobRefusals.TryGetValue(error[..i], out status) || FileRefusals.TryGetValue(error[..i], out status)))
+                      || JobRefusals.TryGetValue(error[..i], out status) || FileRefusals.TryGetValue(error[..i], out status)
+                      || ConnectionRefusals.TryGetValue(error[..i], out status)))
             return new PluginError(status, error[..i], error[(i + 2)..]);
         if (i > 0 && DbRefusals.TryGetValue(error[..i], out var db))
         {
@@ -520,12 +587,16 @@ public sealed record PluginInfo(string Id, string Version)
 /// <summary>The request being served.</summary>
 public sealed class RequestInfo
 {
-    internal RequestInfo(ulong id, string endpoint, DateTimeOffset deadline, string? idempotencyKey)
+    internal RequestInfo(ulong id, string endpoint, DateTimeOffset deadline, string? idempotencyKey,
+        string clientAddress = "", string url = "", BodyFormat bodyFormat = BodyFormat.Unspecified)
     {
         Id = id;
         Endpoint = endpoint;
         Deadline = deadline;
         IdempotencyKey = idempotencyKey;
+        ClientAddress = clientAddress;
+        Url = url;
+        BodyFormat = bodyFormat;
     }
 
     /// <summary>The platform's id of the request (dependency calls carry it).</summary>
@@ -539,6 +610,40 @@ public sealed class RequestInfo
 
     /// <summary>The <c>Idempotency-Key</c> header, when given.</summary>
     public string? IdempotencyKey { get; }
+
+    /// <summary>
+    /// The client's address as the platform saw it (behind its own proxies); empty for a call from another plugin, a
+    /// job's run or a system call. The only client address to trust: forwarding headers never reach the plugin.
+    /// </summary>
+    public string ClientAddress { get; }
+
+    /// <summary>
+    /// The public URL the request was made to (scheme, host, path, query); empty for a call from another plugin, a
+    /// job's run or a system call.
+    /// </summary>
+    public string Url { get; }
+
+    /// <summary>
+    /// What the caller sent: JSON, or a form the platform turned into the request message (an endpoint takes both);
+    /// <see cref="Sdk.BodyFormat.Unspecified"/> for a raw endpoint, a job's run or a system call.
+    /// </summary>
+    public BodyFormat BodyFormat { get; }
+}
+
+/// <summary>What the caller of an endpoint sent (<see cref="RequestInfo.BodyFormat"/>).</summary>
+public enum BodyFormat
+{
+    /// <summary>Not told: a raw endpoint (it reads the body itself), a job's run, a system call.</summary>
+    Unspecified,
+
+    /// <summary>A JSON body.</summary>
+    Json,
+
+    /// <summary>An <c>application/x-www-form-urlencoded</c> form, mapped by name onto the request message.</summary>
+    FormUrlencoded,
+
+    /// <summary>A <c>multipart/form-data</c> form, its plain fields mapped by name onto the request message.</summary>
+    FormMultipart,
 }
 
 /// <summary>What calls a request.</summary>
@@ -548,7 +653,28 @@ public enum CallerKind
     None,
     Person,
     Service,
+
+    /// <summary>
+    /// A person, through an agent's run in delegated mode (<see cref="Caller.Actors"/> names the agents the call came
+    /// through): never taken for <see cref="Person"/>. <see cref="Caller.UserId"/> is the person the call acts for (the
+    /// speaker: who wrote the turn the run serves), <see cref="Caller.Roles"/> and <see cref="Caller.Groups"/> all of
+    /// theirs, <see cref="Caller.Scopes"/> only those the run holds.
+    /// </summary>
+    Delegated,
+
+    /// <summary>
+    /// The caller of a public endpoint who sent no token: no user, roles, groups or scopes. Never the system: the
+    /// plugin's writes are refused (403 <c>forbidden</c>) unless the handler switches to <c>ctx.AsSystem(reason)</c>,
+    /// and reads see only what is granted to anyone.
+    /// </summary>
+    Anonymous,
 }
+
+/// <summary>An agent a call came through (<see cref="Caller.Actors"/>).</summary>
+/// <param name="UserId">The agent's account.</param>
+/// <param name="DisplayName">The agent's title.</param>
+/// <param name="Agent">The agent, <c>&lt;plugin&gt;.&lt;name&gt;</c>.</param>
+public sealed record CallerActor(Id<Platform.User> UserId, string DisplayName, string Agent);
 
 /// <summary>Who calls a request, resolved by the platform from the workspace's members.</summary>
 public sealed class Caller
@@ -571,21 +697,35 @@ public sealed class Caller
     public static Caller TestUser(string userId) =>
         new("", new Id<Platform.User>(userId), CallerKind.Person, "Test User", [], [], []);
 
+    /// <summary>The caller of a public endpoint without a token (<see cref="CallerKind.Anonymous"/>), for unit tests of handlers.</summary>
+    public static Caller TestAnonymous() => new("", null, CallerKind.Anonymous, "", [], [], []);
+
     /// <summary>The same caller with these full role names added (<c>workspace.admin</c>, <c>&lt;plugin&gt;.&lt;role&gt;</c>); for tests.</summary>
     public Caller WithRoles(params string[] roles) =>
-        new(_plugin, UserId, Kind, DisplayName, [.. Roles, .. roles], Groups, Scopes) { AgentRun = AgentRun };
+        new(_plugin, UserId, Kind, DisplayName, [.. Roles, .. roles], Groups, Scopes) { AgentRun = AgentRun, Actors = Actors };
 
     /// <summary>The same caller with these full scope names added (<c>&lt;plugin&gt;:&lt;scope&gt;</c>); for tests.</summary>
     public Caller WithScopes(params string[] scopes) =>
-        new(_plugin, UserId, Kind, DisplayName, Roles, Groups, [.. Scopes, .. scopes]) { AgentRun = AgentRun };
+        new(_plugin, UserId, Kind, DisplayName, Roles, Groups, [.. Scopes, .. scopes]) { AgentRun = AgentRun, Actors = Actors };
 
     /// <summary>The same caller as an agent working on this run; for tests.</summary>
     public Caller WithAgentRun(string run) =>
-        new(_plugin, UserId, Kind, DisplayName, Roles, Groups, Scopes) { AgentRun = run };
+        new(_plugin, UserId, Kind, DisplayName, Roles, Groups, Scopes) { AgentRun = run, Actors = Actors };
+
+    /// <summary>
+    /// The same person calling through agents' runs in delegated mode (tests): <see cref="Kind"/> becomes
+    /// <see cref="CallerKind.Delegated"/> and <see cref="Actors"/> these agents, in delegation order (the first the
+    /// agent the person started, the last the one making the call). The roles stay the person's; give the run's
+    /// scopes with <see cref="WithScopes"/>:
+    /// <c>Caller.TestUser("u1").WithRoles("crm.broker").ViaAgents(new(new("sa-1"), "Assistant", "crm.assistant"))
+    /// .WithScopes("crm:read").WithAgentRun("run-1")</c>.
+    /// </summary>
+    public Caller ViaAgents(params CallerActor[] agents) =>
+        new(_plugin, UserId, CallerKind.Delegated, DisplayName, Roles, Groups, Scopes) { AgentRun = AgentRun, Actors = [.. agents] };
 
     /// <summary>The same caller of this plugin (its roles and scopes read against it).</summary>
     internal Caller For(string plugin) =>
-        new(plugin, UserId, Kind, DisplayName, Roles, Groups, Scopes) { AgentRun = AgentRun };
+        new(plugin, UserId, Kind, DisplayName, Roles, Groups, Scopes) { AgentRun = AgentRun, Actors = Actors };
 
     internal Caller(string plugin, Principal? p)
     {
@@ -596,6 +736,8 @@ public sealed class Caller
         {
             Principal.Types.Kind.Person => CallerKind.Person,
             Principal.Types.Kind.Service => CallerKind.Service,
+            Principal.Types.Kind.Delegated => CallerKind.Delegated,
+            Principal.Types.Kind.Anonymous => CallerKind.Anonymous,
             _ => CallerKind.None,
         };
         DisplayName = p.DisplayName;
@@ -603,6 +745,7 @@ public sealed class Caller
         Groups = [.. p.Groups.Select(g => new Id<Platform.Group>(g))];
         Scopes = [.. p.Scopes];
         AgentRun = string.IsNullOrEmpty(p.AgentRun) ? null : p.AgentRun;
+        Actors = [.. p.Actors.Select(a => new CallerActor(new Id<Platform.User>(a.UserId), a.DisplayName, a.Agent))];
     }
 
     /// <summary>The user, or null without one.</summary>
@@ -612,12 +755,18 @@ public sealed class Caller
 
     public string DisplayName { get; } = "";
 
-    /// <summary>Effective roles: <c>workspace.*</c> and plugin roles <c>&lt;plugin&gt;.&lt;role&gt;</c>.</summary>
+    /// <summary>
+    /// Effective roles: <c>workspace.*</c> and plugin roles <c>&lt;plugin&gt;.&lt;role&gt;</c>. Through an agent's
+    /// delegated run, all the roles of the person the call acts for.
+    /// </summary>
     public IReadOnlyList<string> Roles { get; } = [];
 
     public IReadOnlyList<Id<Platform.Group>> Groups { get; } = [];
 
-    /// <summary>The token's scopes for this plugin, <c>&lt;plugin&gt;:&lt;scope&gt;</c>.</summary>
+    /// <summary>
+    /// The caller's scopes for this plugin, <c>&lt;plugin&gt;:&lt;scope&gt;</c>. A person holds every scope; a call from
+    /// an agent's run (either mode) only those both the agent and whoever wrote into the turn being served hold.
+    /// </summary>
     public IReadOnlyList<string> Scopes { get; } = [];
 
     /// <summary>When the caller is an agent working on a run: that run's id (null otherwise). An agent calls the
@@ -625,16 +774,38 @@ public sealed class Caller
     /// does to the record the run was started for.</summary>
     public string? AgentRun { get; private init; }
 
+    /// <summary>
+    /// The agents the call came through, in delegation order: the first is the agent the person (or the plugin)
+    /// started first, the last the agent making this call. Empty for a call that does not come from an agent's run.
+    /// For a <see cref="CallerKind.Delegated"/> call <see cref="UserId"/> and <see cref="DisplayName"/> are the person
+    /// the call acts for (the speaker: who wrote the turn the run serves); for a call of a run in service mode the last
+    /// actor is the agent itself, whose account is also <see cref="UserId"/>.
+    /// </summary>
+    public IReadOnlyList<CallerActor> Actors { get; private init; } = [];
+
+    /// <summary>
+    /// A person calling themselves (<see cref="CallerKind.Person"/>); false for a person through an agent
+    /// (<see cref="CallerKind.Delegated"/>), a service account and no caller.
+    /// </summary>
+    public bool IsPerson => Kind == CallerKind.Person;
+
+    /// <summary>The caller of a public endpoint who sent no token (<see cref="CallerKind.Anonymous"/>); never the system.</summary>
+    public bool IsAnonymous => Kind == CallerKind.Anonymous;
+
     /// <summary>The user; 401 <c>unauthenticated</c> without one.</summary>
     public Id<Platform.User> User() => UserId ?? throw PluginError.Unauthenticated();
 
-    /// <summary>Holds the role (a plugin role of this plugin, or a <c>workspace.*</c> role).</summary>
-    public bool Has(Role role) => Roles.Contains(role.IsPlatform || role.Name.Contains('.') ? role.Name : $"{_plugin}.{role.Name}");
+    /// <summary>Holds the role (a plugin role of this plugin, or a <c>workspace.*</c> role), as <see cref="Roles"/> lists it.</summary>
+    public bool Has(Role role) => Roles.Contains(FullName(role));
 
-    /// <summary>The token carries this plugin's scope.</summary>
+    private string FullName(Role role) => role.IsPlatform || role.Name.Contains('.') ? role.Name : $"{_plugin}.{role.Name}";
+
+    /// <summary>The caller carries this plugin's scope (<see cref="Scopes"/>).</summary>
     public bool HasScope(Scope scope) => Scopes.Contains(scope.Name.Contains(':') ? scope.Name : $"{_plugin}:{scope.Name}");
 
-    public override string ToString() => UserId is { } u ? $"{Kind.ToString().ToLowerInvariant()}:{u}" : "(nobody)";
+    public override string ToString() => UserId is not { } u ? (IsAnonymous ? "(anonymous)" : "(nobody)")
+        : Kind == CallerKind.Delegated && Actors.Count > 0 ? $"{u} via {Actors[^1].Agent}"
+        : $"{Kind.ToString().ToLowerInvariant()}:{u}";
 }
 
 /// <summary>A workspace member from the directory.</summary>

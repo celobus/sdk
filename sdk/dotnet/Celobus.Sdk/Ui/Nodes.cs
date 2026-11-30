@@ -2,7 +2,7 @@
 // dashboard, `BoardNode`):
 // structure, navigation, data, input, actions and feedback. `Ui.*` makes them;
 // a primitive with options of its own is a typed node (`ButtonNode.Danger()`, `TableNode<Order>.Money(..)`), and every
-// node takes `.Visible(cond)`, `.Enabled(cond)` and `.Fallback(node)`.
+// node takes `.Visible(cond)`, `.Enabled(cond)`, `.Fallback(node)` and `.Side()`.
 using System.Linq.Expressions;
 using System.Text.Json.Nodes;
 
@@ -39,6 +39,19 @@ public static class NodeExtensions
     public static TNode Fallback<TNode>(this TNode node, Node fallback) where TNode : Node
     {
         node.Outer["fallback"] = fallback;
+        return node;
+    }
+
+    /// <summary>
+    /// A part of a record drawn beside it: on a wide record page it takes the right column, full height, and scrolls
+    /// itself (a conversation on the record: a <c>Stack</c> of a header line, a <c>Stream</c> and a <c>Composer</c>);
+    /// everywhere else, and in a client that does not know it, it is drawn in place. Only on a direct child of the
+    /// record's <c>Stack</c> (the one that starts with its <c>RecordHeader</c>), at most one per record:
+    /// <c>celobus plugin check</c> refuses it elsewhere (<c>E_UI_SIDE_PLACE</c>) and a second one (<c>E_UI_SIDE_MANY</c>).
+    /// </summary>
+    public static TNode Side<TNode>(this TNode node) where TNode : Node
+    {
+        node.Outer["side"] = true;
         return node;
     }
 }
@@ -569,6 +582,76 @@ public sealed class ListNode<TRow> : Node
         Body["group_label"] = label;
         return this;
     }
+
+    /// <summary>
+    /// The row's leading agent tile (catalog 4): the glyph named by <paramref name="icon"/> on a plain tile. A row whose
+    /// icon is empty shows its avatar or the title's initials.
+    /// </summary>
+    public ListNode<TRow> Tile<TI>(Expression<Func<TRow, TI>> icon)
+    {
+        Body["tile"] = new UiObj { ["icon"] = FieldPath.Of(icon) };
+        return this;
+    }
+
+    /// <summary>The same on the mark of <paramref name="engine"/> (<c>claude</c>, <c>codex</c>, <c>pi</c>; empty: a plain tile).</summary>
+    public ListNode<TRow> Tile<TI, TE>(Expression<Func<TRow, TI>> icon, Expression<Func<TRow, TE>> engine)
+    {
+        Body["tile"] = new UiObj { ["icon"] = FieldPath.Of(icon), ["engine"] = FieldPath.Of(engine) };
+        return this;
+    }
+
+    /// <summary>
+    /// The row whose <paramref name="key"/> equals this param is drawn selected (catalog 4); opening a row sets the param
+    /// to its key first, then runs <c>.Open(..)</c>.
+    /// </summary>
+    public ListNode<TRow> Selected<TP, TKey>(ParamRef<TP> param, Expression<Func<TRow, TKey>> key) => Select(param.Name, FieldPath.Of(key));
+
+    /// <summary>The same with a state.</summary>
+    public ListNode<TRow> Selected<TS, TKey>(StateRef<TS> state, Expression<Func<TRow, TKey>> key) => Select(state.Name, FieldPath.Of(key));
+
+    private ListNode<TRow> Select(string name, string key)
+    {
+        Body["select"] = new JsonObject { ["state"] = name, ["key"] = key };
+        return this;
+    }
+
+    /// <summary>
+    /// Consecutive rows with the same value of this field go under a small label of that value (<c>Today</c>,
+    /// <c>Earlier</c>; catalog 4); the endpoint orders the rows; an empty value has no label.
+    /// </summary>
+    public ListNode<TRow> Section<T>(Expression<Func<TRow, T>> field)
+    {
+        Body["section"] = FieldPath.Of(field);
+        return this;
+    }
+
+    /// <summary>
+    /// What is typed in the <c>.Search(..)</c> box goes into this state (catalog 4), for a query that reads it (usually
+    /// with <c>DebounceMs</c>); the rows are then not filtered here. Needs <c>.Search(..)</c>.
+    /// </summary>
+    public ListNode<TRow> SearchState(StateRef<string> state)
+    {
+        Body["search_state"] = state.Name;
+        return this;
+    }
+
+    /// <summary>A button (or a menu) on every row, run with the row (a <c>…</c> menu at the row's end in a side list).</summary>
+    public ListNode<TRow> RowButton(Func<Row<TRow>, Node> button)
+    {
+        RowActionList().Add(button(new Row<TRow>()));
+        return this;
+    }
+
+    /// <summary>Buttons or menus on every row (catalog 4 draws a <c>Ui.Menu(..)</c> as a <c>…</c> button at the row's end in a side list).</summary>
+    public ListNode<TRow> RowActions(params Node[] nodes)
+    {
+        RowActionList().AddRange(nodes);
+        return this;
+    }
+
+    private List<object>? _rowActions;
+
+    private List<object> RowActionList() => _rowActions ??= Body.List("row_actions", true);
 }
 
 /// <summary>Label/value pairs of one record.</summary>
@@ -947,9 +1030,6 @@ public sealed class VizNode : Node
     }
 }
 
-/// <summary>What the numbers of a card with time travel are.</summary>
-internal enum TimeRead { Flow, State, Scheduled }
-
 /// <summary>The form of a time control.</summary>
 public enum TimeControl
 {
@@ -978,7 +1058,8 @@ public enum TimeCompare
     Previous,
 }
 
-/// <summary>The length of a period: the words of a window and how far "Compare" goes back.</summary>
+/// <summary>The length of a period: the words of a window, how far "a year before" goes back and the calendar
+/// <c>.Upto(..)</c> counts in (without a grain "Compare" offers the period before).</summary>
 public enum TimeGrain { Day, Week, Month, Quarter, Year }
 
 /// <summary>Time travel of a chart or figure (catalog revision 4), for <see cref="VizNode.Time{TRow}"/>: what the
@@ -1763,6 +1844,12 @@ public sealed class AgentRunNode<TRes> : Node
 
     /// <summary>A field of a step: its lines.</summary>
     public AgentRunNode<TRes> StepLines<TStep, T>(Expression<Func<TStep, T>> field) => Put("step_lines", FieldPath.Of(field));
+
+    /// <summary>
+    /// Whose rights the run acts with (catalog 4): a response field holding the names, a list or one text. A
+    /// delegated run shows a chip "acts with the rights of: Sarah" (its speaker); an empty value shows none.
+    /// </summary>
+    public AgentRunNode<TRes> Rights<T>(Expression<Func<TRes, T>> field) => Put("rights", FieldPath.Of(field));
 }
 
 /// <summary>A list and its detail (<see cref="Ui.Split"/>), and of catalog 3 an app-like screen.</summary>
@@ -1800,6 +1887,19 @@ public sealed class SplitNode : Node
     public SplitNode Expand(StateRef<bool> state)
     {
         Body["expand"] = new UiObj { ["state"] = state.Name };
+        return this;
+    }
+
+    /// <summary>
+    /// The list side as a narrow left sidebar of a <c>.Fill()</c> split (catalog 4): <paramref name="width"/> px (200 to
+    /// 480), the detail taking the rest of the width as a column, blank while its <c>.Visible(..)</c> does not hold. With
+    /// <paramref name="min"/> and <paramref name="max"/> (both, in the same range) the sidebar's border drags its width,
+    /// kept per viewer. Not with <c>.Resize(..)</c>. With <c>.Expand(..)</c>, true hides the sidebar and a sidebar toggle
+    /// starts the detail's header.
+    /// </summary>
+    public SplitNode Sidebar(int width, int? min = null, int? max = null)
+    {
+        Body["sidebar"] = new UiObj { ["width"] = width, ["min"] = min, ["max"] = max };
         return this;
     }
 }

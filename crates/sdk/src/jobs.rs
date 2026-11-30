@@ -16,6 +16,7 @@
 //!         .describe("Remind unpaid orders")
 //!         .cron("0 9 * * 1-5")
 //!         .as_system()
+//!         .roles([Role::WORKSPACE_ADMIN])
 //!         .retry(Retry::exponential(3, Duration::from_secs(60)))
 //!         .timeout(Duration::from_secs(120))
 //! }
@@ -42,6 +43,7 @@ use serde_json::Value;
 
 use crate::ctx::Ctx;
 use crate::error::{Error, Result};
+use crate::identity::Role;
 use crate::message::{Message, Registry};
 use crate::types::Timestamp;
 
@@ -104,9 +106,11 @@ pub(crate) type JobHandler =
 /// (`RemindUnpaid` → `remind_unpaid`; `.name(..)` to choose another); its full name in logs and on screens is
 /// `<plugin>.<key>`. Enqueueing picks the job by the payload's type, so no two jobs share a payload message.
 ///
-/// Defaults: started only when enqueued (`.cron(..)` adds a schedule), as the caller who enqueued it
-/// (`.as_system()`: as the plugin's system principal), 3 retries 30 s apart backing off exponentially (`.retry(..)`),
-/// a timeout of 5 minutes (1 s to 1 h, `.timeout(..)`), one run at a time (1 to 64, `.concurrency(..)`).
+/// Defaults: started only when enqueued (`.cron(..)` adds a schedule), enqueued only by the plugin's code with no
+/// caller (a scheduled run, a run as the system; `.roles(..)`: by a caller holding one of them too), as whoever
+/// enqueued it (`.as_system()`: as the plugin's system principal), 3 retries 30 s apart backing off exponentially
+/// (`.retry(..)`), a timeout of 5 minutes (1 s to 1 h, `.timeout(..)`), one run at a time (1 to 64,
+/// `.concurrency(..)`).
 pub struct Job<P> {
     pub(crate) decl: JobDecl,
     _p: PhantomData<fn() -> P>,
@@ -122,6 +126,7 @@ pub(crate) struct JobDecl {
     pub(crate) description: String,
     pub(crate) cron: String,
     pub(crate) as_system: bool,
+    pub(crate) roles: Vec<String>,
     pub(crate) retry: Option<Retry>,
     pub(crate) timeout: Option<Duration>,
     pub(crate) concurrency: Option<u32>,
@@ -135,6 +140,7 @@ impl JobDecl {
             description: self.description.clone(),
             cron: self.cron.clone(),
             as_system: self.as_system,
+            roles: self.roles.clone(),
             retry: self.retry.map(|r| r.decl()),
             timeout_ms: self.timeout.map(|t| t.as_millis() as u64),
             concurrency: self.concurrency,
@@ -171,6 +177,7 @@ impl<P: Message> Job<P> {
                 description: String::new(),
                 cron: String::new(),
                 as_system: false,
+                roles: Vec::new(),
                 retry: None,
                 timeout: None,
                 concurrency: None,
@@ -202,6 +209,18 @@ impl<P: Message> Job<P> {
     /// Its runs run as the plugin's system principal, whoever enqueued them.
     pub fn as_system(mut self) -> Self {
         self.decl.as_system = true;
+        self
+    }
+
+    /// Who may enqueue it besides the plugin's code with no caller: a caller holding one of these roles, a role of
+    /// this plugin or a workspace role (`Role::WORKSPACE_MEMBER`; at most 32, each once). Anyone else is refused with
+    /// `missing_role`, and so is everyone when it has no roles. Its runs run as the caller who enqueued them (as the
+    /// system with [`as_system`](Self::as_system)); a scheduled run always runs as the system. The workspace's
+    /// "run now" follows the same rule for the person who starts it.
+    pub fn roles(mut self, roles: impl IntoIterator<Item = Role>) -> Self {
+        self.decl
+            .roles
+            .extend(roles.into_iter().map(|r| r.name().to_string()));
         self
     }
 
@@ -348,7 +367,9 @@ impl Jobs {
     /// In a declared transaction (`tx.jobs()`) the run is written in it and exists only if it commits; a singleton
     /// enqueue there may wait for a concurrent transaction enqueuing the same key. Errors: `invalid` (no job takes
     /// this payload, `at` more than a year ahead), `payload_too_large` (over 64 KiB: put larger input in an entity
-    /// and pass its id), `queue_full` (429: 10,000 pending runs of the plugin).
+    /// and pass its id), `queue_full` (429: 10,000 pending runs of the plugin), `missing_role` (403: the caller holds
+    /// none of the job's roles, `Job::roles`; a job without roles is enqueued by the system only: a schedule, a run
+    /// as the system, code with no caller), `cancelled` (503: the request or run making the call has ended).
     pub fn enqueue<P: Message>(&self, payload: P) -> Enqueue {
         Enqueue {
             ctx: self.ctx.clone(),
@@ -367,6 +388,7 @@ impl Jobs {
             .syscall(syscall::Call::JobCancel(pb::JobCancel {
                 run_id: run.as_ref().to_string(),
                 request_id: self.ctx.request().id(),
+                as_system: self.ctx.system(),
             }))
             .await?;
         match r {
@@ -428,6 +450,7 @@ impl Enqueue {
             singleton: self.singleton.clone(),
             request_id: self.ctx.request().id(),
             tx: self.ctx.tx(),
+            as_system: self.ctx.system(),
         })
     }
 }

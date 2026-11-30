@@ -2,7 +2,7 @@
 // plugin, the same as the Rust and C# versions. A reply notifies who it mentions, makes its author follow the thread
 // and tells the thread's other followers; a member follows a thread or stops; an agent's approval is asked with two
 // buttons and resolved by the one pressed. `--describe` must print sdk/conformance/notify/descriptor.json.
-import { endpoint, entity, notification, notify, plugin, role, t, ui, type Ctx, type EntityDef } from '@celobus/sdk';
+import { endpoint, entity, notification, notify, plugin, role, t, ui, workspace, type Ctx, type EntityDef } from '@celobus/sdk';
 import * as platform from '@celobus/sdk/platform';
 
 export const member = role({ title: 'Member' });
@@ -190,6 +190,28 @@ export default plugin({
   roles: { member },
   capabilities: { 'push:send': 'Tells people when they are mentioned or written to.' },
   notifications: [mention, threadReply],
+  connections: {
+    relay: {
+      kind: 'api',
+      title: 'Message relay',
+      baseUrl: 'https://relay.example.com/v1',
+      oauth: { grant: 'client_credentials', scopes: ['messages.send'] },
+      roles: [member, workspace.admin],
+    },
+    desk: {
+      kind: 'api',
+      title: 'Help desk',
+      description: 'Opens a ticket when a thread asks for help.',
+      oauth: { grant: 'device_code', scopes: ['tickets.read', 'tickets.write'] },
+      roles: [member],
+    },
+    calendar: {
+      kind: 'api',
+      oauth: { grant: 'authorization_code', scopes: ['calendar.read'], audience: 'https://calendar.example.com' },
+      roles: [workspace.admin],
+    },
+    status: { kind: 'api', baseUrl: 'https://status.example.com/api', roles: [member, workspace.member] },
+  },
   entities: { channel, post, approval },
   endpoints: { postReply, followThread, requestApproval, approve, decline },
   ui: ui.define({ screens: [channelScreen], overlays: [orderPanel] }),

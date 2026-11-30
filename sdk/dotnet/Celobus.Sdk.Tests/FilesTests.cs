@@ -256,6 +256,36 @@ public class FilesTests
     }
 
     [Fact]
+    public async Task ASystemContextsFileCallsCarryItsReason()
+    {
+        var store = new MemoryFiles { PartSize = 4, PageSize = 2 };
+        var calls = new List<V1.Syscall>();
+        var ctx = Context(new Recording(store, calls));
+        await using (var w = await ctx.Files.Create("a.txt", "text/plain"))
+        {
+            w.Write("abcdefghij"u8);
+            await w.Finish();
+        }
+        var plain = calls.Count;
+        await using (var w = await ctx.AsSystem("payment webhook").Files.Create("b.txt", "text/plain"))
+        {
+            w.Write("abcdefghij"u8);
+            await w.Finish();
+        }
+        string Reason(V1.Syscall c) => c.CallCase switch
+        {
+            V1.Syscall.CallOneofCase.FilesCreate => c.FilesCreate.AsSystem,
+            V1.Syscall.CallOneofCase.FilesParts => c.FilesParts.AsSystem,
+            V1.Syscall.CallOneofCase.FilesFinish => c.FilesFinish.AsSystem,
+            _ => throw new InvalidOperationException(c.CallCase.ToString()),
+        };
+        Assert.All(calls.Take(plain), c => Assert.Equal("", Reason(c)));
+        Assert.Equal([V1.Syscall.CallOneofCase.FilesCreate, V1.Syscall.CallOneofCase.FilesParts, V1.Syscall.CallOneofCase.FilesFinish],
+            calls.Skip(plain).Select(c => c.CallCase));
+        Assert.All(calls.Skip(plain), c => Assert.Equal("payment webhook", Reason(c)));
+    }
+
+    [Fact]
     public async Task AStreamWriterOverAFileIsDisposedBeforeFinish()
     {
         var store = new MemoryFiles { PartSize = 4 };

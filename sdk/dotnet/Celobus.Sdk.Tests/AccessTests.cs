@@ -112,6 +112,48 @@ public class AccessTests
     }
 
     [Fact]
+    public void AScopeAddsARequirementToARuleAGuardRuleAndAMask()
+    {
+        var sensitive = new Scope("sensitive");
+        var edit = new Scope("edit");
+        Plugin Pages(Scope declared) => Plugin.Create("notes").Version("1.0.0")
+            .Role(Manager)
+            .Scope(declared)
+            .Entity<Leaf>()
+            .Access<Leaf>(a =>
+            {
+                var author = a.Relation("author", a.Column(l => l.AuthorId));
+                a.Read(author | Manager).Scope(sensitive);
+                a.Update(author).Scope(edit).Scope(Scope.Write);
+                a.Permit("publish", Manager).Scope(edit);
+                a.Guard(l => l.State).To(PageState.Published, Grant.Holds("publish")).Scope(edit).ToAny(Role.WorkspaceAdmin);
+                a.Mask(l => l.Secret, Manager).Scope(sensitive);
+            });
+        var p = Pages(sensitive).Scope(edit);
+        Assert.Empty(p.Check());
+        var leaf = JsonNode.Parse(p.DescriptorJson())!["entities"]![0]!["access"]!;
+        static string J(string json) => JsonNode.Parse(json)!.ToJsonString();
+        Assert.Equal(J("""{"read":["sensitive"],"update":["edit","write"],"publish":["edit"]}"""), leaf["scopes"]!.ToJsonString());
+        // the scope applies to the rule it follows; a rule or a mask without one is written as before
+        Assert.Equal(
+            J("""[{"fields":["state"],"rules":[{"value":"published","grant":{"holds":"publish"},"scopes":["edit"]},{"value":null,"grant":{"role":"workspace.admin"}}]}]"""),
+            leaf["guards"]!.ToJsonString());
+        Assert.Equal(J("""[{"field":"secret","roles":["manager"],"scopes":["sensitive"]}]"""), leaf["masks"]!.ToJsonString());
+        Assert.Null(JsonNode.Parse(Notes().DescriptorJson())!["entities"]![1]!["access"]!["scopes"]);
+
+        // a scope the plugin does not declare
+        var errors = Pages(sensitive).Check().Select(e => $"{e.Code} {e.Path}").ToList();
+        Assert.Equal([
+            "E_ACCESS_SCOPE entities.leaf.access.scopes.update[0]",
+            "E_ACCESS_SCOPE entities.leaf.access.scopes.publish[0]",
+            "E_ACCESS_SCOPE entities.leaf.access.guards[0].rules[0].scopes[0]",
+        ], errors);
+        // a guard's scope follows one of its rules
+        Assert.Throws<InvalidOperationException>(() => Plugin.Create("notes").Version("1.0.0").Entity<Leaf>()
+            .Access<Leaf>(a => a.Guard(l => l.State).Scope(edit)));
+    }
+
+    [Fact]
     public void MisplacedRulesAreErrors()
     {
         var codes = Plugin.Create("notes").Version("1.0.0")
@@ -129,14 +171,14 @@ public class AccessTests
     [Fact]
     public async Task ASystemContextNamesItsReasonOnEveryCall()
     {
-        var cell = new FakeSyscalls(call => call.CallCase switch
+        var platform = new FakeSyscalls(call => call.CallCase switch
         {
             Syscall.CallOneofCase.DbCount => new SyscallResult { DbCount = new DbCountResult { Count = 3 } },
             Syscall.CallOneofCase.TxBegin => new SyscallResult { TxBegun = new TxBegun { Tx = 9 } },
             Syscall.CallOneofCase.TxCommit => new SyscallResult { Ok = new Empty() },
             _ => new SyscallResult { Error = "permission_denied: not yours" },
         });
-        var ctx = new Ctx(cell, new PluginInfo("notes", "1.0.0"),
+        var ctx = new Ctx(platform, new PluginInfo("notes", "1.0.0"),
             new RequestInfo(77, "Count", DateTimeOffset.UtcNow.AddSeconds(30), null),
             new Caller("notes", null), NullLogger.Instance, CancellationToken.None);
         var system = ctx.AsSystem("archive");
@@ -144,9 +186,9 @@ public class AccessTests
         Assert.Equal(3, await system.Transaction(tx => tx.Db<Leaf>().Count()));
         var denied = await Assert.ThrowsAsync<PluginError>(async () => await ctx.Db<Leaf>().Delete(new Id<Leaf>(Guid.Empty)));
         Assert.Equal((403, "permission_denied"), (denied.Status, denied.Code));
-        Assert.Equal("archive", cell.Calls[0].DbCount.AsSystem);
-        Assert.Equal("archive", cell.Calls[1].TxBegin.AsSystem);
-        Assert.Equal(("archive", 9UL), (cell.Calls[2].DbCount.AsSystem, cell.Calls[2].DbCount.Tx));
-        Assert.Equal("", cell.Calls[4].DbDelete.AsSystem);
+        Assert.Equal("archive", platform.Calls[0].DbCount.AsSystem);
+        Assert.Equal("archive", platform.Calls[1].TxBegin.AsSystem);
+        Assert.Equal(("archive", 9UL), (platform.Calls[2].DbCount.AsSystem, platform.Calls[2].DbCount.Tx));
+        Assert.Equal("", platform.Calls[4].DbDelete.AsSystem);
     }
 }

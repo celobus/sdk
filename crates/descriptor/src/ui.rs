@@ -164,6 +164,10 @@ pub struct State {
     pub ty: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<Json>,
+    /// The state's first value on a phone, instead of `default` (catalog 4; a sessions screen opens on a new session
+    /// on a desktop, on the list on a phone); `reset` returns it there too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone_default: Option<Json>,
     /// Params of the frame: when one of them changes, the state returns to its default (catalog 3; a tab that
     /// starts over in another conversation).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -649,6 +653,11 @@ pub struct Node {
     /// What an older client draws instead (display primitives only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback: Option<Box<Node>>,
+    /// A part of a record drawn beside it: on a wide record page it takes the right column, full height, and scrolls
+    /// itself; everywhere else it is drawn in place, in its declared order. Only on a direct child of a record (a
+    /// `stack` that starts with its `record_header`), at most one per record (`E_UI_SIDE_PLACE`, `E_UI_SIDE_MANY`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub side: bool,
 }
 
 impl From<Kind> for Node {
@@ -658,6 +667,7 @@ impl From<Kind> for Node {
             visible: None,
             enabled: None,
             fallback: None,
+            side: false,
         }
     }
 }
@@ -866,10 +876,31 @@ pub struct Split {
     /// The panel's width is dragged by its border (px), kept per viewer (catalog 3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resize: Option<Resize>,
-    /// A bool state: true, the detail fills the screen (catalog 3). The detail's `header.expand` toggles it.
+    /// A bool state: true, the detail fills the screen (catalog 3). The detail's `header.expand` toggles it. With a
+    /// `sidebar`, true collapses the sidebar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expand: Option<StateName>,
+    /// With `fill`, the list side is a narrow left sidebar and the detail a column taking the rest of the width
+    /// (catalog 4): a chat with an assistant. Not with `resize`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar: Option<Sidebar>,
 }
+
+/// A fill split's sidebar: `width` px at first ([`SIDEBAR_MIN`] to [`SIDEBAR_MAX`]); with `min` and `max` its border
+/// drags it within them, kept per viewer.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Sidebar {
+    pub width: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u32>,
+}
+
+/// The narrowest and the widest a sidebar may be (px).
+pub const SIDEBAR_MIN: u32 = 200;
+pub const SIDEBAR_MAX: u32 = 480;
 
 /// The side panel's width: at least `min`, at most `max`, `default` at first and on reset (px, 240 to 1200); the
 /// column keeps at least `keep`.
@@ -1119,6 +1150,30 @@ pub struct List {
     /// On a phone, a label over the rows in a card (`People · 9`; catalog 3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_label: Option<Text>,
+    /// Row fields of a leading agent tile: the glyph and the engine (catalog 4); a row without the glyph shows its
+    /// avatar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile: Option<ListTile>,
+    /// The row whose key field equals the state (or param) is drawn selected; opening a row sets it first
+    /// (catalog 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub select: Option<Selection>,
+    /// A row field: consecutive rows with the same value go under its label (`Today`, `Earlier`; catalog 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    /// A string state the `search` box writes what is typed into, for the query to read; the loaded rows are not
+    /// filtered (catalog 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_state: Option<String>,
+}
+
+/// A list row's agent tile: row fields of the glyph and of the engine (`claude`, `codex`, `pi`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ListTile {
+    pub icon: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -1987,6 +2042,11 @@ pub struct AgentRun {
     pub note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live_when: Option<Cond>,
+    /// Whose rights the run acts with (catalog 4): a response field holding the people's names, a list of strings or
+    /// one text. A run that acts as its readers shows a chip "acts with the rights of: Sarah ∩ Marcus" (a list joined
+    /// with ` ∩ `); an empty value shows none (a run with the agent's own rights).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rights: Option<String>,
 }
 
 /// A conversation (a channel, a thread, a direct message): its messages oldest first, each with its author (a face
@@ -2307,6 +2367,10 @@ pub struct Header {
     /// A muted text after the title (a panel's `# returns`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<Text>,
+    /// Whose rights the session's run acts with (catalog 4): the people's names, a list of strings or one text, drawn
+    /// as a chip "acts with the rights of: Sarah ∩ Marcus" in the head; an empty value shows none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rights: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub faces: Option<HeaderFaces>,
     /// Text pills (at most [`HEADER_MAX_BUTTONS`]).
@@ -2497,6 +2561,19 @@ pub struct Stream {
     /// The list's accessible name (`Messages`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<Text>,
+    /// The conversation follows the person: a link or a `navigate` step run from inside the stream opens the other
+    /// page and keeps this stream (and the composers `for` it) alive in a floating panel over every page until they
+    /// close it or come back. Needs `id`; one per screen, never in an overlay or a home widget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carry: Option<Carry>,
+}
+
+/// How a carried stream is named in its floating panel: `title` says where it comes from (`{record} · Discussion`),
+/// read in the screen's scope.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Carry {
+    pub title: Text,
 }
 
 /// The template of a stream's rows.
@@ -2624,6 +2701,9 @@ pub struct Post {
     pub correction: Option<PostCorrection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reactions: Option<PostReactions>,
+    /// Actions the item proposes and a person confirms (prepared by an agent, say), as cards under the text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposals: Option<PostProposals>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<PostSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2784,6 +2864,39 @@ pub struct PostReactions {
 }
 
 pub const POST_MAX_QUICK: usize = 8;
+
+/// Proposed actions a person confirms: `field` is a repeated row field, each item a card drawn under the text (before
+/// the files) with its `title` and its `lines` (a list of `{label, value}` strings: what will be written). By the
+/// item's `state`: `open` offers Confirm (and Decline, when `decline` is set) while `can` is true (default true);
+/// `done` shows a check and the `note`; `declined` a muted "Declined" and the note; `failed` the note as an error and
+/// Confirm again. Confirm runs `confirm` with `{form: proposal}` (the item's `key`), Decline runs `decline` the same
+/// way; the state comes only from the row, read again after the action.
+///
+/// A proposal is decided once. The plugin stores each one and its confirm endpoint does the write as the caller, with
+/// the caller's rights, in one transaction with the state change, checking itself that the caller may and that the
+/// proposal is still open or failed: a second press, or a decided proposal, never runs the write again (`can` only
+/// hides the buttons). The client offers Confirm only while the state is `open` or `failed` and takes no second press
+/// while the action runs.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct PostProposals {
+    pub field: String,
+    pub key: String,
+    pub title: String,
+    pub lines: String,
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can: Option<String>,
+    pub confirm: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decline: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm_label: Option<Text>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decline_label: Option<Text>,
+}
 
 /// What follows from the item (replies): faces, `label` (`{count} replies`), `working` with a live dot and the time
 /// since `since`, `waiting` with a hollow dot, else `last`; the whole runs `action`. Drawn while `count` > 0 or
@@ -3072,6 +3185,35 @@ pub struct ComposerNode {
     /// A string state the text is mirrored into, for queries that read what is typed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft_state: Option<String>,
+    /// Whom the message goes to (catalog 4): a chip choosing a row; its value is the send action's `{form: to}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<Recipients>,
+}
+
+/// The composer's recipients: rows of a query (its `rows`, or the repeated field `rows`), each a `value` and a
+/// `label`, with an agent tile (`icon`, `engine`) or an `avatar`. The choice starts at `default` (a value of the
+/// screen), else the `state`'s value, else the first row; `state` mirrors it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Recipients {
+    pub query: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<String>,
+    pub value: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// The chip's label (absent: `To`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<Text>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -3250,6 +3392,16 @@ impl Kind {
             )
         };
         match self {
+            Kind::Split(s) if s.sidebar.is_some() => 4,
+            Kind::List(l)
+                if l.tile.is_some()
+                    || l.select.is_some()
+                    || l.section.is_some()
+                    || l.search_state.is_some() =>
+            {
+                4
+            }
+            Kind::Composer(c) if c.to.is_some() => 4,
             Kind::Header(_)
             | Kind::Stream(_)
             | Kind::Process(_)

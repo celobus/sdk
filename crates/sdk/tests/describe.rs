@@ -122,6 +122,21 @@ async fn notes_by_owner(ctx: Ctx, req: NotesByOwnerRequest) -> Result<NotesByOwn
     })
 }
 
+#[derive(Message, Clone, Debug)]
+pub struct NoteReadersRequest {
+    pub id: Id<Note>,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct NoteReadersReply {
+    pub names: Vec<String>,
+    pub total: i32,
+}
+
+async fn note_readers(_: Ctx, _: NoteReadersRequest) -> Result<NoteReadersReply> {
+    Err(Error::unavailable("describe only"))
+}
+
 async fn list_notes(_: Ctx, _: ListNotesRequest) -> Result<ListNotesReply> {
     Err(Error::unavailable("describe only"))
 }
@@ -170,6 +185,7 @@ fn hello_plugin() -> Plugin {
             a.read(owner.clone() | greeted | MANAGER);
             a.create(owner.clone());
             a.update(owner.clone());
+            a.permit(Perm::new("share"), owner.clone() | MANAGER);
             a.delete(owner | MANAGER);
             a.mask(Note::secret, [MANAGER]);
         }))
@@ -206,6 +222,11 @@ fn hello_plugin() -> Plugin {
         .endpoint(
             Endpoint::new(notes_by_owner)
                 .describe("Counts the notes of each owner the caller may read, with SQL.")
+                .read_only(),
+        )
+        .endpoint(
+            Endpoint::new(note_readers)
+                .describe("Lists who reads a note.")
                 .read_only(),
         )
 }
@@ -466,6 +487,132 @@ fn an_agent_names_the_topic_its_runs_invalidate() {
     assert_eq!(json["topics"][0]["name"], "assistant_runs");
 }
 
+#[test]
+fn api_connections_their_oauth_and_who_uses_them_are_described() {
+    const RELEASER: Role = Role::new("releaser");
+    let d = Plugin::new("release", "1.0.0")
+        .role(RELEASER)
+        .depends_on("jira", Vec::<String>::new())
+        .connection(Connection::llm("model"))
+        .connection(
+            Connection::api("github")
+                .title("GitHub")
+                .base_url("https://api.github.com")
+                .oauth(OAuth::device_code().scopes(["repo", "read:org"]))
+                .roles([RELEASER, Role::WORKSPACE_ADMIN]),
+        )
+        .connection(
+            Connection::api("internal")
+                .oauth(OAuth::client_credentials().audience("api"))
+                .roles([Role::WORKSPACE_MEMBER]),
+        )
+        .connection(
+            Connection::api("entra")
+                .oauth(OAuth::authorization_code())
+                .roles([RELEASER]),
+        )
+        .connection(Connection::api("status").roles([Role::WORKSPACE_MEMBER]))
+        .uses_connection("jira.cloud")
+        .agent(
+            Agent::new("release")
+                .roles([RELEASER])
+                .connection("model")
+                .callers([RELEASER, Role::WORKSPACE_ADMIN])
+                .call_scopes([Scope::READ]),
+        )
+        .descriptor()
+        .unwrap();
+    let canonical = d.to_canonical_json();
+    let json: serde_json::Value = serde_json::from_str(&canonical).unwrap();
+    assert_eq!(
+        json["connections"],
+        serde_json::json!([
+            { "name": "model", "kind": "llm" },
+            { "name": "github", "kind": "api", "title": "GitHub", "base_url": "https://api.github.com",
+              "oauth": { "grant": "device_code", "scopes": ["repo", "read:org"] },
+              "roles": ["releaser", "workspace.admin"] },
+            { "name": "internal", "kind": "api",
+              "oauth": { "grant": "client_credentials", "audience": "api" }, "roles": ["workspace.member"] },
+            { "name": "entra", "kind": "api", "oauth": { "grant": "authorization_code" }, "roles": ["releaser"] },
+            { "name": "status", "kind": "api", "roles": ["workspace.member"] },
+        ])
+    );
+    assert_eq!(json["uses_connections"], serde_json::json!(["jira.cloud"]));
+    assert_eq!(
+        json["agents"],
+        serde_json::json!([{ "name": "release", "roles": ["releaser"], "connection": "model",
+                             "callers": ["releaser", "workspace.admin"], "call_scopes": ["read"] }])
+    );
+    // the package's own check takes it, and the manifest carries it
+    let checked = celobus_descriptor::check(canonical.as_bytes()).unwrap();
+    let m = celobus_descriptor::to_manifest(&checked.descriptor);
+    assert_eq!(m.uses_connections, ["jira.cloud"]);
+    assert_eq!(m.agents[0].callers, ["releaser", "workspace.admin"]);
+    assert_eq!(m.agents[0].call_scopes, ["read"]);
+    assert_eq!(m.connections[1].roles, ["releaser", "workspace.admin"]);
+    assert_eq!(
+        m.connections[1].oauth.as_ref().unwrap().scopes,
+        ["repo", "read:org"]
+    );
+    assert_eq!(m.connections[2].oauth.as_ref().unwrap().audience, "api");
+    assert_eq!(
+        m.connections[3].oauth.as_ref().unwrap().grant,
+        "authorization_code"
+    );
+    // an api connection without roles is refused by the check
+    let no_roles = Plugin::new("release", "1.0.0")
+        .connection(Connection::api("status"))
+        .descriptor()
+        .unwrap()
+        .to_canonical_json();
+    let err = celobus_descriptor::check(no_roles.as_bytes()).unwrap_err();
+    assert!(
+        err.iter().any(|e| e.code == "E_CONNECTION_ROLES"),
+        "{err:?}"
+    );
+    // a plugin without them describes as before
+    let bare = Plugin::new("release", "1.0.0")
+        .connection(Connection::llm("model"))
+        .agent(Agent::new("release").connection("model"))
+        .descriptor()
+        .unwrap()
+        .to_canonical_json();
+    assert!(
+        !bare.contains("callers")
+            && !bare.contains("oauth")
+            && !bare.contains("base_url")
+            && !bare.contains("\"roles\":[\"")
+    );
+}
+
+#[test]
+fn role_lists_of_connections_and_agents_are_checked_when_described() {
+    const GHOST: Role = Role::new("ghost");
+    let errors = Plugin::new("release", "1.0.0")
+        .connection(Connection::api("github").roles([GHOST]))
+        .agent(Agent::new("release").callers([Role::WORKSPACE_ADMIN, Role::WORKSPACE_ADMIN, GHOST]))
+        .descriptor()
+        .unwrap_err()
+        .0;
+    let got: Vec<(&str, &str)> = errors
+        .iter()
+        .map(|e| (e.code, e.message.as_str()))
+        .collect();
+    assert_eq!(got.len(), 3, "{got:?}");
+    assert!(got.iter().any(|(c, m)| *c == "E_CONNECTION_ROLES"
+        && m.starts_with("role \"ghost\" is not declared by this plugin")));
+    assert!(got.iter().any(|(c, m)| *c == "E_AGENT_CALLERS"
+        && m.starts_with("role \"workspace.admin\" is listed twice")));
+    assert!(got.iter().any(|(c, m)| *c == "E_AGENT_CALLERS"
+        && m.starts_with("role \"ghost\" is not declared by this plugin")));
+    // whether an api connection names roles at all is left to `celobus plugin check`
+    let unnamed = Plugin::new("release", "1.0.0")
+        .connection(Connection::api("status"))
+        .connection(Connection::api("github").roles([Role::WORKSPACE_MEMBER]))
+        .agent(Agent::new("release").callers([Role::WORKSPACE_MEMBER]));
+    assert!(unnamed.descriptor().is_ok());
+}
+
 #[derive(Entity, Clone, Debug)]
 #[entity(soft_delete)]
 pub struct Sku {
@@ -613,4 +760,137 @@ fn a_file_value_reads_and_writes_its_json() {
     );
     // and a missing single file is required
     assert!(ImportCsvRequest::from_json(&serde_json::json!({}), "").is_err());
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct SubscribeRequest {
+    pub email: String,
+    pub consent: bool,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct Subscribed {
+    pub ok: bool,
+}
+
+async fn subscribe(_: Ctx, _: SubscribeRequest) -> Result<Subscribed> {
+    Ok(Subscribed { ok: true })
+}
+
+async fn payment_hook(_: Ctx, _: HttpRequest) -> Result<HttpResponse> {
+    Ok(HttpResponse::ok())
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct Attachment {
+    pub file: File,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct ApplyRequest {
+    pub name: String,
+    pub attachments: Vec<Attachment>,
+}
+
+async fn apply(_: Ctx, _: ApplyRequest) -> Result<Subscribed> {
+    Ok(Subscribed { ok: true })
+}
+
+#[test]
+fn public_and_raw_endpoints_are_described() {
+    let d = Plugin::new("shop", "1.0.0")
+        .endpoint(
+            Endpoint::new(subscribe)
+                .auth(Auth::Public)
+                .describe("Signs up for the newsletter."),
+        )
+        .raw(
+            Raw::new("PaymentHook", payment_hook)
+                .auth(Auth::Public)
+                .methods([Method::Post, Method::Get, Method::Post])
+                .describe("Takes the payment provider's events.")
+                .timeout(Duration::from_secs(5)),
+        )
+        .raw(Raw::new("Callback", payment_hook).methods([Method::Post]))
+        .raw(
+            Raw::new("Export", payment_hook)
+                .roles([Role::WORKSPACE_ADMIN])
+                .methods([Method::Get]),
+        )
+        .describe_json()
+        .unwrap();
+    let d: serde_json::Value = serde_json::from_str(&d).unwrap();
+    assert_eq!(d["contract"], 2);
+    assert_eq!(
+        d["endpoints"],
+        serde_json::json!([
+            { "name": "Subscribe", "input": "SubscribeRequest", "output": "Subscribed",
+              "description": "Signs up for the newsletter.", "auth": "public", "roles": [], "scopes": [],
+              "idempotency": "off", "timeout_ms": 30000 },
+            { "name": "PaymentHook", "input": "", "output": "", "description": "Takes the payment provider's events.",
+              "auth": "public", "roles": [], "scopes": [], "idempotency": "off", "timeout_ms": 5000, "raw": true,
+              "methods": ["POST", "GET"] },
+            { "name": "Callback", "input": "", "output": "", "description": "", "auth": "user", "roles": [],
+              "scopes": ["write"], "idempotency": "off", "timeout_ms": 30000, "raw": true },
+            { "name": "Export", "input": "", "output": "", "description": "", "auth": "user",
+              "roles": ["workspace.admin"], "scopes": ["write"], "idempotency": "off", "timeout_ms": 30000,
+              "raw": true, "methods": ["GET"] },
+        ])
+    );
+    // the descriptor the platform reads takes it as written
+    let parsed: celobus_descriptor::Descriptor = serde_json::from_value(d).unwrap();
+    assert_eq!(parsed.contract, 2);
+    assert!(parsed.endpoints[1].raw);
+    assert_eq!(parsed.endpoints[1].methods, ["POST", "GET"]);
+    assert!(parsed.endpoints[2].methods.is_empty());
+    // a read-only public endpoint names no scope either
+    let d = Plugin::new("shop", "1.0.0")
+        .endpoint(Endpoint::new(subscribe).auth(Auth::Public).read_only())
+        .descriptor()
+        .unwrap();
+    assert!(d.endpoints[0].scopes.is_empty());
+}
+
+#[test]
+fn public_and_raw_endpoints_are_checked() {
+    let errors = Plugin::new("shop", "1.0.0")
+        .role(CLERK)
+        .endpoint(
+            Endpoint::new(subscribe)
+                .auth(Auth::Public)
+                .roles([CLERK])
+                .scopes([Scope::READ]),
+        )
+        .endpoint(Endpoint::new(apply).auth(Auth::Public))
+        .raw(
+            Raw::new("PaymentHook", payment_hook)
+                .auth(Auth::Public)
+                .roles([CLERK]),
+        )
+        .raw(Raw::new("Nothing", payment_hook).methods([]))
+        .raw(Raw::new("Subscribe", payment_hook))
+        .raw(Raw::new("payment_hook", payment_hook))
+        .raw(Raw::new("Slow", payment_hook).timeout(Duration::from_secs(601)))
+        .check();
+    let got: Vec<(&str, &str)> = errors.iter().map(|e| (e.code, e.path.as_str())).collect();
+    assert_eq!(
+        got,
+        [
+            ("E_ENDPOINT_PUBLIC_ACCESS", "endpoints[0].roles"),
+            ("E_ENDPOINT_PUBLIC_ACCESS", "endpoints[0].scopes"),
+            ("E_ENDPOINT_PUBLIC_FILES", "endpoints[1].input"),
+            ("E_ENDPOINT_PUBLIC_ACCESS", "raw[0].roles"),
+            ("E_ENDPOINT_RAW_SHAPE", "raw[1].methods"),
+            ("E_ENDPOINT_DUP", "raw[2]"),
+            ("E_ENDPOINT_NAME", "raw[3]"),
+            ("E_ENDPOINT_TIMEOUT_RANGE", "raw[4].timeout"),
+        ]
+    );
+    // files from signed-in callers stay allowed
+    assert!(
+        Plugin::new("shop", "1.0.0")
+            .endpoint(Endpoint::new(apply))
+            .check()
+            .is_empty()
+    );
 }

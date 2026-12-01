@@ -35,6 +35,10 @@
     <None Include="../../conformance/query/estimates.json" Link="conformance/estimates.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <!-- locales/de.yaml for LocaleTests: embedded by the line a project that references the SDK's sources writes -->
+    <EmbeddedResource Include="locales/*.yaml" />
+  </ItemGroup>
+  <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>

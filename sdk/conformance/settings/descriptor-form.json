@@ -271,7 +271,9 @@
             },
             {
               "control": "number",
-              "label": "Fee",
+              "label": {
+                "key": "settings.fee"
+              },
               "name": "fee"
             },
             {
@@ -343,7 +345,9 @@
               "required": true
             }
           ],
-          "title": "Behaviour"
+          "title": {
+            "key": "settings.behaviour"
+          }
         },
         {
           "inputs": [
@@ -372,5 +376,14 @@
     "on_change": true
   },
   "title": "Prefs",
+  "ui": {
+    "catalog": 4,
+    "texts": {
+      "en": {
+        "settings.behaviour": "Behaviour",
+        "settings.fee": "Fee"
+      }
+    }
+  },
   "version": "0.1.0"
 }

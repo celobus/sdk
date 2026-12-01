@@ -25,7 +25,7 @@ import { EntityDef, EnumDef, Field, MessageDef, PlatformEntity, ViewDef, entityN
 import { describeLoad, describeModel, describeView, type DescribedLoad, type DescribedModel, type DescribedView } from "./query.js";
 import { LakeTableDef, LayerDef, lakeNames } from "./lake.js";
 import { givenUnknown, optionProblems, type Helper } from "./keys.js";
-import { TopicDecl, TopicDef, UiDoc, invalidationJson, resolveUi, settingsFormJson, topicDecl, type TopicLike } from "./ui.js";
+import { TopicDecl, TopicDef, UiDoc, invalidationJson, resolveUi, settingsFormJson, topicDecl, type TopicLike, type UiResolver } from "./ui.js";
 import { SettingsDef, settingsChangeOf } from "./settings.js";
 import { completeForm, deriveForm, settingsErrors, settingsKeys, type DescribedSettings, type SettingsKeys } from "./settings-describe.js";
 
@@ -1551,7 +1551,9 @@ export function resolve(options: PluginOptions, version: string | undefined): Re
       });
     }
   }
-  // --- the settings: the form (laid out by the plugin and completed, or derived), the check hook's route
+  // --- the settings: the form (laid out by the plugin and completed, or derived), the check hook's route; the
+  // English of the form's catalog texts goes into the UI's `texts.en`
+  const settingsTexts = new Map<string, string>();
   if (settingsSchema !== undefined && settingsDef instanceof SettingsDef) {
     const fields = messages.find((m) => m.name === settingsSchema!.name)?.fields ?? [];
     const { onChange, form } = settingsDef.options;
@@ -1560,7 +1562,7 @@ export function resolve(options: PluginOptions, version: string | undefined): Re
     else if (typeof form !== "function") {
       err("E_SCHEMA", "settings.form", "not a form ((f) => { f.number(..); .. })");
       sections = deriveForm(fields, enums);
-    } else sections = completeForm(settingsFormJson(form as never), fields, enums);
+    } else sections = completeForm(settingsFormJson(form as never, settingsTexts), fields, enums);
     descriptor.settings = { message: settingsSchema.name, on_change: onChange !== undefined, form: { sections } };
     if (onChange !== undefined) {
       if (typeof onChange !== "function") {
@@ -1585,22 +1587,26 @@ export function resolve(options: PluginOptions, version: string | undefined): Re
   }
   // the options of a setting and the secret type belong to the settings message; its fields and form
   settingsErrors(messages, enums, descriptor.settings, err);
+  const uiResolver: UiResolver = {
+    endpoint: endpointName,
+    entity: (e, path) => {
+      const name = entityNames.get(e);
+      if (name === undefined) err("E_FIELD_TYPE", path, "the ref's entity is not in plugin({ entities })");
+      return `${id}.${name ?? ""}`;
+    },
+  };
   if (options.ui !== undefined) {
     if (options.ui instanceof UiDoc) {
       noted(options.ui, "ui");
-      descriptor.ui = resolveUi(options.ui, {
-        endpoint: endpointName,
-        entity: (e, path) => {
-          const name = entityNames.get(e);
-          if (name === undefined) err("E_FIELD_TYPE", path, "the ref's entity is not in plugin({ entities })");
-          return `${id}.${name ?? ""}`;
-        },
-      });
+      descriptor.ui = resolveUi(options.ui, uiResolver, settingsTexts);
       // upload inputs carry their file field's options, so a screen checks a file before uploading it
       fillUploads(descriptor.ui, descriptor);
     } else {
       err("E_SCHEMA", "ui", "not a UI document (use ui.define({...}))");
     }
+  } else if (settingsTexts.size > 0) {
+    // no UI declared: the settings form's texts in a document of the catalog revision and the texts only
+    descriptor.ui = resolveUi(new UiDoc({}, {}), uiResolver, settingsTexts);
   }
   return {
     descriptor,

@@ -14,8 +14,10 @@
 //! # }
 //! ```
 //!
-//! A plugin reaches the runs of its own agents, all of them, whoever started them, and the runs its code started:
-//! its endpoints decide whom to show which run. Who starts a run, and sends a message, is the context
+//! A plugin reaches the runs its code started, every run of a group its code founded (`AgentRun::group`: the runs its
+//! agents start there and the agents they hand off to, at any depth) and the runs of its own agents in service mode,
+//! whoever started them: its endpoints decide whom to show which run. A run in delegated mode outside the groups it
+//! founded no plugin sees, not even its agent's. Who starts a run, and sends a message, is the context
 //! (`AgentRun::started_by`): the caller of the request being handled; the member a job's run runs as; or — with no
 //! caller (a scheduled job, a job that runs as the system, the run-change hook) or in `ctx.as_system(..)` — **the
 //! plugin itself**, for its own agents only, as the agent's own account. A run the plugin itself starts works for no
@@ -328,10 +330,11 @@ pub struct AgentEvents {
     pub partial: AgentPartial,
 }
 
-/// A change of a run the plugin sees, as the run-change hook tells it ([`crate::Plugin::on_run_change`]): a run of
-/// one of the plugin's agents, or one its code started. It names the run and where it stands; the handler reads the
-/// rest with `ctx.agents()`. Delivered at least once and coalesced (the latest state of a burst): handle it
-/// idempotently, and read the run rather than trust the order of deliveries.
+/// A change of a run the plugin sees, as the run-change hook tells it ([`crate::Plugin::on_run_change`]): a run its
+/// code started, any run of a group its code founded, or a run of one of its agents in service mode. It names the run,
+/// where it stands and where it belongs (`group`, `parent`, `chain`: a run an agent of the group started is attached
+/// by them); the handler reads the rest with `ctx.agents()`. Delivered at least once and coalesced (the latest state
+/// of a burst): handle it idempotently, and read the run rather than trust the order of deliveries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunChange {
     pub run_id: String,
@@ -343,17 +346,25 @@ pub struct RunChange {
     pub turn: u32,
     /// The sequence number of the run's last event.
     pub last_seq: u64,
-    /// The topic the start named (`RunOptions::topic`; empty: none), and its canonical key (empty: every key).
+    /// The topic the start named (`RunOptions::topic`; empty: none), and its canonical key (empty: every key): only
+    /// for a run this plugin's code started.
     pub topic: String,
     pub topic_key: String,
     /// The run is over: nothing more is written to it.
     pub ended: bool,
     /// How the run acts; a delegated run whose speaker changed is told here too (read the run for its `speaker`).
     pub mode: AgentMode,
+    /// The group the run belongs to, as `AgentRun::group`.
+    pub group: String,
+    /// The agent run that started this one, as `AgentRun::parent`; `None`: a person or a plugin's code did.
+    pub parent: Option<String>,
+    /// The agents of the chain of hand-offs that started the run, as `AgentRun::chain`: its own agent last.
+    pub chain: Vec<String>,
 }
 
 impl RunChange {
-    /// Reads the hook's body (`{run_id, agent, plugin, status, turn, last_seq, topic, topic_key, ended, mode}`).
+    /// Reads the hook's body (`{run_id, agent, plugin, status, turn, last_seq, topic, topic_key, ended, mode, group,
+    /// parent, chain}`).
     pub(crate) fn from_json(v: &Value) -> Result<Self> {
         let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         let n = |k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0);
@@ -363,7 +374,6 @@ impl RunChange {
         }
         let status = AgentRunStatus::parse(&s("status"));
         Ok(Self {
-            run_id,
             agent: s("agent"),
             plugin: s("plugin"),
             status,
@@ -376,6 +386,22 @@ impl RunChange {
                 .and_then(Value::as_bool)
                 .unwrap_or(status.ended()),
             mode: AgentMode::parse(&s("mode")),
+            // a platform of an earlier release names no group: the run is its own
+            group: Some(s("group"))
+                .filter(|g| !g.is_empty())
+                .unwrap_or_else(|| run_id.clone()),
+            parent: Some(s("parent")).filter(|p| !p.is_empty()),
+            chain: v
+                .get("chain")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            run_id,
         })
     }
 }
@@ -636,7 +662,8 @@ impl<'a> Agents<'a> {
         }
     }
 
-    /// The run; 404 `not_found` when it is neither a run of this plugin's agents nor one its code started.
+    /// The run; 404 `not_found` when the plugin does not see it: neither a run its code started, nor one of a group its
+    /// code founded, nor a run of its agents in service mode.
     pub async fn get(&self, run_id: &str) -> Result<AgentRun> {
         let call = syscall::Call::AgentGet(pb::AgentRunGet {
             run_id: run_id.into(),
@@ -684,7 +711,8 @@ impl<'a> Agents<'a> {
         })
     }
 
-    /// The recent runs the plugin sees (of its agents, and the runs its code started), newest first: of one agent
+    /// The recent runs the plugin sees (its code started them, they belong to a group its code founded, or they are its
+    /// agents' runs in service mode), newest first: of one agent
     /// (`Some("assistant")`, or `Some("<plugin>.<name>")` of another plugin's) or of all, at most `limit` (0: 50;
     /// the platform keeps 200).
     pub async fn list(&self, agent: Option<&str>, limit: u32) -> Result<Vec<AgentRun>> {
@@ -696,8 +724,8 @@ impl<'a> Agents<'a> {
         .await
     }
 
-    /// The runs of the plugin's agents in one group (`AgentRun::group`), newest first: who works together on
-    /// one conversation.
+    /// The runs of one group the plugin sees (`AgentRun::group`), newest first: who works together on one
+    /// conversation. Of a group its code founded, every run, whichever agent and however it joined.
     pub async fn group(&self, group: &str) -> Result<Vec<AgentRun>> {
         self.runs(pb::AgentRunList {
             agent: String::new(),

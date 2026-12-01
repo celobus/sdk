@@ -701,7 +701,10 @@ export interface Agents {
    * outside a request of a signed-in caller and for an agent's account.
    */
   available(): Promise<AvailableAgent[]>;
-  /** The run; 404 `not_found` when it is neither a run of this plugin's agents nor one its code started. */
+  /**
+   * The run; 404 `not_found` when the plugin does not see it: neither a run its code started, nor one of a group its
+   * code founded, nor a run of its agents in service mode.
+   */
   get(runId: string): Promise<AgentRun>;
   /**
    * The run, its events after the sequence number `after` (default 0: from the first; oldest first, at most
@@ -710,9 +713,11 @@ export interface Agents {
    */
   events(runId: string, options?: { after?: number; limit?: number }): Promise<AgentEvents>;
   /**
-   * The recent runs the plugin sees (of its agents, and the runs its code started), newest first: of one agent (its
-   * name, or `<plugin>.<name>` of another plugin's) or of all, of one group (`group`: the `group` of a run) or of all,
-   * at most `limit` (default 50).
+   * The recent runs the plugin sees, newest first: the runs its code started, every run of a group its code founded
+   * (the runs its agents start there and the agents they hand off to, at any depth) and the runs of its agents in
+   * service mode. Of one agent (its name, or `<plugin>.<name>` of another plugin's) or of all, of one group (`group`:
+   * the `group` of a run) or of all, at most `limit` (default 50). A run in delegated mode outside the groups it
+   * founded no plugin sees, not even its agent's.
    */
   list(options?: { agent?: string; limit?: number; group?: string }): Promise<AgentRun[]>;
   /**
@@ -740,9 +745,10 @@ export interface Agents {
 const ENDED = new Set(["succeeded", "failed", "cancelled", "timed_out"]);
 
 /**
- * A change of a run the plugin sees, as the run-change hook tells it (`plugin({..}).onRunChange(handler)`): a run of
- * one of the plugin's agents, or one its code started. It names the run and where it stands; the handler reads the
- * rest with `ctx.agents`. Delivered at least once and coalesced (the latest state of a burst): handle it
+ * A change of a run the plugin sees, as the run-change hook tells it (`plugin({..}).onRunChange(handler)`): a run its
+ * code started, any run of a group its code founded, or a run of one of its agents in service mode. It names the run,
+ * where it stands and where it belongs (`group`, `parent`, `chain`: a run an agent of the group started is attached
+ * by them); the handler reads the rest with `ctx.agents`. Delivered at least once and coalesced (the latest state of a burst): handle it
  * idempotently, and read the run rather than trust the order of deliveries.
  */
 export interface RunChange {
@@ -756,13 +762,19 @@ export interface RunChange {
   turn: number;
   /** The sequence number of the run's last event. */
   lastSeq: number;
-  /** The topic the start named (empty: none), and its canonical key (empty: every key). */
+  /** The topic the start named (empty: none), and its canonical key (empty: every key): only for a run this plugin's code started. */
   topic: string;
   topicKey: string;
   /** The run is over: nothing more is written to it. */
   ended: boolean;
   /** How the run acts: `service` or `delegated`. */
   mode: AgentMode;
+  /** The group the run belongs to, as `AgentRun.group`. */
+  group: string;
+  /** The agent run that started this one, as `AgentRun.parent`; `undefined`: a person or a plugin's code did. */
+  parent?: string;
+  /** The agents of the chain of hand-offs that started the run, as `AgentRun.chain`: its own agent last. */
+  chain: string[];
 }
 
 /** The run-change hook's handler: a system request (no caller); an error makes the platform call again. */
@@ -770,7 +782,10 @@ export type RunChangeHandler = (ctx: Ctx, change: RunChange) => void | Promise<v
 
 const RUN_STATUSES = new Set(["starting", "running", "idle", "succeeded", "failed", "cancelled", "timed_out"]);
 
-/** @internal Reads the hook's body (`{run_id, agent, plugin, status, turn, last_seq, topic, topic_key, ended, mode}`). */
+/**
+ * @internal Reads the hook's body (`{run_id, agent, plugin, status, turn, last_seq, topic, topic_key, ended, mode,
+ * group, parent, chain}`).
+ */
 export function runChangeOf(body: unknown): RunChange {
   const v = (body !== null && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const get = (snakeName: string, camel: string) => v[snakeName] ?? v[camel];
@@ -800,6 +815,10 @@ export function runChangeOf(body: unknown): RunChange {
     ended: typeof ended === "boolean" ? ended : ENDED.has(status),
     // absent (an earlier platform) or a mode this SDK does not know: service
     mode: str("mode") === "delegated" ? "delegated" : "service",
+    // an earlier platform names no group: the run is its own
+    group: str("group") || runId,
+    ...(str("parent") ? { parent: str("parent") } : {}),
+    chain: Array.isArray(v.chain) ? v.chain.filter((a): a is string => typeof a === "string") : [],
   };
 }
 

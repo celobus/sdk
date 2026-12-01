@@ -979,7 +979,8 @@ message AgentRunGet { string run_id = 1; }
 // keeps), with the run and its unfinished text. Answered at once: a follower re-reads when the agent's topic is
 // invalidated (`Agent.topic` in the descriptor).
 message AgentRunEvents { string run_id = 1; uint64 after = 2; uint32 limit = 3; }
-// The recent runs the calling plugin sees (of its own agents, and the runs its code started), newest first; `agent`
+// The recent runs the calling plugin sees (the runs its code started, every run of a group its code founded, and the
+// runs of its own agents in service mode), newest first; `agent`
 // narrows them to one agent: a name of its own, or `<plugin>.<name>`. limit: 0 = 50, at most 200. `group` narrows
 // them to the runs of one group (AgentRun.group).
 message AgentRunList { string agent = 1; uint32 limit = 2; string group = 3; }

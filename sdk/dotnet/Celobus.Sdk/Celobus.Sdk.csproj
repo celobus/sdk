@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <PackageId>Celobus.Sdk</PackageId>
-    <Version>0.3.2</Version>
+    <Version>0.3.3</Version>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <Authors>Celobus</Authors>
@@ -28,6 +28,9 @@
     <!-- `global using File = Celobus.Sdk.File;` in the projects that reference the package (File.cs says why) -->
     <None Include="build/Celobus.Sdk.props" Pack="true" PackagePath="build" />
     <None Include="buildTransitive/Celobus.Sdk.props" Pack="true" PackagePath="buildTransitive" />
+    <!-- locales/*.yaml embedded for `.Locale(tag)` (Locales.cs) -->
+    <None Include="build/Celobus.Sdk.targets" Pack="true" PackagePath="build" />
+    <None Include="buildTransitive/Celobus.Sdk.targets" Pack="true" PackagePath="buildTransitive" />
   </ItemGroup>
   <ItemGroup>
     <!-- The analyzers ship inside this package (analyzers/dotnet/cs): a plugin references Celobus.Sdk alone. -->
@@ -39,6 +42,8 @@
     <PackageReference Include="Grpc.Net.Client" Version="2.85.0" />
     <PackageReference Include="Grpc.Tools" Version="2.85.0" PrivateAssets="All" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.14" />
+    <!-- reads the translations, locales/<tag>.yaml (Locales.cs) -->
+    <PackageReference Include="YamlDotNet" Version="18.1.0" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Celobus.Sdk.Tests" />

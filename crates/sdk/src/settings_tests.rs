@@ -5,6 +5,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::prelude::*;
+use crate::ui::{Ui, t};
 
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum Tone {
@@ -333,4 +334,88 @@ async fn the_check_hook_is_a_system_request() {
         (status, b["message"].as_str()),
         (422, Some("The service did not answer"))
     );
+}
+
+/// A settings form laid out with catalog texts: a section title, a label, a help, a placeholder.
+fn keyed_form(p: &str) -> Settings<ChatSettings> {
+    let k = |s: &str| format!("{p}.{s}");
+    Settings::<ChatSettings>::new().form(move |f| {
+        f.section(t(&k("agents"), "Agents"));
+        f.number(
+            ChatSettings::thread_warm_hours,
+            t(&k("hours"), "Hours with its agent"),
+        )
+        .help(t(
+            &k("hours_help"),
+            "After this many hours a thread is free",
+        ));
+        f.number(ChatSettings::message_max_chars, "Longest message");
+        f.text(ChatSettings::webhook_url, "URL")
+            .placeholder(t(&k("url_hint"), "https://"));
+        f.secret(ChatSettings::webhook_token, "Token");
+        f.radio(ChatSettings::tone, "Tone");
+        f.member(ChatSettings::watchers, "Watchers");
+        f.textarea(ChatSettings::greeting, "Greeting");
+        f.number(ChatSettings::price, "Price");
+    })
+}
+
+#[test]
+fn a_plugin_without_a_ui_gets_its_settings_texts_in_a_texts_only_ui() {
+    let d = describe(&Plugin::new("chat", "1.0.0").settings(keyed_form("solo")));
+    assert_eq!(
+        d["ui"],
+        json!({ "catalog": crate::ui::doc::CATALOG, "texts": { "en": {
+            "solo.agents": "Agents",
+            "solo.hours": "Hours with its agent",
+            "solo.hours_help": "After this many hours a thread is free",
+            "solo.url_hint": "https://",
+        } } })
+    );
+    let sections = &d["settings"]["form"]["sections"];
+    assert_eq!(sections[0]["title"], json!({ "key": "solo.agents" }));
+    assert_eq!(
+        sections[0]["inputs"][0]["label"],
+        json!({ "key": "solo.hours" })
+    );
+    assert!(
+        celobus_descriptor::check(d.to_string().as_bytes()).is_ok(),
+        "{d}"
+    );
+}
+
+#[test]
+fn settings_texts_reach_the_ui_whichever_comes_first_and_an_explicit_en_wins() {
+    // the UI is finished before the form runs
+    let ui = Ui::new()
+        .text("en", "first.hours", "Hours")
+        .text("es", "first.agents", "Agentes");
+    let d = describe(
+        &Plugin::new("chat", "1.0.0")
+            .ui(ui)
+            .settings(keyed_form("first")),
+    );
+    let texts = &d["ui"]["texts"];
+    assert_eq!(texts["en"]["first.agents"], json!("Agents"));
+    assert_eq!(texts["en"]["first.url_hint"], json!("https://"));
+    assert_eq!(texts["en"]["first.hours"], json!("Hours"));
+    assert_eq!(texts["es"]["first.agents"], json!("Agentes"));
+    // the settings first
+    let d = describe(
+        &Plugin::new("chat", "1.0.0")
+            .settings(keyed_form("then"))
+            .ui(Ui::new().text("es", "then.agents", "Agentes")),
+    );
+    assert_eq!(d["ui"]["texts"]["en"]["then.agents"], json!("Agents"));
+    assert_eq!(
+        d["ui"]["texts"]["en"]["then.hours"],
+        json!("Hours with its agent")
+    );
+    assert_eq!(d["ui"]["texts"]["es"]["then.agents"], json!("Agentes"));
+}
+
+#[test]
+fn a_settings_form_of_plain_words_adds_no_ui() {
+    let d = describe(&plugin());
+    assert!(d.get("ui").is_none_or(Value::is_null), "{d}");
 }

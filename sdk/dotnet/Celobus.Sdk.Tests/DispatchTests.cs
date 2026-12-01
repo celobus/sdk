@@ -183,6 +183,7 @@ public class DispatchTests
         {
             ["run_id"] = "run-1", ["agent"] = "assistant", ["plugin"] = "crm", ["status"] = "idle", ["turn"] = 2,
             ["last_seq"] = 14, ["topic"] = "conversation", ["topic_key"] = """{"channel":"c-1"}""", ["ended"] = false,
+            ["group"] = "run-0", ["parent"] = "run-0", ["chain"] = new JsonArray("crm.helper", "crm.assistant"),
         };
 
         // from a member (it came from outside): no such endpoint
@@ -196,8 +197,9 @@ public class DispatchTests
         Assert.Equal(new RunChange
         {
             RunId = "run-1", Agent = "assistant", Plugin = "crm", Status = AgentRunStatus.Idle, Turn = 2, LastSeq = 14,
-            Topic = "conversation", TopicKey = """{"channel":"c-1"}""", Ended = false,
-        }, seen.Single());
+            Topic = "conversation", TopicKey = """{"channel":"c-1"}""", Ended = false, Group = "run-0", Parent = "run-0",
+        }, seen.Single() with { Chain = [] });
+        Assert.Equal(["crm.helper", "crm.assistant"], seen.Single().Chain);
 
         // an error answers non-2xx: the platform calls again
         change["turn"] = 9;
@@ -208,5 +210,7 @@ public class DispatchTests
         await Hook("""{"run_id":"run-2","status":"succeeded"}""", null);
         Assert.True(seen[^1].Ended);
         Assert.Equal(AgentRunStatus.Succeeded, seen[^1].Status);
+        // an earlier platform names no group, parent or chain: the run is its own group
+        Assert.Equal(("run-2", null, 0), (seen[^1].Group, seen[^1].Parent, seen[^1].Chain.Count));
     }
 }

@@ -35,6 +35,29 @@ public sealed class Hello : Endpoint<HelloRequest, HelloReply>
 await Plugin.Create("hello").Title("Hello").Role(Roles.Clerk).Endpoint<Hello>().Serve();
 ```
 
+## Translations
+
+A screen's text is English in code, with its key: `Ui.Text("orders.title", "Orders")`. Every other locale is a
+file `locales/<tag>.yaml` next to the project file, registered with `.Locale("<tag>")` and read when the plugin
+describes itself. Nested maps flatten to dotted keys, flat dotted keys are allowed too; a key with no value is not
+translated yet. `en` is not registered: it is the text in code.
+
+```yaml
+# locales/es.yaml
+orders:
+  title: Pedidos
+  shipped: "Pedido {number} enviado"
+nav.orders: Todos los pedidos
+```
+
+```csharp
+await Plugin.Create("orders").Title("Orders").Ui(OrdersUi.Build()).Locale("es").Serve();
+```
+
+The package embeds `locales/*.yaml` of the project (`<CelobusLocales>false</CelobusLocales>` leaves them out; the
+project may embed them itself too); a project that references the SDK's sources instead of the package adds
+`<EmbeddedResource Include="locales/*.yaml" />` itself. `.Locale("es", yaml)` takes the file's text instead.
+
 The SDKs for Rust and TypeScript and the plugin contract: <https://github.com/celobus/sdk>.
 
 Source-available under the PolyForm Shield License 1.0.0 (`LICENSE`).

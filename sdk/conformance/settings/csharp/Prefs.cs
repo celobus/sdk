@@ -1,7 +1,8 @@
 // The SDK conformance plugin `prefs`: a plugin's settings, the same in Rust, TypeScript and C#. Its settings hold every
 // type a setting takes (text, a number of each kind, a decimal, a date, a bool, an enum, lists of enums, texts and
 // members, a member, a secret) and every validator, in sections. `--describe` prints the form derived from them and must
-// equal ../descriptor.json; with `--form` the plugin lays the form out by hand and checks each change (OnChange), and
+// equal ../descriptor.json; with `--form` the plugin lays the form out by hand, a section title and a label as catalog
+// texts (their English in a UI of texts only, as it declares no UI), and checks each change (OnChange), and
 // `--describe` must equal ../descriptor-form.json (scripts/sdk-conformance.sh).
 using System.ComponentModel;
 using Celobus.Sdk;
@@ -91,9 +92,9 @@ public static class PrefsPlugin
             f.Section("Agents");
             f.Number(x => x.ThreadWarmHours, "Hours").Help("How long a thread stays with its agent");
             f.Number(x => x.MessageMaxChars, "Longest message");
-            f.Section("Behaviour");
+            f.Section(Celobus.Sdk.Ui.Ui.Text("settings.behaviour", "Behaviour"));
             f.Number(x => x.SampleRate, "Sample rate");
-            f.Number(x => x.Fee, "Fee");
+            f.Number(x => x.Fee, Celobus.Sdk.Ui.Ui.Text("settings.fee", "Fee"));
             f.Date(x => x.StartsOn, "Starts on");
             f.Checkbox(x => x.Enabled, "Enabled");
             f.Radio(x => x.Tone, "Tone");

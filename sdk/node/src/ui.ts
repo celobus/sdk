@@ -3256,8 +3256,12 @@ function define(options: UiOptions): UiDoc {
   return noted(new UiDoc(tree, Object.fromEntries(Object.entries(options.texts ?? {}).map(([k, v]) => [k, { ...v }]))), "ui", options);
 }
 
-/** @internal The document as the descriptor carries it: deferred parts resolved, texts collected. */
-export function resolveUi(doc: UiDoc, r: UiResolver): Record<string, unknown> {
+/**
+ * @internal The document as the descriptor carries it: deferred parts resolved, texts collected. `extra`: the English
+ * of texts used outside the document (the settings form's), added to `texts.en` after the document's own; an `en`
+ * text the plugin gave wins.
+ */
+export function resolveUi(doc: UiDoc, r: UiResolver, extra: ReadonlyMap<string, string> = new Map()): Record<string, unknown> {
   const en = new Map<string, string>();
   const walk = (v: unknown, path: string): unknown => {
     if (v instanceof Deferred) return walk(v.resolve(r, path), path);
@@ -3278,9 +3282,9 @@ export function resolveUi(doc: UiDoc, r: UiResolver): Record<string, unknown> {
   const out = walk(doc.tree, "ui") as Record<string, unknown>;
   const texts: Record<string, Record<string, string>> = {};
   for (const [locale, catalog] of Object.entries(doc.texts)) texts[locale] = { ...catalog };
-  if (en.size > 0) {
+  if (en.size > 0 || extra.size > 0) {
     const catalog = (texts.en ??= {});
-    for (const [k, v] of en) if (!(k in catalog)) catalog[k] = v;
+    for (const [k, v] of [...en, ...extra]) if (!(k in catalog)) catalog[k] = v;
   }
   return { catalog: CATALOG, ...out, ...(Object.keys(texts).length > 0 ? { texts } : {}) };
 }
@@ -5371,14 +5375,19 @@ export const ui = {
 
 /**
  * @internal The sections of a settings form (`settingsDef(.., { form })`) as JSON: its inputs only, an empty untitled
- * first section left out. A catalog text is written as `{key}` (settings forms have no text catalog of their own).
+ * first section left out. A catalog text is written as `{key}`, and its English goes into `en` (key → text), for the
+ * descriptor's `ui.texts.en`.
  */
-export function settingsFormJson(build: (f: FormB<any>) => unknown): { title?: unknown; inputs: Record<string, unknown>[] }[] {
+export function settingsFormJson(
+  build: (f: FormB<any>) => unknown,
+  en: Map<string, string>,
+): { title?: unknown; inputs: Record<string, unknown>[] }[] {
   const fb = new FormB<any>();
   build(fb);
   const walk = (v: unknown): unknown => {
     if (v instanceof Built) return walk(v.json());
     if (v instanceof TextKey) {
+      if (!en.has(v.key)) en.set(v.key, v.en);
       const args = walk(v.args) as Record<string, unknown>;
       return Object.keys(args).length > 0 ? { key: v.key, args } : { key: v.key };
     }

@@ -11,6 +11,7 @@ import type { NotificationOptions } from "./notify.js";
 import type { EntityOptions, FileOptions, ForeignEntityOptions, HistoryOptions, MessageOptions, RefOptions, Shape, ViewOptions } from "./schema.js";
 import type { SettingsOptions } from "./settings.js";
 import type { UiOptions } from "./ui.js";
+import type { I18nOptions } from "./i18n.js";
 import type { AgentRunOptions, AgentSendOptions, EnqueueOptions, TransactionOptions } from "./ctx.js";
 import type { WorkspaceCallOptions } from "./workspace.js";
 import type { CreateOptions, OpenOptions } from "./files.js";
@@ -28,8 +29,9 @@ export const KEYS = {
     id: true, version: true, title: true, description: true, roles: true, scopes: true, capabilities: true,
     permissions: true, agents: true, connections: true, usesConnections: true, workspaceOperations: true, dependencies: true, entities: true, views: true, layers: true,
     lakeTables: true, lakeDependencies: true, historyDependencies: true, endpoints: true, raw: true, notifications: true, jobs: true,
-    jobSlots: true, messages: true, enums: true, topics: true, ui: true, onRunChange: true, settings: true,
+    jobSlots: true, messages: true, enums: true, topics: true, ui: true, onRunChange: true, settings: true, i18n: true,
   }),
+  i18n: all<I18nOptions>({ defaultLocale: true, locales: true }),
   role: all<RoleOptions>({ title: true, description: true, strict: true, defaultFor: true }),
   scope: all<ScopeOptions>({ title: true, description: true, sensitive: true }),
   capability: all<{ reason: string; on?: readonly BypassScope[] }>({ reason: true, on: true }),
@@ -88,7 +90,7 @@ const CALLS: Record<Helper, string> = {
   dependencyRead: "a dependency's reads", entity: "entity()", foreignEntity: "entity() of another plugin",
   index: "an index of entity({ indexes })", history: "entity({ history })", view: "view()", layer: "layer()",
   lakeTable: "lakeTable()", endpoint: "endpoint()", raw: "raw()", job: "job()", retry: "job({ retry })", notification: "notification()",
-  ref: "t.ref()", file: "t.file()", message: "t.message()", settings: "settingsDef()", ui: "ui.define()",
+  ref: "t.ref()", file: "t.file()", message: "t.message()", settings: "settingsDef()", ui: "ui.define()", i18n: "plugin({ i18n })",
 };
 
 /** The keys of `value` that `helper` does not know (none when it is not an object). */

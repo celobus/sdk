@@ -298,7 +298,8 @@ async fn the_run_change_hook_is_a_system_request() {
     let path = "/echo.v1.Echo/_RunChange";
     assert_eq!(path, celobus_descriptor::run_change_path("echo"));
     let change = json!({"run_id": "run-1", "agent": "assistant", "plugin": "crm", "status": "idle",
-        "turn": 2, "last_seq": 14, "topic": "conversation", "topic_key": "{\"channel\":\"c-1\"}", "ended": false});
+        "turn": 2, "last_seq": 14, "topic": "conversation", "topic_key": "{\"channel\":\"c-1\"}", "ended": false,
+        "group": "run-0", "parent": "run-0", "chain": ["crm.helper", "crm.assistant"]});
 
     // from a member (it came from outside): no such endpoint
     let (status, b) = call(&service, "POST", path, None, &change.to_string()).await;
@@ -330,6 +331,9 @@ async fn the_run_change_hook_is_a_system_request() {
             topic_key: r#"{"channel":"c-1"}"#.into(),
             ended: false,
             mode: AgentMode::Service,
+            group: "run-0".into(),
+            parent: Some("run-0".into()),
+            chain: vec!["crm.helper".into(), "crm.assistant".into()],
         }]
     );
     // an error answers non-2xx: the platform calls again

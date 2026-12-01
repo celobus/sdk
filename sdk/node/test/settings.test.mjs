@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { inspect } from "node:util";
 import { test } from "node:test";
-import { Decimal, Secret, endpoint, invalid, plugin, settingsDef, t, testCtx } from "../dist/index.js";
+import { Decimal, Secret, endpoint, invalid, plugin, settingsDef, t, testCtx, ui } from "../dist/index.js";
 import * as platform from "../dist/platform.js";
 import { dispatch } from "../dist/serve.js";
 import { SettingsCache } from "../dist/settings.js";
@@ -309,4 +309,52 @@ test("the check hook is a system request", async () => {
   assert.deepEqual([r.status, r.body.message], [422, "The service did not answer"]);
   // the plugin without on_change has no route
   assert.ok(![...chat().model().endpoints].some((ep) => ep.name === "_SettingsCheck"));
+});
+
+/** A form laid out with catalog texts: a section title, a label, a help, a placeholder. */
+const keyedForm = (f) => {
+  f.section(ui.text("settings.agents", "Agents"));
+  f.number(chatSettings.f.threadWarmHours, ui.text("settings.hours", "Hours with its agent"))
+    .help(ui.text("settings.hours_help", "After this many hours a thread is free"));
+  f.number(chatSettings.f.messageMaxChars, "Longest message");
+  f.text(chatSettings.f.webhookUrl, "URL").placeholder(ui.text("settings.url_hint", "https://"));
+  f.secret(chatSettings.f.webhookToken, "Token");
+  f.radio(chatSettings.f.tone, "Tone");
+  f.member(chatSettings.f.watchers, "Watchers");
+  f.textarea(chatSettings.f.greeting, "Greeting");
+  f.number(chatSettings.f.price, "Price");
+};
+
+test("a plugin without a UI gets its settings form's texts in a texts-only UI", () => {
+  const d = canon(chat(settingsDef(chatSettings, { form: keyedForm })).describe());
+  assert.deepEqual(d.ui, {
+    catalog: 4,
+    texts: { en: {
+      "settings.agents": "Agents",
+      "settings.hours": "Hours with its agent",
+      "settings.hours_help": "After this many hours a thread is free",
+      "settings.url_hint": "https://",
+    } },
+  });
+  assert.deepEqual(d.settings.form.sections[0].title, { key: "settings.agents" });
+  assert.deepEqual(d.settings.form.sections[0].inputs[0].label, { key: "settings.hours" });
+});
+
+test("the settings form's texts join the UI's, and an en text the plugin gave wins", () => {
+  const p = plugin({
+    id: "chat",
+    version: "1.0.0",
+    endpoints: { ping },
+    settings: settingsDef(chatSettings, { form: keyedForm }),
+    ui: ui.define({ texts: { en: { "settings.hours": "Hours" }, es: { "settings.agents": "Agentes" } } }),
+  });
+  const texts = canon(p.describe()).ui.texts;
+  assert.equal(texts.en["settings.agents"], "Agents");
+  assert.equal(texts.en["settings.hours"], "Hours");
+  assert.equal(texts.en["settings.url_hint"], "https://");
+  assert.equal(texts.es["settings.agents"], "Agentes");
+});
+
+test("a settings form of plain words adds no UI", () => {
+  assert.equal(chat().describe().ui, undefined);
 });

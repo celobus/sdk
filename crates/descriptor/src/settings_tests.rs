@@ -966,3 +966,33 @@ fn the_hook_has_a_reserved_method() {
         "chat"
     )));
 }
+
+#[test]
+fn a_settings_forms_text_keys_are_in_the_en_catalog() {
+    let keyed = |v: &mut Value| {
+        v["settings"]["form"]["sections"][0]["title"] = json!({ "key": "settings.agents" });
+        v["settings"]["form"]["sections"][0]["inputs"][0]["label"] =
+            json!({ "key": "settings.hours" });
+    };
+    let c = codes_after(keyed);
+    assert!(
+        has(&c, "E_UI_TEXT_UNKNOWN", "settings.form.sections[0].title"),
+        "{c:?}"
+    );
+    assert!(
+        has(
+            &c,
+            "E_UI_TEXT_UNKNOWN",
+            "settings.form.sections[0].inputs[0].label"
+        ),
+        "{c:?}"
+    );
+    // a UI of texts only carries them
+    let c = codes_after(|v| {
+        keyed(v);
+        v["ui"] = json!({ "catalog": 1, "texts": {
+            "en": { "settings.agents": "Agents", "settings.hours": "Hours" },
+            "es": { "settings.agents": "Agentes", "settings.hours": "Horas" } } });
+    });
+    assert_eq!(c, vec![]);
+}

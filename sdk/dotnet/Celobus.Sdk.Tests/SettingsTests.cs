@@ -226,6 +226,49 @@ public class SettingsTests
         new JsonObject(n.AsObject().OrderBy(p => p.Key switch { "name" => 0, "control" => 1, "label" => 2, _ => 3 })
             .Select(p => KeyValuePair.Create(p.Key, p.Value?.DeepClone()))).ToJsonString();
 
+    /// <summary>A form laid out with catalog texts: a section title, a label, a help, a placeholder.</summary>
+    private static void KeyedForm(Ui.FormBuilder<ChatSettings> f)
+    {
+        f.Section(Ui.Ui.Text("settings.agents", "Agents"));
+        f.Number(x => x.ThreadWarmHours, Ui.Ui.Text("settings.hours", "Hours with its agent"))
+            .Help(Ui.Ui.Text("settings.hours_help", "After this many hours a thread is free"));
+        f.Number(x => x.MessageMaxChars, "Longest message");
+        f.Text(x => x.WebhookUrl, "URL").Placeholder(Ui.Ui.Text("settings.url_hint", "https://"));
+        f.Secret(x => x.WebhookToken, "Token");
+        f.Radio(x => x.Tone, "Tone");
+        f.Member(x => x.Watchers, "Watchers");
+        f.Textarea(x => x.Greeting, "Greeting");
+        f.Number(x => x.Price, "Price");
+    }
+
+    [Fact]
+    public void APluginWithoutAUiGetsItsSettingsFormsTextsInATextsOnlyUi()
+    {
+        var d = Describe(Chat(o => o.Form(KeyedForm)));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""
+            {"catalog":4,"texts":{"en":{"settings.agents":"Agents","settings.hours":"Hours with its agent",
+             "settings.hours_help":"After this many hours a thread is free","settings.url_hint":"https://"}}}
+            """), d["ui"]), d["ui"]?.ToJsonString());
+        var sections = d["settings"]!["form"]!["sections"]!;
+        Assert.Equal("""{"key":"settings.agents"}""", sections[0]!["title"]!.ToJsonString());
+        Assert.Equal("""{"key":"settings.hours"}""", sections[0]!["inputs"]![0]!["label"]!.ToJsonString());
+    }
+
+    [Fact]
+    public void TheSettingsFormsTextsJoinTheUisAndAnEnTextThePluginGaveWins()
+    {
+        var d = Describe(Chat(o => o.Form(KeyedForm))
+            .Ui(new Ui.PluginUi().Text("en", "settings.hours", "Hours").Text("es", "settings.agents", "Agentes")));
+        var texts = d["ui"]!["texts"]!;
+        Assert.Equal("Agents", (string?)texts["en"]!["settings.agents"]);
+        Assert.Equal("Hours", (string?)texts["en"]!["settings.hours"]);
+        Assert.Equal("https://", (string?)texts["en"]!["settings.url_hint"]);
+        Assert.Equal("Agentes", (string?)texts["es"]!["settings.agents"]);
+    }
+
+    [Fact]
+    public void ASettingsFormOfPlainWordsAddsNoUi() => Assert.Null(Describe(Chat())["ui"]);
+
     [Fact]
     public void DescribeRefusesAFormWithoutEveryField()
     {

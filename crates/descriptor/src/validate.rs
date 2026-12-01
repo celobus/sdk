@@ -65,6 +65,8 @@ pub fn validate(d: &Descriptor) -> Vec<Error> {
     v.endpoints(d, &types);
     v.errors.extend(crate::access::validate(d));
     v.errors.extend(crate::ui_check::validate_ui(d));
+    v.errors.extend(crate::ui_check::validate_texts(d));
+    v.errors.extend(crate::i18n::validate(d));
     v.notifications(d);
     v.jobs(d, &types);
     v.errors.extend(crate::view::validate(d));

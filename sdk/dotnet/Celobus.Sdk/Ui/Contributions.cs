@@ -7,7 +7,7 @@ namespace Celobus.Sdk.Ui;
 
 /// <summary>
 /// The plugin's UI: <c>new PluginUi().Nav(..).Command(..).Screen(..)</c>, declared with <c>plugin.Ui(..)</c>. The
-/// <c>en</c> texts are the catalog texts (<see cref="Ui.Text(string, string)"/>) the document uses.
+/// <c>en</c> texts are the catalog texts (<see cref="Ui.Text(string, string)"/>) the document and the settings form use.
 /// </summary>
 public sealed class PluginUi
 {
@@ -86,8 +86,12 @@ public sealed class PluginUi
 
     internal void AddQuery(JsonObject query) => _queries.Add(query);
 
-    /// <summary>The document as the descriptor carries it.</summary>
-    internal JsonObject Build()
+    /// <summary>
+    /// The document as the descriptor carries it. <paramref name="extra"/>: the English of texts used outside the
+    /// document (the settings form's), added to <c>en</c> after the document's own; an <c>en</c> text the plugin gave
+    /// wins.
+    /// </summary>
+    internal JsonObject Build(IReadOnlyDictionary<string, string>? extra = null)
     {
         var root = new UiObj { ["catalog"] = Catalog };
         root.List("nav", true).AddRange(_nav);
@@ -102,10 +106,11 @@ public sealed class PluginUi
         var json = (JsonObject)root.ToJson(w);
 
         var texts = _texts.ToDictionary(t => t.Key, t => new SortedDictionary<string, string>(t.Value, StringComparer.Ordinal));
-        if (w.Texts.Count > 0)
+        if (w.Texts.Count > 0 || extra is { Count: > 0 })
         {
             if (!texts.TryGetValue("en", out var en)) texts["en"] = en = new(StringComparer.Ordinal);
             foreach (var (key, text) in w.Texts) en.TryAdd(key, text);
+            foreach (var (key, text) in extra ?? new Dictionary<string, string>()) en.TryAdd(key, text);
         }
         if (texts.Count > 0)
         {

@@ -1084,3 +1084,86 @@ fn a_side_part_describes_beside_its_record() {
         .collect();
     assert_eq!(codes, vec!["E_UI_SIDE_PLACE"]);
 }
+
+/// `Plugin::locale`: a locale's file goes into `ui.texts[<tag>]`, nested keys flattened; its problems are told at the
+/// file's line.
+#[test]
+fn a_registered_locale_is_merged_into_the_texts() {
+    let es =
+        "# Spanish\nnav:\n  all: Todos los pedidos\n\"orders.title\": Pedidos\norders.cancelled:\n";
+    let json = plugin()
+        .locale("es", es)
+        .describe_json()
+        .expect("describes");
+    let d = celobus_descriptor::parse(json.as_bytes()).expect("parses");
+    assert!(celobus_descriptor::validate(&d).is_empty());
+    let texts = &d.ui.as_ref().unwrap().texts;
+    assert_eq!(texts["es"].len(), 2);
+    assert_eq!(texts["es"]["nav.all"], "Todos los pedidos");
+    assert_eq!(texts["es"]["orders.title"], "Pedidos");
+    let c = celobus_descriptor::i18n::coverage(&d);
+    assert_eq!((c[0].translated, c[0].total), (2, texts["en"].len()));
+    assert!(c[0].missing.contains(&"orders.cancelled".to_string()));
+
+    // a file with nothing translated yet: an empty catalog, all of it missing
+    let json = plugin().locale("fr", "nav.all:\n").describe_json().unwrap();
+    let d = celobus_descriptor::parse(json.as_bytes()).unwrap();
+    assert!(celobus_descriptor::validate(&d).is_empty());
+    assert!(d.ui.as_ref().unwrap().texts["fr"].is_empty());
+    let c = celobus_descriptor::i18n::coverage(&d);
+    assert_eq!((c[0].translated, c[0].missing.len()), (0, c[0].total));
+    // a plugin without texts and an empty file: nothing to translate, no catalog
+    let plain = Plugin::new("plain", "1.0.0").endpoint(Endpoint::new(get_order).read_only());
+    assert!(
+        !plain
+            .locale("fr", "")
+            .describe_json()
+            .unwrap()
+            .contains("texts")
+    );
+
+    let codes = |p: Plugin| -> Vec<(String, String)> {
+        p.describe_json()
+            .unwrap_err()
+            .0
+            .into_iter()
+            .map(|e| (e.code.to_string(), e.path))
+            .collect()
+    };
+    let pairs = |v: &[(&str, &str)]| -> Vec<(String, String)> {
+        v.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
+    };
+    assert_eq!(
+        codes(
+            plugin()
+                .locale("en", "nav.all: All\n")
+                .locale("es-mx", "")
+                .locale("de", "nav.all: [Alle\n")
+                .locale("it", "nav:\n  all: Tutti\nnav.all: Tutti\n")
+                .locale("pt", "nav.al: Todos\n")
+        ),
+        pairs(&[
+            ("E_I18N_LOCALE", "locales[en]"),
+            ("E_I18N_LOCALE", "locales[es-mx]"),
+            ("E_I18N_YAML", "locales/de.yaml:2"),
+            ("E_I18N_YAML", "locales/it.yaml:3"),
+            ("E_I18N_KEY_UNKNOWN", "locales/pt.yaml:1"),
+        ])
+    );
+    assert_eq!(
+        codes(
+            plugin()
+                .ui(Ui::new()
+                    .screen(orders_screen())
+                    .text("es", "orders.title", "Pedidos"))
+                .locale("es", "orders.title: Pedidos\n")
+                .locale("es", "")
+        ),
+        pairs(&[
+            ("E_I18N_DUPLICATE", "locales/es.yaml:1"),
+            ("E_I18N_LOCALE", "locales[es]"),
+        ])
+    );
+}

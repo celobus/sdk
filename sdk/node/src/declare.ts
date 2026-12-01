@@ -7,6 +7,7 @@ import type { EntityDef, EnumDef, Infer, IoType, IoValue, MessageDef, Shape, Vie
 import type { InvalidationLike, TopicLike, UiDoc } from "./ui.js";
 import type { LakeTableDef, LayerDef } from "./lake.js";
 import type { SettingsDef } from "./settings.js";
+import type { I18nOptions } from "./i18n.js";
 import type { HttpRequest, HttpResponse } from "./http.js";
 
 export type DefaultFor = "none" | "member" | "admin";
@@ -553,4 +554,14 @@ export interface PluginOptions {
    * `settings: {message, on_change, form}`.
    */
   settings?: SettingsDef<any>;
+  /**
+   * The plugin's locales: `i18n: { defaultLocale: 'en', locales: ['en', 'es'] }`. The text written in code
+   * (`ui.text(key, en)`) is English; each other locale's texts are read from `locales/<tag>.yaml` in the plugin's
+   * package root when the plugin describes itself, and go into the descriptor's `ui.texts[<tag>]`. A file maps keys to
+   * texts, nested (`orders:` then `  title: Pedidos`, the key `orders.title`), flat (`orders.title: Pedidos`) or both;
+   * a key a file gives twice, or that `ui.define({ texts })` also gives for that locale, is a definition error. The
+   * package root is the directory of the nearest `package.json` above the program being run (`node dist/main.js`),
+   * whatever the working directory.
+   */
+  i18n?: I18nOptions;
 }

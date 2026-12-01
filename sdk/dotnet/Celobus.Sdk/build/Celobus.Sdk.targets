@@ -1,0 +1,8 @@
+<Project>
+  <!-- The translations, locales/<tag>.yaml next to the project file, embedded as locales/<tag>.yaml for
+       `.Locale("<tag>")`; read after the project file, so a file the project embeds itself is not embedded twice.
+       Leave them out with <CelobusLocales>false</CelobusLocales>. -->
+  <ItemGroup Condition="'$(CelobusLocales)' != 'false'">
+    <EmbeddedResource Include="locales/*.yaml" Exclude="@(EmbeddedResource)" LogicalName="locales/%(Filename)%(Extension)" WithCulture="false" />
+  </ItemGroup>
+</Project>

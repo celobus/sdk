@@ -486,13 +486,21 @@ internal static partial class Descriptor
         var loads = Loads(p, Error);
         if (loads.Count > 0) json["loads"] = loads;
         if (p.Topics.Count > 0) json["topics"] = new JsonArray([.. p.Topics.Select(t => (JsonNode)t.ToJson())]);
-        if (p.Ui is not null)
+        // the settings form laid out by hand, and the English of its catalog texts, which go into the UI's texts.en (a
+        // document of the catalog revision and the texts only when the plugin declares no UI)
+        var settingsForm = p.Settings is { Form: { } layout } && Schema.IsMessage(p.Settings.Type)
+            ? layout()
+            : ((JsonArray Sections, IReadOnlyDictionary<string, string> Texts)?)null;
+        var settingsTexts = settingsForm?.Texts ?? new Dictionary<string, string>();
+        if (p.Ui is not null || settingsTexts.Count > 0)
         {
-            var ui = p.Ui.Build();
+            var ui = (p.Ui ?? new Ui.PluginUi()).Build(settingsTexts);
             // upload inputs carry their file field's options, so a screen checks a file before uploading it
             FillUploads(ui, endpoints, messages);
             json["ui"] = ui;
         }
+        // the registered locales' files, into ui.texts (Locales.cs)
+        Locales.Merge(p, json, Error);
 
         // notification kinds: written only when declared, every member of each; they need push:send
         if (p.Notifications.Count > 0 && p.Capabilities.All(x => x.Capability.Name != "push:send"))
@@ -523,9 +531,9 @@ internal static partial class Descriptor
             if (schema.Kind != MessageKind.Settings)
                 Error("E_SETTINGS_MESSAGE", "settings", $"{schema.Name} is not a message of kind settings: declare it with [Message(Kind = MessageKind.Settings)]");
             var fields = messages.FirstOrDefault(m => (string?)m!["name"] == schema.Name)?["fields"]?.AsArray() ?? [];
-            var sections = decl.Form is null
-                ? SettingsDescribe.DeriveForm(fields, enums)
-                : SettingsDescribe.CompleteForm(decl.Form(), fields, enums);
+            var sections = settingsForm is { } laid
+                ? SettingsDescribe.CompleteForm(laid.Sections, fields, enums)
+                : SettingsDescribe.DeriveForm(fields, enums);
             json["settings"] = new JsonObject
             {
                 ["message"] = schema.Name,

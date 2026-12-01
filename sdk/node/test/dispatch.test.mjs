@@ -180,7 +180,7 @@ test("the run-change hook is a system request", async () => {
   assert.ok(hookRoutes.has(path));
   const change = {
     run_id: "run-1", agent: "assistant", plugin: "crm", status: "idle", turn: 2, last_seq: 14, topic: "conversation",
-    topic_key: '{"channel":"c-1"}', ended: false,
+    topic_key: '{"channel":"c-1"}', ended: false, group: "run-0", parent: "run-0", chain: ["crm.helper", "crm.assistant"],
   };
   const send = async (body, who) => {
     const resp = await dispatch(m, hookRoutes, session, {
@@ -198,7 +198,8 @@ test("the run-change hook is a system request", async () => {
   assert.deepEqual(await send(change, null), { status: 200, body: {} });
   assert.deepEqual(seen, [{
     runId: "run-1", agent: "assistant", plugin: "crm", status: "idle", turn: 2, lastSeq: 14, topic: "conversation",
-    topicKey: '{"channel":"c-1"}', ended: false, mode: "service",
+    topicKey: '{"channel":"c-1"}', ended: false, mode: "service", group: "run-0", parent: "run-0",
+    chain: ["crm.helper", "crm.assistant"],
   }]);
   // an error answers non-2xx: the platform calls again
   assert.equal((await send({ ...change, turn: 9 }, null)).status, 500);
@@ -215,4 +216,6 @@ test("the run-change hook is a system request", async () => {
   await send({ run_id: "run-5", status: "running", mode: "delegated" }, null);
   await send({ run_id: "run-6", status: "running", mode: "borrowed" }, null);
   assert.deepEqual(seen.slice(4).map((c) => [c.runId, c.mode]), [["run-5", "delegated"], ["run-6", "service"]]);
+  // an earlier platform names no group, parent or chain: the run is its own group
+  assert.deepEqual(seen.slice(1, 2).map((c) => [c.group, c.parent, c.chain]), [["run-2", undefined, []]]);
 });

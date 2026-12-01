@@ -88,6 +88,8 @@ pub struct Plugin {
     pub(crate) raws: Vec<Raw>,
     topics: Vec<crate::ui::TopicDecl>,
     ui: Option<crate::ui::doc::Ui>,
+    /// the locales other than `en` and their files' YAML (`locale`)
+    locales: Vec<(String, String)>,
     /// the run-change hook (`on_run_change`)
     pub(crate) on_run_change: Option<crate::endpoint::Handler>,
     pub(crate) jobs: Vec<crate::jobs::JobDecl>,
@@ -152,6 +154,7 @@ impl Plugin {
             raws: Vec::new(),
             topics: Vec::new(),
             ui: None,
+            locales: Vec::new(),
             on_run_change: None,
             jobs: Vec::new(),
             job_slots: crate::jobs::DEFAULT_JOB_SLOTS,
@@ -473,9 +476,28 @@ impl Plugin {
         self
     }
 
+    /// A locale of the plugin's texts besides English (the texts in code): its tag (`es`, `pt-BR`) and its file,
+    /// `locales/<tag>.yaml`, a map of the texts' keys to their translations. Nested maps flatten to dotted keys and
+    /// flat dotted keys are allowed too; a key with no value is not translated yet (its English shows).
+    /// `celobus plugin i18n add <tag>` writes the file with every key and registers it here.
+    ///
+    /// ```ignore
+    /// Plugin::new("orders", env!("CARGO_PKG_VERSION"))
+    ///     .ui(orders_ui())
+    ///     .locale("es", include_str!("../locales/es.yaml"))
+    /// ```
+    ///
+    /// Errors (when the plugin describes itself, at the file's line): `E_I18N_LOCALE` (not a canonical tag, `en`,
+    /// registered twice), `E_I18N_YAML` (not a map of strings, a key both nested and flat), `E_I18N_KEY_UNKNOWN` (a
+    /// key with no English text), `E_I18N_DUPLICATE` (a key also given by `Ui::text` for the same locale).
+    pub fn locale(mut self, tag: &str, yaml: &str) -> Self {
+        self.locales.push((tag.to_string(), yaml.to_string()));
+        self
+    }
+
     /// The run-change hook: the platform calls `handler` when a run the plugin
-    /// sees changes — a run of one of its agents, or one its code started — with where the run stands
-    /// ([`crate::RunChange`]). A system request: no caller (`ctx.caller()` is the system), so the handler writes
+    /// sees changes — a run its code started, any run of a group its code founded, or a run of one of its agents in
+    /// service mode — with where the run stands and where it belongs ([`crate::RunChange`]). A system request: no caller (`ctx.caller()` is the system), so the handler writes
     /// with `ctx.as_system(..)` and reads the run with `ctx.agents()`.
     ///
     /// Coalesced per run (one call per 250 ms window, then a trailing one with the latest state) and delivered at
@@ -1476,9 +1498,17 @@ impl Plugin {
             settings: None,
         };
         d.settings = self.settings.as_ref().map(|s| settings_section(s, &d));
+        // the settings form's catalog texts: their English in `ui.texts.en`, in a texts-only UI without one
+        if let Some(s) = &d.settings {
+            crate::ui::settings_texts(&mut d.ui, &s.form.sections);
+        }
         // upload inputs carry their file field's options, so a screen checks a file before uploading it
         if let Some(ui) = d.ui.as_mut() {
             fill_uploads(ui, &d.endpoints, &d.messages);
+        }
+        // the registered locales' files, into `ui.texts[<tag>]` next to the English of the texts in code
+        if !self.locales.is_empty() {
+            merge_locales(&mut d.ui, &self.locales)?;
         }
         // `history(.., all)`: the flag on every column it covers (the descriptor carries one per column), worked out
         // by the descriptor's own rule (the encrypted columns left out, and the masked ones without `unmasked`)
@@ -1749,6 +1779,75 @@ fn semver_ok(v: &str) -> bool {
         pre_ok && build.is_none_or(ident_ok)
     };
     parts.len() == 3 && parts.iter().all(numeric) && rest_ok
+}
+
+/// Reads each registered locale's file into `ui.texts[<tag>]` (`Plugin::locale`), or every problem of the files.
+fn merge_locales(
+    ui: &mut Option<serde_json::Value>,
+    locales: &[(String, String)],
+) -> Result<(), DescribeErrors> {
+    use celobus_descriptor::i18n;
+    use std::collections::BTreeMap;
+    let texts_of =
+        |ui: &Option<serde_json::Value>, tag: &str| -> Option<BTreeMap<String, String>> {
+            serde_json::from_value(ui.as_ref()?.get("texts")?.get(tag)?.clone()).ok()
+        };
+    let en = texts_of(ui, i18n::DEFAULT_LOCALE).unwrap_or_default();
+    let mut errors: Vec<celobus_descriptor::Error> = vec![];
+    let mut seen = HashSet::new();
+    let mut merged = vec![];
+    for (tag, yaml) in locales {
+        if let Some(e) = i18n::check_locale(tag, !seen.insert(tag.as_str())) {
+            errors.push(e);
+            continue;
+        }
+        match i18n::parse(tag, yaml) {
+            Ok(texts) => {
+                let in_code = texts_of(ui, tag);
+                let problems = i18n::check_keys(tag, yaml, &texts, &en, in_code.as_ref());
+                if problems.is_empty() {
+                    merged.push((tag, texts));
+                }
+                errors.extend(problems);
+            }
+            Err(e) => errors.extend(e),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(DescribeErrors(
+            errors
+                .into_iter()
+                .map(|e| {
+                    let message = match e.help {
+                        Some(help) => format!("{} ({help})", e.message),
+                        None => e.message,
+                    };
+                    DescribeError::new(e.code, e.path, message)
+                })
+                .collect(),
+        ));
+    }
+    for (tag, texts) in merged {
+        // every key has an English text, so the plugin has a UI document with texts; a registered locale gets its
+        // catalog even while nothing is translated (`{}`), so its coverage shows, as in the other SDKs
+        let Some(catalog) = ui
+            .as_mut()
+            .and_then(|u| u.get_mut("texts"))
+            .and_then(|t| t.as_object_mut())
+            .filter(|t| t.contains_key(i18n::DEFAULT_LOCALE))
+        else {
+            continue;
+        };
+        let cat = catalog
+            .entry(tag.clone())
+            .or_insert_with(|| serde_json::json!({}));
+        if let Some(cat) = cat.as_object_mut() {
+            for (k, v) in texts {
+                cat.insert(k, serde_json::Value::String(v));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Copies each `upload` input's file field options into it (`multiple` for a list of files, `max_size`, `accept`),

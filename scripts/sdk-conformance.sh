@@ -4,7 +4,8 @@
 # api connections: each OAuth grant with scopes and an audience, a base URL, one without OAuth, their roles),
 # `jobsdemo` (background jobs with and without roles, analytic views and the Data Lake, a dependency's api connection
 # in uses_connections, in sdk/conformance/jobs), `prefs` (settings, in sdk/conformance/settings; with
-# `--form` it lays its settings form out by hand and checks each change, and must equal descriptor-form.json there) and
+# `--form` it lays its settings form out by hand, with catalog texts (a UI of texts only), and checks each change,
+# and must equal descriptor-form.json there) and
 # `atlas` (catalog revision 4: time travel with every read, control, grain and option, compare on charts and maps,
 # every map layer type, a maps connection; a sessions screen: a sidebar split, a rich list, a state with a phone
 # default, a composer's recipients, an assistant in delegated mode with scopes and call scopes that a new session

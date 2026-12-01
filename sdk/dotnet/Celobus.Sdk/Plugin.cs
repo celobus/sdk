@@ -38,6 +38,9 @@ internal sealed class PluginDefinition(string id, string version)
     public List<RawRegistration> RawEndpoints { get; } = [];
     public List<Ui.TopicDecl> Topics { get; } = [];
     public Ui.PluginUi? Ui { get; set; }
+
+    /// <summary>The locales other than English (<c>.Locale(..)</c>), in the order registered (Locales.cs).</summary>
+    public List<LocaleSource> Locales { get; } = [];
     public List<JobRegistration> Jobs { get; } = [];
 
     /// <summary>The analytic views: each its row type and its query (<c>.View(..)</c>).</summary>
@@ -509,9 +512,46 @@ public sealed class Plugin
     }
 
     /// <summary>
+    /// A locale other than English, read from <c>locales/&lt;tag&gt;.yaml</c> embedded in the plugin's assembly when the
+    /// plugin describes itself: its texts go into the UI document's <c>texts[tag]</c>. English is the text next to each
+    /// key in code (<c>Ui.Text("orders.title", "Orders")</c>), so <c>en</c> is not registered. The file maps keys to
+    /// texts; nested maps flatten to dotted keys, and flat dotted keys are allowed too, mixed:
+    /// <code>
+    /// orders:
+    ///   title: Pedidos
+    ///   shipped: "Pedido {number} enviado"
+    /// nav.orders: Todos los pedidos
+    /// </code>
+    /// A key with no value (<c>orders.title:</c>) is not translated yet: the screens show its English. A key also given
+    /// with <see cref="Celobus.Sdk.Ui.PluginUi.Text(string, string, string)"/> is an error. The Celobus.Sdk package embeds
+    /// <c>locales/*.yaml</c> of the project; a project that references the SDK's sources adds
+    /// <c>&lt;EmbeddedResource Include="locales/*.yaml" /&gt;</c> itself (a project may have the line with the package
+    /// too). Errors, when the plugin describes itself: <c>E_I18N_LOCALE</c> (a tag that is not canonical, such as
+    /// <c>es-mx</c> for <c>es-MX</c>; <c>en</c>; a locale registered twice; a file not embedded), <c>E_I18N_YAML</c>
+    /// (not YAML, a value that is not a string, a key given both nested and flat) and <c>E_I18N_DUPLICATE</c> (a key
+    /// given both in the file and in code).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public Plugin Locale(string tag)
+    {
+        _def.Locales.Add(new LocaleSource(tag, null, Assembly.GetCallingAssembly()));
+        return this;
+    }
+
+    /// <summary>
+    /// A locale other than English from the text of its YAML file (<see cref="Locale(string)"/> says what the file
+    /// holds), for a file the plugin reads or builds itself.
+    /// </summary>
+    public Plugin Locale(string tag, string yaml)
+    {
+        _def.Locales.Add(new LocaleSource(tag, yaml, null));
+        return this;
+    }
+
+    /// <summary>
     /// The run-change hook: the platform calls <paramref name="handler"/> when a run
-    /// the plugin sees changes — a run of one of its agents, or one its code started — with where the run stands
-    /// (<see cref="Sdk.RunChange"/>). A system request: no caller (<c>ctx.Caller.Kind</c> is <c>None</c>), so the
+    /// the plugin sees changes — a run its code started, any run of a group its code founded, or a run of one of its
+    /// agents in service mode — with where the run stands and where it belongs (<see cref="Sdk.RunChange"/>). A system request: no caller (<c>ctx.Caller.Kind</c> is <c>None</c>), so the
     /// handler writes with <c>ctx.AsSystem(..)</c> and reads the run with <c>ctx.Agents</c>.
     /// <para>
     /// Coalesced per run (one call per 250 ms window, then a trailing one with the latest state) and delivered at least

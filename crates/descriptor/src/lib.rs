@@ -8,6 +8,7 @@ pub mod access;
 pub mod agent_files;
 pub mod cron;
 pub mod history;
+pub mod i18n;
 pub mod lake;
 pub mod lake_model;
 pub mod load;

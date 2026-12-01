@@ -3039,3 +3039,105 @@ fn the_conformance_atlas_validates() {
         "full"
     );
 }
+
+// The web client reads the same grammar: what passes here, the screens draw.
+#[test]
+fn templates_follow_the_subset() {
+    use crate::ui_check::template_problem;
+    for ok in [
+        "Orders",
+        "Order {number} shipped",
+        "{n, number} units",
+        "{ n , number }",
+        "{n, plural, =0 {No rows} one {# row} other {# rows}}",
+        "{n, plural, one {# wiersz} few {# wiersze} many {# wierszy} other {# wiersza}}",
+        "{n, plural, =1.5 {half} other {#}}",
+        "{state, select, open {Open} other {Closed}}",
+        "{who} · {n, plural, one {{state, select, open {# open} other {# closed}}} other {# rows}}",
+        "It's #1",
+        "",
+    ] {
+        assert_eq!(template_problem(ok), None, "{ok}");
+    }
+    for (bad, why) in [
+        ("Total {n", "not closed"),
+        ("Total }", "closes nothing"),
+        ("{}", "empty"),
+        ("{a b}", "not an argument name"),
+        ("{n, date}", "not supported"),
+        ("{n, number, ::currency/USD}", "takes no style"),
+        ("{n, selectordinal, one {#st} other {#th}}", "not supported"),
+        ("{n, plural, one {# row}}", "no \"other\""),
+        (
+            "{n, plural, offset:1 one {x} other {y}}",
+            "not a plural form",
+        ),
+        ("{n, plural, single {x} other {y}}", "not a plural form"),
+        ("{n, plural, one # row other {#}}", "not a plural form"),
+        ("{n, select, a b {x} other {y}}", "not a select option"),
+        ("{n, plural, one {x} other", "not closed"),
+        ("{n, plural, one {x} one {y} other {z}}", "given twice"),
+        ("{n, select, a {x} other {y}", "not closed"),
+        ("{n, plural}", "no options"),
+    ] {
+        let p = template_problem(bad).unwrap_or_default();
+        assert!(p.contains(why), "{bad}: {p}");
+    }
+}
+
+#[test]
+fn locale_tags_are_canonical() {
+    use crate::ui_check::canonical_tag;
+    for (tag, c) in [
+        ("es", Some("es")),
+        ("es-MX", Some("es-MX")),
+        ("es-mx", Some("es-MX")),
+        ("ES_mx", Some("es-MX")),
+        ("zh-hant-tw", Some("zh-Hant-TW")),
+        ("es-419", Some("es-419")),
+        ("spanish", None),
+        ("e", None),
+        ("en-US-x-foo", None),
+        ("es-MX-MX", None),
+    ] {
+        assert_eq!(canonical_tag(tag).as_deref(), c, "{tag}");
+    }
+}
+
+#[test]
+fn text_catalogs_are_checked() {
+    let mut ui = good_ui();
+    ui["texts"] = json!({
+        "en": { "nav.all": "All orders", "orders.count": "{n, plural, one {# order} other {# orders}}" },
+        "es": { "nav.all": "Todos los pedidos", "nav.al": "Typo", "orders.count": "{n, plural, one {# pedido} other {# pedidos}" },
+        "es-mx": { "nav.all": "Todos" },
+        "spanish": { "nav.all": "Todos" },
+        "pl": { "orders.count": "{n, plural, one {# plik} few {# pliki} many {# plików} other {# pliku}}" }
+    });
+    let mut e = errors(ui);
+    e.sort();
+    assert_eq!(
+        e,
+        vec![
+            ("E_I18N_KEY_UNKNOWN".into(), "ui.texts[es][nav.al]".into()),
+            ("E_I18N_LOCALE".into(), "ui.texts[es-mx]".into()),
+            ("E_I18N_LOCALE".into(), "ui.texts[spanish]".into()),
+            (
+                "E_UI_TEXT_TEMPLATE".into(),
+                "ui.texts[es][orders.count]".into()
+            ),
+        ]
+    );
+    let d: Descriptor = serde_json::from_value(shop(good_ui())).unwrap();
+    assert_eq!(crate::ui_check::validate_texts(&d), vec![]);
+}
+
+#[test]
+fn a_published_version_keeps_its_screens_whatever_its_texts() {
+    // a published version is loaded with `validate_ui`, which leaves the text catalogs' rules to check and publish
+    let mut ui = good_ui();
+    ui["texts"]["es-mx"] = json!({ "nav.al": "{n, date}" });
+    let d: Descriptor = serde_json::from_value(shop(ui)).unwrap();
+    assert_eq!(crate::ui_check::validate_ui(&d), vec![]);
+    assert_eq!(crate::ui_check::validate_texts(&d).len(), 3);
+}

@@ -5119,3 +5119,291 @@ fn collect_keys(ui: &Ui) -> Vec<(String, String)> {
     walk(&v, "ui".into(), false, &mut out);
     out
 }
+
+/// The keys of the catalog texts (`{key}`, `{key, args}`) anywhere in `v`, with their paths under `path`: a settings
+/// form's labels, sections, help, placeholders and options.
+pub fn text_keys(v: &serde_json::Value, path: &str) -> Vec<(String, String)> {
+    fn walk(v: &serde_json::Value, path: String, out: &mut Vec<(String, String)>) {
+        match v {
+            serde_json::Value::Object(m) => {
+                if let Some(serde_json::Value::String(k)) = m.get("key")
+                    && m.keys().all(|x| x == "key" || x == "args")
+                {
+                    out.push((path.clone(), k.clone()));
+                }
+                for (k, x) in m {
+                    walk(x, format!("{path}.{k}"), out);
+                }
+            }
+            serde_json::Value::Array(a) => {
+                for (i, x) in a.iter().enumerate() {
+                    walk(x, format!("{path}[{i}]"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    walk(v, path.into(), &mut out);
+    out
+}
+
+/// A locale tag in its canonical form (`es-mx`, `es_MX` → `es-MX`, `zh-hant-tw` → `zh-Hant-TW`): a language of 2 or
+/// 3 letters, then an optional script of 4 letters and an optional region of 2 letters or 3 digits. `None` when the
+/// text is not such a tag (`spanish`, `en-US-x-foo`).
+pub fn canonical_tag(tag: &str) -> Option<String> {
+    let mut parts = tag.split(['-', '_']);
+    let lang = parts.next()?;
+    if !(2..=3).contains(&lang.len()) || !lang.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let mut out = lang.to_ascii_lowercase();
+    let mut script = false;
+    let mut region = false;
+    for p in parts {
+        if !script && !region && p.len() == 4 && p.chars().all(|c| c.is_ascii_alphabetic()) {
+            script = true;
+            out.push('-');
+            out.push_str(&p[..1].to_ascii_uppercase());
+            out.push_str(&p[1..].to_ascii_lowercase());
+        } else if !region
+            && ((p.len() == 2 && p.chars().all(|c| c.is_ascii_alphabetic()))
+                || (p.len() == 3 && p.chars().all(|c| c.is_ascii_digit())))
+        {
+            region = true;
+            out.push('-');
+            out.push_str(&p.to_ascii_uppercase());
+        } else {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+/// The problem of a text template, when it is outside the subset of ICU MessageFormat the client draws (the web
+/// client reads the same grammar):
+///
+/// - `{name}`: the value (a number in the locale's format, anything else as written);
+/// - `{name, number}`: the value as a number;
+/// - `{name, plural, =0 {..} one {..} other {..}}`: `=N` or `zero`, `one`, `two`, `few`, `many`, `other`, with `#`
+///   for the number;
+/// - `{name, select, a {..} other {..}}`.
+///
+/// `other` is required, each option once; a `{` and a `}` pair up; apostrophes are plain text. A name is one or more
+/// characters other than white space and `{ } , #`.
+pub fn template_problem(template: &str) -> Option<String> {
+    let mut r = Tpl {
+        s: template.chars().collect(),
+        i: 0,
+    };
+    let res = r.message(false).and_then(|()| {
+        if r.i < r.s.len() {
+            Err(format!("a \"}}\" at {} closes nothing", r.i + 1))
+        } else {
+            Ok(())
+        }
+    });
+    res.err()
+}
+
+struct Tpl {
+    s: Vec<char>,
+    i: usize,
+}
+
+impl Tpl {
+    fn name_ok(n: &str) -> bool {
+        !n.is_empty()
+            && n.chars()
+                .all(|c| !c.is_whitespace() && !matches!(c, '{' | '}' | ',' | '#'))
+    }
+
+    fn message(&mut self, nested: bool) -> Result<(), String> {
+        while self.i < self.s.len() {
+            match self.s[self.i] {
+                '}' if nested => return Ok(()),
+                '}' => return Err(format!("a \"}}\" at {} closes nothing", self.i + 1)),
+                '{' => self.arg()?,
+                _ => self.i += 1,
+            }
+        }
+        Ok(())
+    }
+
+    /// The text up to the first of `stops`; the end of the template is an unclosed `{` at `open`.
+    fn until(&mut self, stops: &[char], open: usize) -> Result<String, String> {
+        let from = self.i;
+        while self.i < self.s.len() && !stops.contains(&self.s[self.i]) {
+            self.i += 1;
+        }
+        if self.i >= self.s.len() {
+            return Err(format!("the \"{{\" at {} is not closed", open + 1));
+        }
+        Ok(self.s[from..self.i].iter().collect())
+    }
+
+    fn arg(&mut self) -> Result<(), String> {
+        let open = self.i;
+        self.i += 1;
+        let name = self.until(&[',', '}'], open)?.trim().to_string();
+        if !Self::name_ok(&name) {
+            return Err(if name.is_empty() {
+                format!("an empty \"{{}}\" at {}", open + 1)
+            } else {
+                format!("\"{name}\" at {} is not an argument name", open + 1)
+            });
+        }
+        if self.s[self.i] == '}' {
+            self.i += 1;
+            return Ok(());
+        }
+        self.i += 1;
+        let kind = self.until(&[',', '}'], open)?.trim().to_string();
+        if kind == "number" {
+            if self.s[self.i] != '}' {
+                return Err(format!("{{{name}, number}} at {} takes no style", open + 1));
+            }
+            self.i += 1;
+            return Ok(());
+        }
+        if kind != "plural" && kind != "select" {
+            return Err(format!(
+                "{{{name}, {kind}}} at {} is not supported: use {{{name}}}, {{{name}, number}}, plural or select",
+                open + 1
+            ));
+        }
+        if self.s[self.i] != ',' {
+            return Err(format!("{{{name}, {kind}}} at {} has no options", open + 1));
+        }
+        self.i += 1;
+        let mut seen = HashSet::new();
+        loop {
+            while self.i < self.s.len() && self.s[self.i].is_whitespace() {
+                self.i += 1;
+            }
+            if self.i >= self.s.len() {
+                return Err(format!("the \"{{\" at {} is not closed", open + 1));
+            }
+            if self.s[self.i] == '}' {
+                break;
+            }
+            let at = self.i;
+            let sel = self.until(&['{', '}'], open)?.trim().to_string();
+            if self.s[self.i] != '{' {
+                return Err(format!("the option \"{sel}\" at {} has no {{…}}", at + 1));
+            }
+            let ok = if kind == "plural" {
+                matches!(
+                    sel.as_str(),
+                    "zero" | "one" | "two" | "few" | "many" | "other"
+                ) || sel.strip_prefix('=').is_some_and(exact_number)
+            } else {
+                Self::name_ok(&sel)
+            };
+            if !ok {
+                return Err(if kind == "plural" {
+                    format!(
+                        "\"{sel}\" at {} is not a plural form (=N, zero, one, two, few, many, other)",
+                        at + 1
+                    )
+                } else {
+                    format!("\"{sel}\" at {} is not a select option", at + 1)
+                });
+            }
+            if !seen.insert(sel.clone()) {
+                return Err(format!("the option \"{sel}\" at {} is given twice", at + 1));
+            }
+            self.i += 1;
+            self.message(true)?;
+            if self.i >= self.s.len() {
+                return Err(format!(
+                    "the \"{{\" of option \"{sel}\" at {} is not closed",
+                    at + 1
+                ));
+            }
+            self.i += 1;
+        }
+        if !seen.contains("other") {
+            return Err(format!(
+                "{{{name}, {kind}}} at {} has no \"other\" option",
+                open + 1
+            ));
+        }
+        self.i += 1;
+        Ok(())
+    }
+}
+
+/// `1`, `-2`, `1.5`: the number of an exact plural option `=N`.
+fn exact_number(n: &str) -> bool {
+    let n = n.strip_prefix('-').unwrap_or(n);
+    let (int, frac) = n.split_once('.').unwrap_or((n, "0"));
+    !int.is_empty()
+        && !frac.is_empty()
+        && int.chars().all(|c| c.is_ascii_digit())
+        && frac.chars().all(|c| c.is_ascii_digit())
+}
+
+/// The text catalogs checked as `celobus plugin check` and publishing check them (not when a published version is
+/// loaded, so a version published before these rules keeps its screens):
+///
+/// - `E_I18N_LOCALE`: a locale that is not a canonical tag (`es-mx` → `es-MX`, `spanish`);
+/// - `E_I18N_KEY_UNKNOWN`: a key of another locale that the `en` catalog doesn't have (a misspelled key);
+/// - `E_UI_TEXT_TEMPLATE`: a template, of any locale, outside the subset the client draws ([`template_problem`]);
+/// - `E_UI_TEXT_UNKNOWN`: a key the settings form uses that the `en` catalog doesn't have.
+pub fn validate_texts(d: &Descriptor) -> Vec<Error> {
+    let mut out = vec![];
+    let empty = BTreeMap::new();
+    let texts = d.ui.as_ref().map(|u| &u.texts).unwrap_or(&empty);
+    let en = texts.get("en");
+    for (loc, catalog) in texts {
+        match canonical_tag(loc) {
+            None => out.push(Error::new(
+                "E_I18N_LOCALE",
+                format!("ui.texts[{loc}]"),
+                format!(
+                    "{loc} is not a locale tag: name a catalog by its language (es) or language and region (es-MX)"
+                ),
+            )),
+            Some(c) if c != *loc => out.push(Error::new(
+                "E_I18N_LOCALE",
+                format!("ui.texts[{loc}]"),
+                format!("{loc} is not the canonical form of the tag: write {c}"),
+            )),
+            Some(_) => {}
+        }
+        for (key, template) in catalog {
+            if loc != "en"
+                && let Some(en) = en
+                && !en.contains_key(key)
+            {
+                out.push(Error::new(
+                    "E_I18N_KEY_UNKNOWN",
+                    format!("ui.texts[{loc}][{key}]"),
+                    format!("the {loc} catalog has key {key}, which the en catalog doesn't have (a misspelled key?)"),
+                ));
+            }
+            if let Some(why) = template_problem(template) {
+                out.push(Error::new(
+                    "E_UI_TEXT_TEMPLATE",
+                    format!("ui.texts[{loc}][{key}]"),
+                    format!("the template {template:?} is not drawn: {why}"),
+                ));
+            }
+        }
+    }
+    if let Some(s) = &d.settings
+        && let Ok(form) = serde_json::to_value(&s.form)
+    {
+        for (path, key) in text_keys(&form, "settings.form") {
+            if !en.is_some_and(|en| en.contains_key(&key)) {
+                out.push(Error::new(
+                    "E_UI_TEXT_UNKNOWN",
+                    path,
+                    format!("text key {key} is not in the en catalog"),
+                ));
+            }
+        }
+    }
+    out
+}

@@ -1,9 +1,10 @@
 // The SDK conformance plugin `prefs`: a plugin's settings, the same in Rust, TypeScript and C#. Its settings hold every
 // type a setting takes (text, a number of each kind, a decimal, a date, a bool, an enum, lists of enums, texts and
 // members, a member, a secret) and every validator, in sections. `--describe` prints the form derived from them and must
-// equal `../descriptor.json`; with `--form` the plugin lays the form out by hand and checks each change (`onChange`),
-// and `--describe` must equal `../descriptor-form.json` (`scripts/sdk-conformance.sh`).
-import { Decimal, endpoint, invalid, plugin, settingsDef, t, type Plugin } from '@celobus/sdk';
+// equal `../descriptor.json`; with `--form` the plugin lays the form out by hand, a section title and a label as catalog
+// texts (their English in a UI of texts only, as it declares no UI), and checks each change (`onChange`), and
+// `--describe` must equal `../descriptor-form.json` (`scripts/sdk-conformance.sh`).
+import { Decimal, endpoint, invalid, plugin, settingsDef, t, ui, type Plugin } from '@celobus/sdk';
 import * as platform from '@celobus/sdk/platform';
 
 export const tone = t.enum('Tone', ['calm', 'loud_and_clear']);
@@ -59,9 +60,9 @@ export function prefs(form: boolean): Plugin {
           f.section('Agents');
           f.number(s.threadWarmHours, 'Hours').help('How long a thread stays with its agent');
           f.number(s.messageMaxChars, 'Longest message');
-          f.section('Behaviour');
+          f.section(ui.text('settings.behaviour', 'Behaviour'));
           f.number(s.sampleRate, 'Sample rate');
-          f.number(s.fee, 'Fee');
+          f.number(s.fee, ui.text('settings.fee', 'Fee'));
           f.date(s.startsOn, 'Starts on');
           f.checkbox(s.enabled, 'Enabled');
           f.radio(s.tone, 'Tone');

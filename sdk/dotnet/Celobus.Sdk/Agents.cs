@@ -27,9 +27,10 @@ public enum AgentRunStatus
 }
 
 /// <summary>
-/// A change of a run the plugin sees, as the run-change hook tells it (<see cref="Plugin.OnRunChange"/>): a run of one
-/// of the plugin's agents, or one its code started. It names the run and where it stands; the handler reads the rest
-/// with <c>ctx.Agents</c>. Delivered at least once and coalesced (the latest state of a burst): handle it idempotently,
+/// A change of a run the plugin sees, as the run-change hook tells it (<see cref="Plugin.OnRunChange"/>): a run its code
+/// started, any run of a group its code founded, or a run of one of its agents in service mode. It names the run, where
+/// it stands and where it belongs (<see cref="Group"/>, <see cref="Parent"/>, <see cref="Chain"/>: a run an agent of the
+/// group started is attached by them); the handler reads the rest with <c>ctx.Agents</c>. Delivered at least once and coalesced (the latest state of a burst): handle it idempotently,
 /// and read the run rather than trust the order of deliveries.
 /// </summary>
 public sealed record RunChange
@@ -49,7 +50,9 @@ public sealed record RunChange
     /// <summary>The sequence number of the run's last event.</summary>
     public long LastSeq { get; init; }
 
-    /// <summary>The topic the start named (<c>AgentRunOptions.Topic</c>; empty: none).</summary>
+    /// <summary>
+    /// The topic the start named (<c>AgentRunOptions.Topic</c>; empty: none): only for a run this plugin's code started.
+    /// </summary>
     public string Topic { get; init; } = "";
 
     /// <summary>The topic's canonical key (empty: every key).</summary>
@@ -64,7 +67,19 @@ public sealed record RunChange
     /// </summary>
     public AgentMode Mode { get; init; }
 
-    /// <summary>Reads the hook's body (<c>{run_id, agent, plugin, status, turn, last_seq, topic, topic_key, ended, mode}</c>).</summary>
+    /// <summary>The group the run belongs to, as <see cref="AgentRun.Group"/>.</summary>
+    public string Group { get; init; } = "";
+
+    /// <summary>The agent run that started this one, as <see cref="AgentRun.Parent"/>; null: a person or a plugin's code did.</summary>
+    public string? Parent { get; init; }
+
+    /// <summary>The agents of the chain of hand-offs that started the run, as <see cref="AgentRun.Chain"/>: its own agent last.</summary>
+    public IReadOnlyList<string> Chain { get; init; } = [];
+
+    /// <summary>
+    /// Reads the hook's body (<c>{run_id, agent, plugin, status, turn, last_seq, topic, topic_key, ended, mode, group,
+    /// parent, chain}</c>).
+    /// </summary>
     internal static RunChange FromJson(ReadOnlySpan<byte> body)
     {
         JsonElement v;
@@ -98,6 +113,12 @@ public sealed record RunChange
             TopicKey = S("topic_key"),
             Ended = ended,
             Mode = AgentModes.Parse(S("mode")),
+            // an earlier platform names no group: the run is its own
+            Group = S("group") is { Length: > 0 } g ? g : runId,
+            Parent = S("parent") is { Length: > 0 } p ? p : null,
+            Chain = v.TryGetProperty("chain", out var c) && c.ValueKind == JsonValueKind.Array
+                ? [.. c.EnumerateArray().Where(a => a.ValueKind == JsonValueKind.String).Select(a => a.GetString()!)]
+                : [],
         };
     }
 }
@@ -511,7 +532,8 @@ public readonly struct Agents
     }
 
     /// <summary>
-    /// The run; 404 <c>not_found</c> when it is neither a run of this plugin's agents nor one its code started.
+    /// The run; 404 <c>not_found</c> when the plugin does not see it: neither a run its code started, nor one of a group
+    /// its code founded, nor a run of its agents in service mode.
     /// </summary>
     public Task<AgentRun> Get(string runId) => RunOf(new Syscall { AgentGet = new AgentRunGet { RunId = runId } });
 
@@ -537,7 +559,9 @@ public readonly struct Agents
     }
 
     /// <summary>
-    /// The recent runs the plugin sees (of its agents, and the runs its code started), newest first: of one agent
+    /// The recent runs the plugin sees (its code started them, they belong to a group its code founded, or they are its
+    /// agents' runs in service mode; a run in delegated mode outside the groups it founded no plugin sees), newest
+    /// first: of one agent
     /// (its name, or <c>&lt;plugin&gt;.&lt;name&gt;</c> of another plugin's) or (null) of all, at most
     /// <paramref name="limit"/> (0: 50; the platform keeps 200), of one group (<see cref="AgentRun.Group"/>) when
     /// <paramref name="group"/> names it.

@@ -308,6 +308,83 @@ fn txt(t: impl Into<Txt>) -> Text {
     t.into().0
 }
 
+/// The settings form's catalog texts in the descriptor's UI document: the English of every key its sections, inputs
+/// and options use goes into `texts.en` (an `en` text the plugin gave wins). A plugin that declares no UI gets a
+/// document of the catalog revision and these texts only. The texts are looked up when the descriptor is made, so it
+/// does not matter whether `Plugin::ui` or `Plugin::settings` came first.
+pub(crate) fn settings_texts(ui: &mut Option<serde_json::Value>, sections: &[doc::FormSection]) {
+    fn key(t: &Text, keys: &mut Vec<String>) {
+        if let Text::Key { key, .. } = t {
+            keys.push(key.clone());
+        }
+    }
+    fn input(i: &doc::Input, keys: &mut Vec<String>) {
+        key(&i.label, keys);
+        for t in [&i.help, &i.placeholder, &i.add_label]
+            .into_iter()
+            .flatten()
+        {
+            key(t, keys);
+        }
+        for o in &i.options {
+            key(&o.label, keys);
+        }
+        if let Some(p) = &i.pick {
+            for t in [&p.empty, &p.empty_done].into_iter().flatten() {
+                key(t, keys);
+            }
+        }
+        for f in &i.fields {
+            input(f, keys);
+        }
+    }
+    let mut keys = vec![];
+    for s in sections {
+        if let Some(t) = &s.title {
+            key(t, &mut keys);
+        }
+        for i in &s.inputs {
+            input(i, &mut keys);
+        }
+    }
+    let texts = TEXTS.lock().unwrap();
+    let en: BTreeMap<String, String> = keys
+        .into_iter()
+        .filter_map(|k| texts.get(&k).map(|v| (k, v.clone())))
+        .collect();
+    drop(texts);
+    if en.is_empty() {
+        return;
+    }
+    let ui = ui.get_or_insert_with(|| {
+        serde_json::to_value(doc::Ui {
+            catalog: doc::CATALOG,
+            ..Default::default()
+        })
+        .expect("the UI serializes")
+    });
+    let Some(ui) = ui.as_object_mut() else {
+        return;
+    };
+    let Some(texts) = ui
+        .entry("texts")
+        .or_insert_with(|| serde_json::Value::Object(Default::default()))
+        .as_object_mut()
+    else {
+        return;
+    };
+    let Some(cat) = texts
+        .entry("en")
+        .or_insert_with(|| serde_json::Value::Object(Default::default()))
+        .as_object_mut()
+    else {
+        return;
+    };
+    for (k, v) in en {
+        cat.entry(k).or_insert(serde_json::Value::String(v));
+    }
+}
+
 // ---------------------------------------------------------------------------------------------- endpoints, topics
 
 /// The name of the endpoint a handler serves (its request message minus `Request`).

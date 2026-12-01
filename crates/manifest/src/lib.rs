@@ -393,7 +393,7 @@ pub struct Requirement {
 }
 
 /// Names a plugin may never take: the platform's own scope areas (`core:write`, `system:admin`, ...), other
-/// reserved ids and the platform's own words (`api`, `app`, `sdk`, `cell`, ...). Plugin scopes under them are
+/// reserved ids and the platform's own words (`api`, `app`, `sdk`, ...). Plugin scopes under them are
 /// refused, so a plugin scope can never stand in for a platform scope.
 pub const RESERVED_PLUGIN_NAMES: &[&str] = &[
     "core",

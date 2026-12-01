@@ -291,6 +291,15 @@ fn run_changes_carry_the_mode() {
     assert_eq!(change.mode, AgentMode::Delegated);
     let change = RunChange::from_json(&json!({"run_id": "r", "status": "running"})).unwrap();
     assert_eq!(change.mode, AgentMode::Service);
+    // a platform of an earlier release names no group: the run is its own
+    assert_eq!(
+        (
+            change.group.as_str(),
+            change.parent.clone(),
+            change.chain.len()
+        ),
+        ("r", None, 0)
+    );
 }
 
 #[test]

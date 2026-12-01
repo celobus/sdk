@@ -1,11 +1,13 @@
 //! The SDK conformance plugin `prefs`: a plugin's settings, the same in Rust, TypeScript and C#. Its settings hold
 //! every type a setting takes (text, a number of each kind, a decimal, a date, a bool, an enum, lists of enums, texts
 //! and members, a member, a secret) and every validator, in sections. `--describe` prints the form derived from them
-//! and must equal `../descriptor.json`; with `--form` the plugin lays the form out by hand and checks each change
+//! and must equal `../descriptor.json`; with `--form` the plugin lays the form out by hand, a section title and a
+//! label as catalog texts (their English in a UI of texts only, as it declares no UI), and checks each change
 //! (`on_change`), and `--describe` must equal `../descriptor-form.json`, as the TypeScript and C# versions' must
 //! (`scripts/sdk-conformance.sh`).
 
 use celobus_sdk::prelude::*;
+use celobus_sdk::ui::t;
 
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum Tone {
@@ -111,9 +113,9 @@ pub fn plugin(form: bool) -> Plugin {
             f.number(PrefsSettings::thread_warm_hours, "Hours")
                 .help("How long a thread stays with its agent");
             f.number(PrefsSettings::message_max_chars, "Longest message");
-            f.section("Behaviour");
+            f.section(t("settings.behaviour", "Behaviour"));
             f.number(PrefsSettings::sample_rate, "Sample rate");
-            f.number(PrefsSettings::fee, "Fee");
+            f.number(PrefsSettings::fee, t("settings.fee", "Fee"));
             f.date(PrefsSettings::starts_on, "Starts on");
             f.checkbox(PrefsSettings::enabled, "Enabled");
             f.radio(PrefsSettings::tone, "Tone");

@@ -1,30 +1,34 @@
 // `plugin({...})`: the plugin as a value. `describe()` gives the descriptor, `check()` the definition errors,
 // `serve()` runs it: with `--describe` it prints the descriptor and exits (2 on definition errors), otherwise it
-// connects to the platform.
+// connects to the platform. Describing reads the catalogs of the locales the plugin registers (`plugin({ i18n })`).
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { RunChangeHandler } from "./ctx.js";
 import type { PluginOptions } from "./declare.js";
 import { DescribeErrors, formatError, resolve, type DescribeError, type Descriptor, type Resolved } from "./descriptor.js";
+import { mergeCatalogs, readCatalogs } from "./i18n.js";
 import { createLogger } from "./log.js";
 import { runSession, type ServeOptions } from "./serve.js";
 
-/** The version of the nearest package.json above the program (`process.argv[1]`) that is not the SDK's own. */
-function packageVersion(): string | undefined {
+/**
+ * The plugin's package: the directory of the nearest package.json above the program being run (`process.argv[1]`,
+ * whatever the working directory; the working directory when there is no program, as in a REPL) that is not the SDK's
+ * own and not a dependency's (under `node_modules`), and its version.
+ */
+function packageRoot(): { dir: string; version?: string } | undefined {
   const main = process.argv[1];
-  if (!main) return undefined;
   let dir: string;
   try {
-    dir = path.dirname(fs.realpathSync(main));
+    dir = main ? path.dirname(fs.realpathSync(main)) : process.cwd();
   } catch {
     return undefined;
   }
   for (;;) {
     const file = path.join(dir, "package.json");
-    if (fs.existsSync(file)) {
+    if (fs.existsSync(file) && !dir.split(path.sep).includes("node_modules")) {
       try {
         const pkg = JSON.parse(fs.readFileSync(file, "utf8")) as { name?: string; version?: string };
-        if (pkg.name !== "@celobus/sdk") return pkg.version;
+        if (pkg.name !== "@celobus/sdk") return { dir, version: pkg.version };
       } catch {
         return undefined;
       }
@@ -37,6 +41,7 @@ function packageVersion(): string | undefined {
 
 export class Plugin {
   private resolved?: Resolved;
+  private withTexts?: Resolved;
   private runChange?: RunChangeHandler;
 
   constructor(readonly options: PluginOptions) {}
@@ -44,13 +49,24 @@ export class Plugin {
   /** @internal */
   model(): Resolved {
     const options = this.runChange ? { ...this.options, onRunChange: this.runChange } : this.options;
-    this.resolved ??= resolve(options, this.options.version ?? packageVersion());
+    this.resolved ??= resolve(options, this.options.version ?? packageRoot()?.version);
     return this.resolved;
+  }
+
+  /** The model as the plugin describes itself: with the texts of `locales/<tag>.yaml` of the locales it registers. */
+  private described(): Resolved {
+    if (this.withTexts) return this.withTexts;
+    const m = this.model();
+    if (this.options.i18n === undefined) return (this.withTexts = m);
+    const { catalogs, errors: readErrors } = readCatalogs(this.options.i18n, packageRoot()?.dir);
+    const { descriptor, errors: mergeErrors } = mergeCatalogs(m.descriptor, catalogs);
+    return (this.withTexts = { ...m, descriptor, errors: [...m.errors, ...readErrors, ...mergeErrors] });
   }
 
   /**
    * The run-change hook: the platform calls `handler` when a run the plugin sees
-   * changes — a run of one of its agents, or one its code started — with where the run stands (`RunChange`). A
+   * changes — a run its code started, any run of a group its code founded, or a run of one of its agents in service
+   * mode — with where the run stands and where it belongs (`RunChange`). A
    * system request: no caller (`ctx.caller.kind` is `system`), so the handler writes with `ctx.asSystem(..)` and reads
    * the run with `ctx.agents`. The descriptor says `runs: {on_change: true}`.
    *
@@ -65,6 +81,7 @@ export class Plugin {
   onRunChange(handler: RunChangeHandler): this {
     this.runChange = handler;
     this.resolved = undefined;
+    this.withTexts = undefined;
     return this;
   }
 
@@ -75,28 +92,30 @@ export class Plugin {
 
   /** The definition errors (empty when the plugin is well defined). */
   check(): DescribeError[] {
-    return this.model().errors;
+    return this.described().errors;
   }
 
   /** The descriptor; throws `DescribeErrors` when the definition has errors. */
   describe(): Descriptor {
-    const { descriptor, errors } = this.model();
+    const { descriptor, errors } = this.described();
     if (errors.length > 0) throw new DescribeErrors(errors);
     return descriptor;
   }
 
   /**
    * With `--describe`: prints the descriptor on stdout and exits 0, or the definition errors on stderr and exits
-   * 2, without connecting. Otherwise refuses to start on definition errors (exit 2), then serves until SIGTERM.
+   * 2, without connecting. Otherwise refuses to start on definition errors (exit 2), then serves until SIGTERM;
+   * serving reads no `locales/<tag>.yaml` (the package's descriptor carries their texts).
    */
   async serve(options: ServeOptions = {}): Promise<void> {
     const argv = options.argv ?? process.argv;
-    const { descriptor, errors } = this.model();
+    const describing = argv.includes("--describe");
+    const { descriptor, errors } = describing ? this.described() : this.model();
     if (errors.length > 0) {
       process.stderr.write(errors.map(formatError).join("\n") + "\n", () => process.exit(2));
       return new Promise(() => {});
     }
-    if (argv.includes("--describe")) {
+    if (describing) {
       process.stdout.write(JSON.stringify(descriptor, null, 2) + "\n", () => process.exit(0));
       return new Promise(() => {});
     }

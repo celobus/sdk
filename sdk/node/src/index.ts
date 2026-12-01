@@ -47,6 +47,10 @@
 // `ctx.lake().history(ticket)` (`historyOf(ticket).f.validFrom`, `.eachDay()`). An entity stored in OLAP
 // (`entity({ storage: 'olap', olapKey: [..], load: (l) => l.from(mart)..columns({..}) })`) is filled when the plugin
 // asks (`ctx.analytics().snapshot().load(e).request()` → a `Ticket`) and read with `ctx.analytics().query(e)`.
+//
+// Locales: the text written in code is English (`ui.text('orders.title', 'Orders')`); each other locale is registered
+// with `plugin({ i18n: { defaultLocale: 'en', locales: ['en', 'es'] } })` and its texts are read from
+// `locales/es.yaml` in the plugin's package (nested maps or flat dotted keys) when the plugin describes itself.
 export { Decimal, type DecimalLike } from "./decimal.js";
 export {
   EntityDef,
@@ -108,6 +112,7 @@ export {
 } from "./schema.js";
 export { Secret } from "./secret.js";
 export { SettingsDef, settingsDef, type SettingsChange, type SettingsOptions } from "./settings.js";
+export type { I18nOptions } from "./i18n.js";
 export {
   HistoryDef,
   historyOf,

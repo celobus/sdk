@@ -209,13 +209,17 @@ public sealed class SettingsOptions<T> where T : class
 }
 
 /// <summary>The settings as <c>Plugin.Settings</c> declared them.</summary>
-internal sealed class SettingsDecl(Type type, Func<Ctx, JsonNode?, Task>? onChange, Func<JsonArray>? form)
+internal sealed class SettingsDecl(Type type, Func<Ctx, JsonNode?, Task>? onChange,
+    Func<(JsonArray Sections, IReadOnlyDictionary<string, string> Texts)>? form)
 {
     public Type Type { get; } = type;
     /// <summary>The check hook, given the body <c>{previous, current}</c>.</summary>
     public Func<Ctx, JsonNode?, Task>? OnChange { get; } = onChange;
-    /// <summary>The form laid out by hand: its sections as JSON (null: derived).</summary>
-    public Func<JsonArray>? Form { get; } = form;
+    /// <summary>
+    /// The form laid out by hand: its sections as JSON and the English of the catalog texts they use (key → text, for
+    /// the descriptor's <c>ui.texts.en</c>); null: derived.
+    /// </summary>
+    public Func<(JsonArray Sections, IReadOnlyDictionary<string, string> Texts)>? Form { get; } = form;
 
     public static SettingsDecl Of<T>(SettingsOptions<T> o) where T : class
     {
@@ -230,16 +234,17 @@ internal sealed class SettingsDecl(Type type, Func<Ctx, JsonNode?, Task>? onChan
                     catch (PluginError) { previous = null; }
                 return handler(ctx, new SettingsChange<T>(previous, current));
             };
-        Func<JsonArray>? form = null;
+        Func<(JsonArray, IReadOnlyDictionary<string, string>)>? form = null;
         if (o.FormLayout is { } layout)
             form = () =>
             {
                 var f = new FormBuilder<T>();
                 layout(f);
                 var w = new UiWriter();
-                return new JsonArray([.. f.Sections
+                var sections = new JsonArray([.. f.Sections
                     .Where(s => s.Title is not null || s.Inputs.Count > 0)
                     .Select(s => s.ToObj().ToJson(w))]);
+                return (sections, w.Texts);
             };
         return new SettingsDecl(typeof(T), hook, form);
     }

@@ -499,6 +499,9 @@ internal static partial class Descriptor
             FillUploads(ui, endpoints, messages);
             json["ui"] = ui;
         }
+        // the texts the plugin's code builds (its static Text fields): their English in ui.texts.en, in a texts-only UI
+        // without one (Texts.cs)
+        DeclaredTexts.Merge(json, DeclaredTexts.Of(p), Error);
         // the registered locales' files, into ui.texts (Locales.cs)
         Locales.Merge(p, json, Error);
 

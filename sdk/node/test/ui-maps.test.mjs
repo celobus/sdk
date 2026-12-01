@@ -42,6 +42,8 @@ const broker = plugin({
             ui.viz.bar
               .bar()
               .title("Top deals")
+              .options({ emptyText: ui.text("deals.empty", "No deals yet"), cols: [{ label: ui.text("deals.name", "Deal"), key: "name" }, { key: "value" }] })
+              .option("unit", ui.text("deals.unit", "{n, plural, one {# deal} other {# deals}}").arg("n", q))
               .rows(list, { name: deal.f.name, value: deal.f.price })
               .time(
                 ui.time
@@ -72,6 +74,7 @@ const broker = plugin({
                   .id(deal.f.id)
                   .title("Deals")
                   .option("size", true)
+                  .option("unit", ui.text("deals.homes", "homes"))
                   .selectState(picked),
               )
               .layer(ui.layer.share(list).lat(deal.f.lat).lon(deal.f.lon).ours(deal.f.ours))
@@ -102,12 +105,21 @@ test("time travel and maps describe as the contract writes them", () => {
   });
   const map = items[1].node.viz;
   assert.deepEqual([map.family, map.kind, map.connection], ["geo", "map", "maps"]);
+  // texts in the options are written {$text: …} and join the en catalog; a bare {key} stays data
+  assert.deepEqual(items[0].node.viz.options, {
+    emptyText: { $text: { key: "deals.empty" } },
+    cols: [{ label: { $text: { key: "deals.name" } }, key: "name" }, { key: "value" }],
+    unit: { $text: { key: "deals.unit", args: { n: { param: "quarter" } } } },
+  });
+  assert.equal(d.ui.texts.en["deals.empty"], "No deals yet");
+  assert.equal(d.ui.texts.en["deals.homes"], "homes");
+  assert.equal(d.ui.texts.en["deals.unit"], "{n, plural, one {# deal} other {# deals}}");
   assert.deepEqual(map.layers[0], {
     type: "points",
     query: "deals",
     fields: { lat: "lat", lon: "lon", value: "price", name: "name", id: "id" },
     title: "Deals",
-    options: { size: true },
+    options: { size: true, unit: { $text: { key: "deals.homes" } } },
     select: { state: "picked" },
   });
   assert.deepEqual(map.layers[2], { type: "area", title: "Drawn area", select: { param: "area" } });

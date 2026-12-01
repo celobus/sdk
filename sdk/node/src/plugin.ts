@@ -9,6 +9,7 @@ import { DescribeErrors, formatError, resolve, type DescribeError, type Descript
 import { mergeCatalogs, readCatalogs } from "./i18n.js";
 import { createLogger } from "./log.js";
 import { runSession, type ServeOptions } from "./serve.js";
+import { Catalogs } from "./texts.js";
 
 /**
  * The plugin's package: the directory of the nearest package.json above the program being run (`process.argv[1]`,
@@ -85,6 +86,19 @@ export class Plugin {
     return this;
   }
 
+  /**
+   * @internal The plugin's text catalogs for `ctx.text`: the descriptor's `ui.texts` (the texts in code and the
+   * declared ones) with the files of the locales it registers, and the problems of reading them (`ctx.text` then gives
+   * the English of what a file could not give).
+   */
+  catalogs(): { catalogs: Catalogs; problems: DescribeError[] } {
+    const m = this.model();
+    const d = this.described();
+    const ui = d.descriptor.ui as { texts?: Record<string, Record<string, string>> } | undefined;
+    const known = new Set(m.errors);
+    return { catalogs: new Catalogs(ui?.texts ?? {}), problems: d.errors.filter((e) => !known.has(e)) };
+  }
+
   /** The plugin's id. */
   get id(): string {
     return this.options.id;
@@ -105,7 +119,8 @@ export class Plugin {
   /**
    * With `--describe`: prints the descriptor on stdout and exits 0, or the definition errors on stderr and exits
    * 2, without connecting. Otherwise refuses to start on definition errors (exit 2), then serves until SIGTERM;
-   * serving reads no `locales/<tag>.yaml` (the package's descriptor carries their texts).
+   * serving reads the `locales/<tag>.yaml` files too, for `ctx.text` (`celobus plugin build` puts them in the
+   * package).
    */
   async serve(options: ServeOptions = {}): Promise<void> {
     const argv = options.argv ?? process.argv;
@@ -120,6 +135,10 @@ export class Plugin {
       return new Promise(() => {});
     }
     const log = createLogger({ plugin: descriptor.id });
+    // the locales' files are read at run time too (the package carries locales/): a file that can't be read leaves
+    // its texts in English, with a warning, and never stops the plugin
+    const { catalogs, problems } = this.catalogs();
+    for (const p of problems) log.warn("a text catalog is not read: its texts are shown in English", { path: p.path, error: p.message });
     return runSession(
       {
         id: descriptor.id,
@@ -127,6 +146,7 @@ export class Plugin {
         depends: descriptor.dependencies.map((d) => d.plugin),
         resolved: this.model(),
         log,
+        texts: catalogs,
       },
       options,
     );

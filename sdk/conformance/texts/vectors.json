@@ -1,0 +1,1245 @@
+{
+ "about": "The texts a handler builds (ctx.text) in every SDK, the same as a plugin's screens draw them from the same catalogs: each case is the call's locale (empty: English), the key, its arguments and the text it gives. The rules: the catalog of the exact tag, then of its language, then en, then the key itself; plural forms by the rules of the language of the catalog the template came from; numbers in the call's locale; a template outside the subset falls back to the en one, then to the template as it is. The Russian and Ukrainian catalogs are written in Latin letters: what is tested is their plural rules.",
+ "catalogs": {
+  "en": {
+   "orders.count": "{n, plural, one {# order} other {# orders}}",
+   "orders.none": "{n, plural, =0 {No orders} one {# order} other {# orders}}",
+   "orders.only_en": "{n, plural, one {# item left} other {# items left}}",
+   "leads.caption": "{n, plural, one {# lead} other {# leads}} · oldest first",
+   "greeting": "Hello, {name}!",
+   "order.number": "Order #{id}",
+   "order.state": "{state, select, open {Open} closed {Closed} other {Unknown}}",
+   "order.total": "Total: {x, number}",
+   "order.value": "Value: {x}",
+   "order.nested": "{n, plural, one {{kind, select, gift {# gift} other {# parcel}}} other {{kind, select, gift {# gifts} other {# parcels}}}}",
+   "order.broken_tr": "{n, plural, one {# box} other {# boxes}}",
+   "order.broken_en": "{n, plural, one {# box}",
+   "order.apostrophe": "Don't wait: {n, number} min"
+  },
+  "es": {
+   "orders.count": "{n, plural, one {# pedido} many {# de pedidos} other {# pedidos}}",
+   "orders.none": "{n, plural, =0 {Sin pedidos} one {# pedido} other {# pedidos}}",
+   "leads.caption": "{n, plural, one {# cliente potencial} other {# clientes potenciales}} · los más antiguos primero",
+   "greeting": "¡Hola, {name}!",
+   "order.state": "{state, select, open {Abierto} closed {Cerrado} other {Desconocido}}",
+   "order.total": "Total: {x, number}"
+  },
+  "fr": {
+   "orders.count": "{n, plural, one {# commande} many {# de commandes} other {# commandes}}"
+  },
+  "it": {
+   "orders.count": "{n, plural, one {# ordine} many {# di ordini} other {# ordini}}"
+  },
+  "pt": {
+   "orders.count": "{n, plural, one {# pedido} many {# de pedidos} other {# pedidos}}"
+  },
+  "de": {
+   "orders.count": "{n, plural, one {# Bestellung} other {# Bestellungen}}",
+   "order.total": "Summe: {x, number}"
+  },
+  "nl": {
+   "orders.count": "{n, plural, one {# bestelling} other {# bestellingen}}"
+  },
+  "pl": {
+   "orders.count": "{n, plural, one {# zamówienie} few {# zamówienia} many {# zamówień} other {# zamówienia}}"
+  },
+  "ru": {
+   "orders.count": "{n, plural, one {# zakaz} few {# zakaza} many {# zakazov} other {# zakaza}}",
+   "orders.none": "{n, plural, =0 {Net zakazov} one {# zakaz} few {# zakaza} many {# zakazov} other {# zakaza}}",
+   "greeting": "Privet, {name}!",
+   "order.total": "Itogo: {x, number}",
+   "order.nested": "{n, plural, one {{kind, select, gift {# podarok} other {# posylka}}} few {{kind, select, gift {# podarka} other {# posylki}}} many {{kind, select, gift {# podarkov} other {# posylok}}} other {{kind, select, gift {# podarka} other {# posylki}}}}",
+   "order.broken_tr": "{n, plural, one {# korobka} few {# korobki}"
+  },
+  "ru-RU": {
+   "greeting": "Zdravstvuyte, {name}!"
+  },
+  "uk": {
+   "orders.count": "{n, plural, one {# zamovlennya} few {# zamovlennya} many {# zamovlen} other {# zamovlennya}}"
+  },
+  "ja": {
+   "orders.count": "{n}件の注文"
+  },
+  "zh": {
+   "orders.count": "{n, plural, other {# 个订单}}"
+  }
+ },
+ "cases": [
+  {
+   "locale": "en",
+   "key": "orders.count",
+   "args": {
+    "n": 0
+   },
+   "text": "0 orders"
+  },
+  {
+   "locale": "en",
+   "key": "orders.count",
+   "args": {
+    "n": 1
+   },
+   "text": "1 order"
+  },
+  {
+   "locale": "en",
+   "key": "orders.count",
+   "args": {
+    "n": 2
+   },
+   "text": "2 orders"
+  },
+  {
+   "locale": "en",
+   "key": "orders.count",
+   "args": {
+    "n": 5
+   },
+   "text": "5 orders"
+  },
+  {
+   "locale": "en",
+   "key": "orders.count",
+   "args": {
+    "n": 21
+   },
+   "text": "21 orders"
+  },
+  {
+   "locale": "en",
+   "key": "orders.count",
+   "args": {
+    "n": 1000
+   },
+   "text": "1,000 orders"
+  },
+  {
+   "locale": "en",
+   "key": "orders.count",
+   "args": {
+    "n": 1234567
+   },
+   "text": "1,234,567 orders"
+  },
+  {
+   "locale": "en",
+   "key": "orders.count",
+   "args": {
+    "n": 1.5
+   },
+   "text": "1.5 orders"
+  },
+  {
+   "locale": "en",
+   "key": "orders.count",
+   "args": {
+    "n": -1
+   },
+   "text": "-1 order"
+  },
+  {
+   "locale": "en",
+   "key": "orders.count",
+   "args": {
+    "n": 1.0005
+   },
+   "text": "1.001 orders"
+  },
+  {
+   "locale": "en",
+   "key": "orders.count",
+   "args": {
+    "n": 0.0005
+   },
+   "text": "0.001 orders"
+  },
+  {
+   "locale": "",
+   "key": "orders.count",
+   "args": {
+    "n": 1
+   },
+   "text": "1 order"
+  },
+  {
+   "locale": "",
+   "key": "orders.count",
+   "args": {
+    "n": 2
+   },
+   "text": "2 orders"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.count",
+   "args": {
+    "n": 0
+   },
+   "text": "0 zakazov"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.count",
+   "args": {
+    "n": 1
+   },
+   "text": "1 zakaz"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.count",
+   "args": {
+    "n": 2
+   },
+   "text": "2 zakaza"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.count",
+   "args": {
+    "n": 3
+   },
+   "text": "3 zakaza"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.count",
+   "args": {
+    "n": 4
+   },
+   "text": "4 zakaza"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.count",
+   "args": {
+    "n": 5
+   },
+   "text": "5 zakazov"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.count",
+   "args": {
+    "n": 11
+   },
+   "text": "11 zakazov"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.count",
+   "args": {
+    "n": 12
+   },
+   "text": "12 zakazov"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.count",
+   "args": {
+    "n": 14
+   },
+   "text": "14 zakazov"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.count",
+   "args": {
+    "n": 21
+   },
+   "text": "21 zakaz"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.count",
+   "args": {
+    "n": 22
+   },
+   "text": "22 zakaza"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.count",
+   "args": {
+    "n": 25
+   },
+   "text": "25 zakazov"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.count",
+   "args": {
+    "n": 101
+   },
+   "text": "101 zakaz"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.count",
+   "args": {
+    "n": 111
+   },
+   "text": "111 zakazov"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.count",
+   "args": {
+    "n": 112
+   },
+   "text": "112 zakazov"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.count",
+   "args": {
+    "n": 1234
+   },
+   "text": "1 234 zakaza"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.count",
+   "args": {
+    "n": 1.5
+   },
+   "text": "1,5 zakaza"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.count",
+   "args": {
+    "n": 2.5
+   },
+   "text": "2,5 zakaza"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.count",
+   "args": {
+    "n": 1000000
+   },
+   "text": "1 000 000 zakazov"
+  },
+  {
+   "locale": "uk",
+   "key": "orders.count",
+   "args": {
+    "n": 1
+   },
+   "text": "1 zamovlennya"
+  },
+  {
+   "locale": "uk",
+   "key": "orders.count",
+   "args": {
+    "n": 2
+   },
+   "text": "2 zamovlennya"
+  },
+  {
+   "locale": "uk",
+   "key": "orders.count",
+   "args": {
+    "n": 5
+   },
+   "text": "5 zamovlen"
+  },
+  {
+   "locale": "uk",
+   "key": "orders.count",
+   "args": {
+    "n": 11
+   },
+   "text": "11 zamovlen"
+  },
+  {
+   "locale": "uk",
+   "key": "orders.count",
+   "args": {
+    "n": 21
+   },
+   "text": "21 zamovlennya"
+  },
+  {
+   "locale": "uk",
+   "key": "orders.count",
+   "args": {
+    "n": 22
+   },
+   "text": "22 zamovlennya"
+  },
+  {
+   "locale": "uk",
+   "key": "orders.count",
+   "args": {
+    "n": 12345
+   },
+   "text": "12 345 zamovlen"
+  },
+  {
+   "locale": "pl",
+   "key": "orders.count",
+   "args": {
+    "n": 0
+   },
+   "text": "0 zamówień"
+  },
+  {
+   "locale": "pl",
+   "key": "orders.count",
+   "args": {
+    "n": 1
+   },
+   "text": "1 zamówienie"
+  },
+  {
+   "locale": "pl",
+   "key": "orders.count",
+   "args": {
+    "n": 2
+   },
+   "text": "2 zamówienia"
+  },
+  {
+   "locale": "pl",
+   "key": "orders.count",
+   "args": {
+    "n": 4
+   },
+   "text": "4 zamówienia"
+  },
+  {
+   "locale": "pl",
+   "key": "orders.count",
+   "args": {
+    "n": 5
+   },
+   "text": "5 zamówień"
+  },
+  {
+   "locale": "pl",
+   "key": "orders.count",
+   "args": {
+    "n": 12
+   },
+   "text": "12 zamówień"
+  },
+  {
+   "locale": "pl",
+   "key": "orders.count",
+   "args": {
+    "n": 22
+   },
+   "text": "22 zamówienia"
+  },
+  {
+   "locale": "pl",
+   "key": "orders.count",
+   "args": {
+    "n": 25
+   },
+   "text": "25 zamówień"
+  },
+  {
+   "locale": "pl",
+   "key": "orders.count",
+   "args": {
+    "n": 1.5
+   },
+   "text": "1,5 zamówienia"
+  },
+  {
+   "locale": "pl",
+   "key": "orders.count",
+   "args": {
+    "n": 1234
+   },
+   "text": "1234 zamówienia"
+  },
+  {
+   "locale": "pl",
+   "key": "orders.count",
+   "args": {
+    "n": 12345
+   },
+   "text": "12 345 zamówień"
+  },
+  {
+   "locale": "es",
+   "key": "orders.count",
+   "args": {
+    "n": 0
+   },
+   "text": "0 pedidos"
+  },
+  {
+   "locale": "es",
+   "key": "orders.count",
+   "args": {
+    "n": 1
+   },
+   "text": "1 pedido"
+  },
+  {
+   "locale": "es",
+   "key": "orders.count",
+   "args": {
+    "n": 2
+   },
+   "text": "2 pedidos"
+  },
+  {
+   "locale": "es",
+   "key": "orders.count",
+   "args": {
+    "n": 1.5
+   },
+   "text": "1,5 pedidos"
+  },
+  {
+   "locale": "es",
+   "key": "orders.count",
+   "args": {
+    "n": 1234
+   },
+   "text": "1234 pedidos"
+  },
+  {
+   "locale": "es",
+   "key": "orders.count",
+   "args": {
+    "n": 12345
+   },
+   "text": "12.345 pedidos"
+  },
+  {
+   "locale": "es",
+   "key": "orders.count",
+   "args": {
+    "n": 1000000
+   },
+   "text": "1.000.000 de pedidos"
+  },
+  {
+   "locale": "es",
+   "key": "orders.count",
+   "args": {
+    "n": 2000000
+   },
+   "text": "2.000.000 de pedidos"
+  },
+  {
+   "locale": "es",
+   "key": "orders.count",
+   "args": {
+    "n": 1000001
+   },
+   "text": "1.000.001 pedidos"
+  },
+  {
+   "locale": "fr",
+   "key": "orders.count",
+   "args": {
+    "n": 0
+   },
+   "text": "0 commande"
+  },
+  {
+   "locale": "fr",
+   "key": "orders.count",
+   "args": {
+    "n": 1
+   },
+   "text": "1 commande"
+  },
+  {
+   "locale": "fr",
+   "key": "orders.count",
+   "args": {
+    "n": 1.5
+   },
+   "text": "1,5 commande"
+  },
+  {
+   "locale": "fr",
+   "key": "orders.count",
+   "args": {
+    "n": 2
+   },
+   "text": "2 commandes"
+  },
+  {
+   "locale": "fr",
+   "key": "orders.count",
+   "args": {
+    "n": 1234
+   },
+   "text": "1 234 commandes"
+  },
+  {
+   "locale": "fr",
+   "key": "orders.count",
+   "args": {
+    "n": 1000000
+   },
+   "text": "1 000 000 de commandes"
+  },
+  {
+   "locale": "it",
+   "key": "orders.count",
+   "args": {
+    "n": 1
+   },
+   "text": "1 ordine"
+  },
+  {
+   "locale": "it",
+   "key": "orders.count",
+   "args": {
+    "n": 2
+   },
+   "text": "2 ordini"
+  },
+  {
+   "locale": "it",
+   "key": "orders.count",
+   "args": {
+    "n": 1234
+   },
+   "text": "1234 ordini"
+  },
+  {
+   "locale": "it",
+   "key": "orders.count",
+   "args": {
+    "n": 12345
+   },
+   "text": "12.345 ordini"
+  },
+  {
+   "locale": "it",
+   "key": "orders.count",
+   "args": {
+    "n": 1000000
+   },
+   "text": "1.000.000 di ordini"
+  },
+  {
+   "locale": "pt",
+   "key": "orders.count",
+   "args": {
+    "n": 0
+   },
+   "text": "0 pedido"
+  },
+  {
+   "locale": "pt",
+   "key": "orders.count",
+   "args": {
+    "n": 1
+   },
+   "text": "1 pedido"
+  },
+  {
+   "locale": "pt",
+   "key": "orders.count",
+   "args": {
+    "n": 1.5
+   },
+   "text": "1,5 pedido"
+  },
+  {
+   "locale": "pt",
+   "key": "orders.count",
+   "args": {
+    "n": 2
+   },
+   "text": "2 pedidos"
+  },
+  {
+   "locale": "pt",
+   "key": "orders.count",
+   "args": {
+    "n": 1234
+   },
+   "text": "1.234 pedidos"
+  },
+  {
+   "locale": "pt",
+   "key": "orders.count",
+   "args": {
+    "n": 1000000
+   },
+   "text": "1.000.000 de pedidos"
+  },
+  {
+   "locale": "de",
+   "key": "orders.count",
+   "args": {
+    "n": 1
+   },
+   "text": "1 Bestellung"
+  },
+  {
+   "locale": "de",
+   "key": "orders.count",
+   "args": {
+    "n": 2
+   },
+   "text": "2 Bestellungen"
+  },
+  {
+   "locale": "de",
+   "key": "orders.count",
+   "args": {
+    "n": 1234
+   },
+   "text": "1.234 Bestellungen"
+  },
+  {
+   "locale": "de",
+   "key": "orders.count",
+   "args": {
+    "n": 1234567.891
+   },
+   "text": "1.234.567,891 Bestellungen"
+  },
+  {
+   "locale": "de",
+   "key": "orders.count",
+   "args": {
+    "n": -1234.5
+   },
+   "text": "-1.234,5 Bestellungen"
+  },
+  {
+   "locale": "nl",
+   "key": "orders.count",
+   "args": {
+    "n": 1
+   },
+   "text": "1 bestelling"
+  },
+  {
+   "locale": "nl",
+   "key": "orders.count",
+   "args": {
+    "n": 2
+   },
+   "text": "2 bestellingen"
+  },
+  {
+   "locale": "nl",
+   "key": "orders.count",
+   "args": {
+    "n": 1234
+   },
+   "text": "1.234 bestellingen"
+  },
+  {
+   "locale": "ja",
+   "key": "orders.count",
+   "args": {
+    "n": 1
+   },
+   "text": "1件の注文"
+  },
+  {
+   "locale": "ja",
+   "key": "orders.count",
+   "args": {
+    "n": 2
+   },
+   "text": "2件の注文"
+  },
+  {
+   "locale": "ja",
+   "key": "orders.count",
+   "args": {
+    "n": 1234
+   },
+   "text": "1,234件の注文"
+  },
+  {
+   "locale": "zh",
+   "key": "orders.count",
+   "args": {
+    "n": 1
+   },
+   "text": "1 个订单"
+  },
+  {
+   "locale": "zh",
+   "key": "orders.count",
+   "args": {
+    "n": 2
+   },
+   "text": "2 个订单"
+  },
+  {
+   "locale": "zh",
+   "key": "orders.count",
+   "args": {
+    "n": 1234
+   },
+   "text": "1,234 个订单"
+  },
+  {
+   "locale": "ru-RU",
+   "key": "orders.count",
+   "args": {
+    "n": 21
+   },
+   "text": "21 zakaz"
+  },
+  {
+   "locale": "ru-RU",
+   "key": "greeting",
+   "args": {
+    "name": "Sarah"
+   },
+   "text": "Zdravstvuyte, Sarah!"
+  },
+  {
+   "locale": "ru",
+   "key": "greeting",
+   "args": {
+    "name": "Sarah"
+   },
+   "text": "Privet, Sarah!"
+  },
+  {
+   "locale": "en",
+   "key": "orders.none",
+   "args": {
+    "n": 0
+   },
+   "text": "No orders"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.none",
+   "args": {
+    "n": 0
+   },
+   "text": "Net zakazov"
+  },
+  {
+   "locale": "es",
+   "key": "orders.none",
+   "args": {
+    "n": 0
+   },
+   "text": "Sin pedidos"
+  },
+  {
+   "locale": "en",
+   "key": "orders.none",
+   "args": {
+    "n": 1
+   },
+   "text": "1 order"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.none",
+   "args": {
+    "n": 1
+   },
+   "text": "1 zakaz"
+  },
+  {
+   "locale": "es",
+   "key": "orders.none",
+   "args": {
+    "n": 1
+   },
+   "text": "1 pedido"
+  },
+  {
+   "locale": "en",
+   "key": "orders.none",
+   "args": {
+    "n": 2
+   },
+   "text": "2 orders"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.none",
+   "args": {
+    "n": 2
+   },
+   "text": "2 zakaza"
+  },
+  {
+   "locale": "es",
+   "key": "orders.none",
+   "args": {
+    "n": 2
+   },
+   "text": "2 pedidos"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.only_en",
+   "args": {
+    "n": 1
+   },
+   "text": "1 item left"
+  },
+  {
+   "locale": "de",
+   "key": "orders.only_en",
+   "args": {
+    "n": 1
+   },
+   "text": "1 item left"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.only_en",
+   "args": {
+    "n": 21
+   },
+   "text": "21 items left"
+  },
+  {
+   "locale": "de",
+   "key": "orders.only_en",
+   "args": {
+    "n": 21
+   },
+   "text": "21 items left"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.only_en",
+   "args": {
+    "n": 1234
+   },
+   "text": "1 234 items left"
+  },
+  {
+   "locale": "de",
+   "key": "orders.only_en",
+   "args": {
+    "n": 1234
+   },
+   "text": "1.234 items left"
+  },
+  {
+   "locale": "es",
+   "key": "leads.caption",
+   "args": {
+    "n": 4
+   },
+   "text": "4 clientes potenciales · los más antiguos primero"
+  },
+  {
+   "locale": "en",
+   "key": "leads.caption",
+   "args": {
+    "n": 1
+   },
+   "text": "1 lead · oldest first"
+  },
+  {
+   "locale": "fr",
+   "key": "leads.caption",
+   "args": {
+    "n": 4
+   },
+   "text": "4 leads · oldest first"
+  },
+  {
+   "locale": "en",
+   "key": "greeting",
+   "args": {
+    "name": "Sarah Bennett"
+   },
+   "text": "Hello, Sarah Bennett!"
+  },
+  {
+   "locale": "es",
+   "key": "greeting",
+   "args": {
+    "name": "Sarah"
+   },
+   "text": "¡Hola, Sarah!"
+  },
+  {
+   "locale": "en",
+   "key": "greeting",
+   "args": {},
+   "text": "Hello, !"
+  },
+  {
+   "locale": "en",
+   "key": "greeting",
+   "args": {
+    "name": null
+   },
+   "text": "Hello, !"
+  },
+  {
+   "locale": "en",
+   "key": "order.number",
+   "args": {
+    "id": "10480"
+   },
+   "text": "Order #10480"
+  },
+  {
+   "locale": "en",
+   "key": "order.number",
+   "args": {
+    "id": 10480
+   },
+   "text": "Order #10,480"
+  },
+  {
+   "locale": "de",
+   "key": "order.number",
+   "args": {
+    "id": 10480
+   },
+   "text": "Order #10.480"
+  },
+  {
+   "locale": "en",
+   "key": "order.value",
+   "args": {
+    "x": true
+   },
+   "text": "Value: true"
+  },
+  {
+   "locale": "en",
+   "key": "order.value",
+   "args": {
+    "x": 1234.5
+   },
+   "text": "Value: 1,234.5"
+  },
+  {
+   "locale": "ru",
+   "key": "order.value",
+   "args": {
+    "x": 1234.5
+   },
+   "text": "Value: 1 234,5"
+  },
+  {
+   "locale": "en",
+   "key": "order.state",
+   "args": {
+    "state": "open"
+   },
+   "text": "Open"
+  },
+  {
+   "locale": "es",
+   "key": "order.state",
+   "args": {
+    "state": "closed"
+   },
+   "text": "Cerrado"
+  },
+  {
+   "locale": "es",
+   "key": "order.state",
+   "args": {
+    "state": "lost"
+   },
+   "text": "Desconocido"
+  },
+  {
+   "locale": "es",
+   "key": "order.state",
+   "args": {},
+   "text": "Desconocido"
+  },
+  {
+   "locale": "en",
+   "key": "order.total",
+   "args": {
+    "x": 1234.5
+   },
+   "text": "Total: 1,234.5"
+  },
+  {
+   "locale": "en",
+   "key": "order.total",
+   "args": {
+    "x": "1234.5"
+   },
+   "text": "Total: 1,234.5"
+  },
+  {
+   "locale": "en",
+   "key": "order.total",
+   "args": {
+    "x": "n/a"
+   },
+   "text": "Total: n/a"
+  },
+  {
+   "locale": "de",
+   "key": "order.total",
+   "args": {
+    "x": 1234567.891
+   },
+   "text": "Summe: 1.234.567,891"
+  },
+  {
+   "locale": "ru",
+   "key": "order.total",
+   "args": {
+    "x": -0.5
+   },
+   "text": "Itogo: -0,5"
+  },
+  {
+   "locale": "es",
+   "key": "order.total",
+   "args": {
+    "x": 1234
+   },
+   "text": "Total: 1234"
+  },
+  {
+   "locale": "es",
+   "key": "order.total",
+   "args": {
+    "x": 12345.678
+   },
+   "text": "Total: 12.345,678"
+  },
+  {
+   "locale": "en",
+   "key": "order.total",
+   "args": {},
+   "text": "Total: "
+  },
+  {
+   "locale": "en",
+   "key": "order.nested",
+   "args": {
+    "n": 1,
+    "kind": "gift"
+   },
+   "text": "1 gift"
+  },
+  {
+   "locale": "ru",
+   "key": "order.nested",
+   "args": {
+    "n": 1,
+    "kind": "gift"
+   },
+   "text": "1 podarok"
+  },
+  {
+   "locale": "en",
+   "key": "order.nested",
+   "args": {
+    "n": 3,
+    "kind": "parcel"
+   },
+   "text": "3 parcels"
+  },
+  {
+   "locale": "ru",
+   "key": "order.nested",
+   "args": {
+    "n": 3,
+    "kind": "parcel"
+   },
+   "text": "3 posylki"
+  },
+  {
+   "locale": "en",
+   "key": "order.nested",
+   "args": {
+    "n": 21,
+    "kind": "gift"
+   },
+   "text": "21 gifts"
+  },
+  {
+   "locale": "ru",
+   "key": "order.nested",
+   "args": {
+    "n": 21,
+    "kind": "gift"
+   },
+   "text": "21 podarok"
+  },
+  {
+   "locale": "en",
+   "key": "order.nested",
+   "args": {
+    "n": 5,
+    "kind": "parcel"
+   },
+   "text": "5 parcels"
+  },
+  {
+   "locale": "ru",
+   "key": "order.nested",
+   "args": {
+    "n": 5,
+    "kind": "parcel"
+   },
+   "text": "5 posylok"
+  },
+  {
+   "locale": "ru",
+   "key": "order.broken_tr",
+   "args": {
+    "n": 3
+   },
+   "text": "3 boxes"
+  },
+  {
+   "locale": "en",
+   "key": "order.broken_en",
+   "args": {
+    "n": 3
+   },
+   "text": "{n, plural, one {# box}"
+  },
+  {
+   "locale": "ru",
+   "key": "order.broken_en",
+   "args": {
+    "n": 3
+   },
+   "text": "{n, plural, one {# box}"
+  },
+  {
+   "locale": "en",
+   "key": "order.apostrophe",
+   "args": {
+    "n": 5
+   },
+   "text": "Don't wait: 5 min"
+  },
+  {
+   "locale": "en",
+   "key": "orders.missing",
+   "args": {
+    "n": 1
+   },
+   "text": "orders.missing"
+  },
+  {
+   "locale": "ru",
+   "key": "orders.missing",
+   "args": {},
+   "text": "orders.missing"
+  }
+ ]
+}

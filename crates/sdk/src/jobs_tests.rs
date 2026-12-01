@@ -56,6 +56,8 @@ async fn reindex(ctx: Ctx, p: Reindex) -> Result<()> {
             assert_eq!(j.scheduled_at().timestamp_millis(), 1_800_000_000_000);
             assert!(!j.is_last_attempt());
             assert_eq!(ctx.caller().user()?.to_string(), "u-7");
+            // the run speaks the workspace's language
+            assert_eq!(ctx.locale(), "es");
             Ok(())
         }
         _ => Ok(()),
@@ -382,6 +384,7 @@ impl Pool {
                 scheduled_at_unix_ms: 1_800_000_000_000,
                 timeout_ms: 120_000,
                 request_id: 900,
+                locale: "es".into(),
             },
             self.link.clone(),
             self.tx.clone(),

@@ -762,6 +762,74 @@ fn the_limits_selection_and_link_of_a_viz_are_checked() {
 }
 
 #[test]
+fn texts_in_the_options_of_a_viz_are_checked() {
+    let at = "ui.screens[report].layout.viz";
+    let keys_at = "ui.screens[2].layout.viz";
+    // a text anywhere in the options: a key of the en catalog with args read like any value, a value, a string
+    let texts = |v: &mut Value| {
+        v["options"]["emptyText"] = json!({ "$text": { "key": "nav.all" } });
+        v["options"]["cols"] = json!([
+            { "label": { "$text": { "key": "nav.all", "args": { "n": { "param": "period" } } } }, "key": "day" },
+            { "label": { "$text": { "state": "channel" } }, "key": "total" },
+            { "label": { "$text": "Total" } }
+        ]);
+    };
+    assert_eq!(viz_errors(texts), vec![]);
+    // a bare {key} stays data of the kind (the existing `center`), never a text
+    assert_eq!(
+        viz_errors(
+            |v| v["options"]["axes"] = json!([{ "key": "price" }, { "key": "units", "args": {} }])
+        ),
+        vec![]
+    );
+    // the key is of the en catalog, at the path of the option
+    assert_eq!(
+        viz_errors(|v| v["options"]["tiles"] =
+            json!([{ "label": { "$text": { "key": "report.ghost" } } }])),
+        vec![(
+            "E_UI_TEXT_UNKNOWN".into(),
+            format!("{keys_at}.options.tiles[0].label")
+        )]
+    );
+    // the args are values of the frame: a row is not in reach, a state is declared
+    assert_eq!(
+        viz_errors(|v| {
+            v["options"]["emptyText"] =
+                json!({ "$text": { "key": "nav.all", "args": { "n": { "row": "total" } } } })
+        }),
+        vec![(
+            "E_UI_REF_CONTEXT".into(),
+            format!("{at}.options.emptyText.args.n")
+        )]
+    );
+    assert_eq!(
+        viz_errors(|v| v["options"]["unit"] = json!({ "$text": { "state": "ghost" } })),
+        vec![("E_UI_STATE_UNKNOWN".into(), format!("{at}.options.unit"))]
+    );
+    // a bind writes data: a text in a bound literal is refused (the client never translates it)
+    assert_eq!(
+        viz_errors(
+            |v| v["bind"][5]["from"]["value"] = json!({ "lit": { "$text": { "key": "nav.all" } } })
+        ),
+        vec![("E_UI_TEXT".into(), format!("{at}.bind[5].from.value"))]
+    );
+    // the shape: {"$text": T} alone, T a text
+    for bad in [
+        json!({ "$text": { "key": "nav.all" }, "key": "day" }),
+        json!({ "$text": { "key": "nav.all", "en": "All" } }),
+        json!({ "$text": { "key": "nav.all", "args": { "n": 3 } } }),
+        json!({ "$text": 5 }),
+        json!({ "$text": " " }),
+    ] {
+        assert_eq!(
+            viz_errors(|v| v["options"]["emptyText"] = bad.clone()),
+            vec![("E_UI_TEXT".into(), format!("{at}.options.emptyText"))],
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn a_viz_in_an_overlay_reads_the_overlay() {
     // the state and the query of an overlay are in reach of its viz; the screen's state is not
     let mut ui = report_ui(json!({ "text": { "text": "Report" } }));
@@ -2762,6 +2830,17 @@ fn a_map_is_checked() {
         &|v| v["connection"] = json!("geo.Osm"),
         "E_UI_VIZ_CONNECTION",
         ".connection",
+    );
+    // a layer's options hold texts as a viz's do
+    one(
+        &|v| v["layers"][0]["options"]["unit"] = json!({ "$text": { "state": "ghost" } }),
+        "E_UI_STATE_UNKNOWN",
+        ".layers[0].options.unit",
+    );
+    one(
+        &|v| v["layers"][0]["options"]["unit"] = json!({ "$text": 1 }),
+        "E_UI_TEXT",
+        ".layers[0].options.unit",
     );
     // layers: at least one, at most eight
     one(&|v| v["layers"] = json!([]), "E_UI_VIZ_LAYER", ".layers");

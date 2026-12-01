@@ -182,7 +182,13 @@ dependencies = [
 name = "celobus-conformance-hello"
 version = "0.1.0"
 dependencies = [
+ "celobus-proto",
  "celobus-sdk",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-stream",
+ "tonic",
 ]
 
 [[package]]
@@ -223,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "celobus-descriptor"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "celobus-manifest",
  "chrono",
@@ -240,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "celobus-manifest"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "celobus-proto",
  "hex",
@@ -252,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "celobus-proto"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "prost",
  "protox",
@@ -263,7 +269,7 @@ dependencies = [
 
 [[package]]
 name = "celobus-sdk"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -276,6 +282,7 @@ dependencies = [
  "hex",
  "hmac",
  "hyper-util",
+ "linkme",
  "reqwest",
  "rust_decimal",
  "serde",
@@ -294,7 +301,7 @@ dependencies = [
 
 [[package]]
 name = "celobus-sdk-derive"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -945,6 +952,26 @@ name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+
+[[package]]
+name = "linkme"
+version = "0.3.38"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10a4e12fd3f6b22d5bc28beccac0f53bb35db4a897c6ddb709c4a0161f72eb6e"
+dependencies = [
+ "linkme-impl",
+]
+
+[[package]]
+name = "linkme-impl"
+version = "0.3.38"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22cd04c256b1cd686a45898c8fd150c79b801d96a3eb7bae1075f9eb3b4b85c1"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
 
 [[package]]
 name = "linux-raw-sys"

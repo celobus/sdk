@@ -25,6 +25,10 @@
 # cargo for every language. jobsdemo's descriptor holds a model of each kind of source, two histories and an entity
 # stored in OLAP with its load; the leg also requests the load, follows its ticket (a status, a wait) and maps every
 # refusal and failure code of loads.
+# The texts leg: a fake platform (sdk/conformance/hello/rust/tests/texts.rs) runs each SDK's hello, sends it the
+# requests of sdk/conformance/hello/texts.json with the workspace's language and checks the text its handler built with
+# ctx.text (English in code, Spanish in locales/es.yaml); each SDK's unit tests then draw the shared vectors
+# (sdk/conformance/texts/vectors.json, the texts as the screens draw them) and must give every text they list.
 #   ./scripts/sdk-conformance.sh [--strict] [rust] [ts] [csharp]
 # Default: all three languages; a language whose toolchain is missing is skipped with a note. With --strict (or
 # CONFORMANCE_REQUIRE_ALL=1), as in CI, a missing toolchain or conformance plugin fails the run instead.
@@ -89,6 +93,12 @@ lake() { # name, the plugin's command: the lake leg against that SDK's jobsdemo
   query "$name" '1 passed' env CONFORMANCE_PLUGIN="$*" cargo test -q -p celobus-conformance-jobs --test lake
 }
 
+texts() { # name, the plugin's command: the texts leg against that SDK's hello
+  local name=$1; shift
+  if ! command -v cargo >/dev/null; then skip "$name: the texts leg's fake platform needs cargo"; return; fi
+  query "$name" '1 passed' env CONFORMANCE_PLUGIN="$*" cargo test -q -p celobus-conformance-hello --test texts
+}
+
 for lang in "${LANGS[@]}"; do
   case "$lang" in
     rust)
@@ -107,6 +117,8 @@ for lang in "${LANGS[@]}"; do
       query rust-decimal-query '1 passed' cargo test -q -p celobus-conformance-jobs the_conformance_decimal_query_is_the_shared_tree
       query rust-lake-query '1 passed' cargo test -q -p celobus-conformance-jobs the_conformance_lake_query_is_the_shared_tree
       lake rust-lake "$PWD/target/debug/jobsdemo"
+      texts rust-texts "$PWD/target/debug/hello"
+      query rust-text-vectors '1 passed' cargo test -q -p celobus-sdk --lib ctx_text_matches_the_shared_vectors
       ;;
     ts)
       if command -v npm >/dev/null; then
@@ -133,6 +145,8 @@ for lang in "${LANGS[@]}"; do
         query ts-view-query 'pass 1$' node --test --test-name-pattern "the conformance view query is the shared tree" sdk/node/test/views.test.mjs
         query ts-decimal-query 'pass 1$' node --test --test-name-pattern "the conformance decimal query is the shared tree" sdk/node/test/views.test.mjs
         lake ts-lake node "$PWD/sdk/conformance/jobs/ts/dist/main.js"
+        texts ts-texts node "$PWD/sdk/conformance/hello/ts/dist/main.js"
+        query ts-text-vectors 'pass 1$' node --test --test-name-pattern "ctx.text matches the shared vectors" sdk/node/test/texts.test.mjs
       else
         skip "ts: node and npm are not installed"
       fi
@@ -165,6 +179,9 @@ for lang in "${LANGS[@]}"; do
         query csharp-decimal-query 'Passed: +1,' dotnet test --nologo -v q sdk/dotnet/Celobus.Sdk.Tests \
           --filter FullyQualifiedName~ViewTests.TheConformanceDecimalQueryIsTheSharedTreeOnTheAnalyticEngine
         lake csharp-lake dotnet "$PWD/sdk/conformance/jobs/csharp/bin/Release/net10.0/Jobsdemo.dll"
+        texts csharp-texts dotnet "$PWD/sdk/conformance/hello/csharp/bin/Release/net10.0/Hello.dll"
+        query csharp-text-vectors 'Passed: +1,' dotnet test --nologo -v q sdk/dotnet/Celobus.Sdk.Tests \
+          --filter FullyQualifiedName~TextTests.CtxTextMatchesTheSharedVectors
       else
         skip "csharp: dotnet is not installed"
       fi

@@ -27,6 +27,7 @@ import { LakeTableDef, LayerDef, lakeNames } from "./lake.js";
 import { givenUnknown, optionProblems, type Helper } from "./keys.js";
 import { TopicDecl, TopicDef, UiDoc, invalidationJson, resolveUi, settingsFormJson, topicDecl, type TopicLike, type UiResolver } from "./ui.js";
 import { SettingsDef, settingsChangeOf } from "./settings.js";
+import { mergeDeclared } from "./texts.js";
 import { completeForm, deriveForm, settingsErrors, settingsKeys, type DescribedSettings, type SettingsKeys } from "./settings-describe.js";
 
 /** The modes an agent may declare. */
@@ -1608,6 +1609,10 @@ export function resolve(options: PluginOptions, version: string | undefined): Re
     // no UI declared: the settings form's texts in a document of the catalog revision and the texts only
     descriptor.ui = resolveUi(new UiDoc({}, {}), uiResolver, settingsTexts);
   }
+  // the texts the plugin's code builds (`text(key, en)`): their English in `ui.texts.en`, in a texts-only UI without one
+  const declared = mergeDeclared(descriptor.ui as Record<string, unknown> | undefined);
+  if (declared.ui !== undefined) descriptor.ui = declared.ui;
+  for (const e of declared.errors) errors.push(e);
   return {
     descriptor,
     errors,

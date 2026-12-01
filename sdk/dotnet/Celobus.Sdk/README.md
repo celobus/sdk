@@ -58,6 +58,27 @@ The package embeds `locales/*.yaml` of the project (`<CelobusLocales>false</Celo
 project may embed them itself too); a project that references the SDK's sources instead of the package adds
 `<EmbeddedResource Include="locales/*.yaml" />` itself. `.Locale("es", yaml)` takes the file's text instead.
 
+## Texts your code builds
+
+A text a handler builds (a caption, a notice, a notification's title, an error a person reads) is declared once as a
+static field of type `Text` in the plugin's assembly: the SDK finds every one, so its English goes into the
+descriptor's texts and its translations into `locales/<tag>.yaml` like a screen's. `ctx.Text` gives it in the
+workspace's language (`ctx.Locale`, `en` when none is set), with plural forms of the language it is written in and
+numbers in the workspace's format:
+
+```csharp
+public static class Texts
+{
+    public static readonly Text LeadsCaption =
+        new("leads.caption", "{n, plural, one {# lead} other {# leads}} · oldest first");
+}
+
+var caption = ctx.Text(Texts.LeadsCaption, ("n", leads.Count));   // "4 leads · oldest first", "4 clientes · …"
+```
+
+`ctx.Text("leads.caption", ("n", 4))` takes a key of the catalogs instead. In a unit test,
+`Ctx.Test("crm", "1.0.0").WithTexts(CrmPlugin.Define()).WithLocale("es")` reads the plugin's translations.
+
 The SDKs for Rust and TypeScript and the plugin contract: <https://github.com/celobus/sdk>.
 
 Source-available under the PolyForm Shield License 1.0.0 (`LICENSE`).

@@ -59,6 +59,51 @@ public sealed class Ctx
         new JsonLogger("celobus.sdk", [new("plugin", plugin)]),
         CancellationToken.None);
 
+    /// <summary>
+    /// The workspace's language as a canonical tag (<c>es</c>, <c>pt-BR</c>): the one its screens speak, sent with every
+    /// call the plugin handles (endpoints, job runs, the settings check, agents' calls). <c>en</c> when the workspace
+    /// has none.
+    /// </summary>
+    public string Locale => Request.LocaleTag.Length == 0 ? Locales.DefaultLocale : Request.LocaleTag;
+
+    /// <summary>
+    /// A text the plugin's code builds, in the workspace's language (<see cref="Locale"/>), its arguments by name:
+    /// <c>ctx.Text(Texts.LeadsCaption, ("n", leads.Count))</c> → "4 leads · oldest first". The template is the one of
+    /// the exact tag in the plugin's texts (<c>locales/&lt;tag&gt;.yaml</c>), else of its language, else the English
+    /// one; plural forms follow the rules of the language the template is written in, numbers the workspace's format.
+    /// A template outside the subset the screens draw falls back to the English one, then to the template as it is:
+    /// this never throws.
+    /// </summary>
+    public string Text(Text text, params (string Name, object? Value)[] args) =>
+        Plugin.Texts.Render(Locale, text.Key, text.En, args);
+
+    /// <summary>
+    /// A text of the plugin's catalogs by its key (a screen's text, or a declared <see cref="Sdk.Text"/>'s), in the
+    /// workspace's language; the key itself when no catalog has it.
+    /// </summary>
+    public string Text(string key, params (string Name, object? Value)[] args) =>
+        Plugin.Texts.Render(Locale, key, null, args);
+
+    /// <summary>
+    /// The same context in another workspace language (unit tests of handlers that build texts):
+    /// <c>ctx.WithLocale("ru")</c>; <see cref="Locale"/> answers its canonical form (<c>en</c> for one that is not a tag).
+    /// </summary>
+    public Ctx WithLocale(string locale) =>
+        new(_syscalls, Plugin, Request.WithLocaleTag(Locales.CanonicalTag(locale) ?? ""), Caller, Log, Cancelled, Tx, System, Job);
+
+    /// <summary>
+    /// The same context with the plugin's texts (unit tests): <see cref="Text(Sdk.Text, ValueTuple{string, object}[])"/>
+    /// reads its translations, from the locales it registers: <c>ctx.WithTexts(OrdersPlugin.Define())</c>. Throws
+    /// when the plugin has definition errors.
+    /// </summary>
+    public Ctx WithTexts(Plugin plugin)
+    {
+        var (json, errors) = Descriptor.Build(plugin.Definition);
+        if (errors.Count > 0)
+            throw new InvalidOperationException("the plugin has definition errors:\n" + string.Join("\n", errors));
+        return new(_syscalls, Plugin with { Texts = TextCatalogs.FromUi(json["ui"]) }, Request, Caller, Log, Cancelled, Tx, System, Job);
+    }
+
     /// <summary>The same context with another caller (unit tests): <c>ctx.WithCaller(Caller.TestUser("u1"))</c>.</summary>
     public Ctx WithCaller(Caller caller) =>
         new(_syscalls, Plugin, Request, caller.For(Plugin.Id), Log, Cancelled, Tx, System, Job);
@@ -574,6 +619,9 @@ public sealed record PluginInfo(string Id, string Version)
     /// <summary>The plugin's settings as the platform sent them (or a test gave); null: none.</summary>
     internal SettingsCache? SettingsCache { get; init; }
 
+    /// <summary>The plugin's text catalogs (its descriptor's <c>ui.texts</c>), for <c>ctx.Text</c>.</summary>
+    internal TextCatalogs Texts { get; init; } = TextCatalogs.Empty;
+
     /// <summary>The key of the job that takes <paramref name="payload"/>; 400 <c>invalid</c> when none does.</summary>
     internal string JobFor(Type payload)
     {
@@ -601,6 +649,13 @@ public sealed class RequestInfo
 
     /// <summary>The platform's id of the request (dependency calls carry it).</summary>
     public ulong Id { get; }
+
+    /// <summary>The workspace's language the platform sent, canonical; empty: English.</summary>
+    internal string LocaleTag { get; init; } = "";
+
+    /// <summary>The same request in another language.</summary>
+    internal RequestInfo WithLocaleTag(string tag) =>
+        new(Id, Endpoint, Deadline, IdempotencyKey, ClientAddress, Url, BodyFormat) { LocaleTag = tag };
 
     /// <summary>The endpoint's name.</summary>
     public string Endpoint { get; }

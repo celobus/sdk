@@ -289,6 +289,30 @@ pub async fn note_readers(ctx: Ctx, req: NoteReadersRequest) -> Result<NoteReade
     })
 }
 
+#[derive(Message, Clone, Debug, PartialEq)]
+pub struct CountTextRequest {
+    pub count: i64,
+}
+
+#[derive(Message, Clone, Debug, PartialEq)]
+pub struct CountTextReply {
+    pub text: String,
+}
+
+// A text only a handler builds: its English goes into the descriptor's `ui.texts.en`, its Spanish is in
+// `locales/es.yaml`.
+celobus_sdk::text!(
+    pub NOTES_COUNT = "notes.count",
+    "{count, plural, one {# note} other {# notes}}"
+);
+
+/// The count as a text in the workspace's language (`ctx.text`).
+pub async fn count_text(ctx: Ctx, req: CountTextRequest) -> Result<CountTextReply> {
+    Ok(CountTextReply {
+        text: ctx.text(NOTES_COUNT, &[("count", req.count.into())]),
+    })
+}
+
 pub fn plugin() -> Plugin {
     Plugin::new("hello", env!("CARGO_PKG_VERSION"))
         .title("Hello")
@@ -340,4 +364,10 @@ pub fn plugin() -> Plugin {
                 .describe("Lists who reads a note.")
                 .read_only(),
         )
+        .endpoint(
+            Endpoint::new(count_text)
+                .describe("Says a count in the workspace's language.")
+                .read_only(),
+        )
+        .locale("es", include_str!("../locales/es.yaml"))
 }

@@ -462,6 +462,9 @@ export const reportScreen = ui.screen(REPORT_SCREEN, (s) => {
         .option('fmt', 'money')
         .option('limit', 5)
         .option('field', 'product')
+        // texts in the options: translated like any other, here with an argument and beside a bare key
+        .option('emptyText', ui.text('report.no_sales', 'No sales of {product}').arg('product', picked))
+        .option('legend', [{ label: ui.text('report.units', 'Units sold'), key: 'units' }])
         .selectParam(picked),
     )
     .quarter(

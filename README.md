@@ -92,7 +92,8 @@ await Plugin.Create("hello").Title("Hello").Role(Roles.Clerk).Endpoint<Hello>().
 - `crates/`: the Rust SDK (`sdk`, `sdk-derive`) and the crates it is built on: the generated contract (`proto`), the
   plugin manifest (`manifest`) and the descriptor with its validation (`descriptor`).
 - `sdk/node`, `sdk/dotnet`: the TypeScript and C# SDKs. The C# package carries its analyzers.
-- `sdk/conformance`: the same plugins written with each SDK; each must describe itself identically.
+- `sdk/conformance`: the same plugins written with each SDK; each must describe itself identically, and build the
+  same texts in a workspace's language (`texts/vectors.json`, `hello/texts.json`).
   `scripts/sdk-conformance.sh` builds them and compares their descriptors (it needs `jq`, and skips a language
   whose toolchain is missing; with `--strict`, as the publish workflow runs it, that fails instead).
 

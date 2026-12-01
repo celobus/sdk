@@ -615,6 +615,41 @@ public class UiTests
     }
 
     [Fact]
+    public void TextsInTheOptionsOfAVizAreTranslated()
+    {
+        // a catalog text is written {"$text": …} at any depth and its English joins the catalog; a literal stays a
+        // string; a bare {key} stays data of the kind
+        var ui = new PluginUi().Home("grid", "Grid", w =>
+        {
+            var rows = w.Query("rows", Query.Call(ListInvoices.Ref).Rows(r => r.Invoices));
+            return U.Row(
+                Viz.Table.Grid()
+                    .Options(new JsonObject
+                    {
+                        ["emptyText"] = U.Text("grid.empty", "No invoices yet"),
+                        ["cols"] = new JsonArray(
+                            new JsonObject { ["label"] = U.Text("grid.n", "No. {n}").Arg("n", rows.Field(r => r.Cursor)), ["key"] = "number" },
+                            new JsonObject { ["label"] = (Txt)"Total", ["key"] = "amount" },
+                            new JsonObject { ["key"] = "share" }),
+                    })
+                    .Option("unit", U.Text("grid.unit", "invoices"))
+                    .Rows(rows, ("number", i => i.Number)),
+                Viz.Geo.Map().Connection("maps")
+                    .Layer(MapLayer.Points(rows).Lat(i => i.Share).Lon(i => i.Share).Option("unit", U.Text("map.unit", "homes"))));
+        }).Build();
+        var row = ui["home"]![0]!["node"]!["stack"]!["children"]!;
+        Same(
+            """
+            {"emptyText":{"$text":{"key":"grid.empty"}},
+             "cols":[{"label":{"$text":{"key":"grid.n","args":{"n":{"data":{"query":"home_grid_rows","field":"cursor"}}}}},"key":"number"},
+                     {"label":"Total","key":"amount"},{"key":"share"}],
+             "unit":{"$text":{"key":"grid.unit"}}}
+            """, row[0]!["viz"]!["options"]);
+        Same("""{"unit":{"$text":{"key":"map.unit"}}}""", row[1]!["viz"]!["layers"]![0]!["options"]);
+        Same("""{"en":{"grid.empty":"No invoices yet","grid.n":"No. {n}","grid.unit":"invoices","map.unit":"homes"}}""", ui["texts"]);
+    }
+
+    [Fact]
     public void TimeTravelAndMaps()
     {
         TimeSpec<Invoice>? noAt = null;

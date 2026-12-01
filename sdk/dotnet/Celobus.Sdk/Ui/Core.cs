@@ -117,6 +117,17 @@ internal sealed class UiObj : IUiJson
     }
 }
 
+/// <summary>A viz's or a map layer's options: written as they are, the English of the texts in them joining the catalog.</summary>
+internal sealed class OptionsJson(JsonObject options) : IUiJson
+{
+    public JsonNode ToJson(UiWriter w)
+    {
+        var o = options.DeepClone();
+        Txt.OptionTexts(o, w);
+        return o;
+    }
+}
+
 internal static class UiJson
 {
     public static JsonNode? Of(object? v, UiWriter w) => v switch
@@ -267,6 +278,46 @@ public sealed class Txt : IUiJson
     internal static Txt Catalog(string key, string en) => new(null, key, en, null);
 
     internal static Txt Of(JsonObject value) => new(null, null, null, value);
+
+    /// <summary>The member that makes an object inside a viz's (or a map layer's) options a text: <c>{"$text": …}</c>.</summary>
+    internal const string OptionText = "$text";
+
+    // the English of the catalog texts put into options (a JsonNode has no room for it), by key
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> OptionEnglish = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// A text inside a viz's or a map layer's options, translated like any other:
+    /// <c>.Options(new JsonObject { ["emptyText"] = Ui.Text("sales.empty", "No sales yet") })</c>,
+    /// <c>.Option("unit", Ui.Text("sales.unit", "orders"))</c>. A catalog text (or a value) is written as
+    /// <c>{"$text": …}</c>, which the client draws in the member's language; a literal stays a plain string.
+    /// </summary>
+    public static implicit operator JsonNode(Txt text) => text.ToJson();
+
+    /// <summary>The text as an option's JSON (what the implicit conversion to <see cref="JsonNode"/> gives).</summary>
+    public JsonNode ToJson()
+    {
+        if (_key is null && _value is null) return JsonValue.Create(_plain ?? "");
+        if (_key is not null) OptionEnglish[_key] = _en!;
+        return new JsonObject { [OptionText] = ((IUiJson)this).ToJson(new UiWriter()) };
+    }
+
+    /// <summary>The English of every catalog text in <paramref name="options"/> joins the document's catalog.</summary>
+    internal static void OptionTexts(JsonNode? options, UiWriter w)
+    {
+        switch (options)
+        {
+            case JsonObject o when o.Count == 1 && o[OptionText] is JsonObject t:
+                if (t["key"] is JsonValue k && k.TryGetValue<string>(out var key) && OptionEnglish.TryGetValue(key, out var en))
+                    w.Texts[key] = en;
+                break;
+            case JsonObject o:
+                foreach (var (_, x) in o) OptionTexts(x, w);
+                break;
+            case JsonArray a:
+                foreach (var x in a) OptionTexts(x, w);
+                break;
+        }
+    }
 
     /// <summary>
     /// An argument of a catalog text (<c>Ui.Text("orders.cancel", "Cancel order {number}?").Arg("number", r.Get(o =&gt; o.Number))</c>);

@@ -28,6 +28,7 @@ import { cutUtf8, runLogger, type Logger, type LogLevel } from "./log.js";
 import { HttpRequest, HttpResponse } from "./http.js";
 import { endpointPath } from "./names.js";
 import { SettingsCache } from "./settings.js";
+import { canonicalLocale, type Catalogs } from "./texts.js";
 
 export interface Header {
   name: string;
@@ -49,6 +50,8 @@ export interface WireRequest {
   url?: string;
   /** `BODY_FORMAT_UNSPECIFIED`, `JSON`, `FORM_URLENCODED` or `FORM_MULTIPART`. */
   bodyFormat?: string | number;
+  /** The workspace's language (a canonical tag); empty: none set. */
+  locale?: string;
 }
 
 export interface WireResponse {
@@ -79,6 +82,8 @@ export interface ServeModel {
   depends: string[];
   resolved: Resolved;
   log: Logger;
+  /** The plugin's text catalogs (`ui.texts`, with its locales' files), for `ctx.text`; absent: none. */
+  texts?: Catalogs;
 }
 
 function protoPath(): string {
@@ -253,6 +258,7 @@ async function run(
       clientAddress: req.clientAddress ?? "",
       url: req.url ?? "",
       bodyFormat: isRaw ? "unspecified" : (BODY_FORMATS[String(req.bodyFormat ?? "")] ?? "unspecified"),
+      locale: canonicalLocale(req.locale),
     },
     { id: model.id, version: model.version },
     log,
@@ -288,6 +294,8 @@ export interface WireJobRun {
   scheduledAtUnixMs: string | number;
   timeoutMs: number;
   requestId: string | number;
+  /** The workspace's language (a canonical tag); empty: none set. */
+  locale?: string;
 }
 
 /** The error code of an abort's reason (an unknown reason is a cancel). */
@@ -364,6 +372,7 @@ export function runSession(model: ServeModel, options: ServeOptions = {}): Promi
   const session: SyscallSession = {
     jobs: new Map([...jobs.values()].map((j) => [j.def, j])),
     settings,
+    texts: model.texts,
     syscall(call) {
       const current = link;
       if (!current || current.closed) return Promise.reject(unavailable("the session to the platform is down"));
@@ -440,7 +449,7 @@ export function runSession(model: ServeModel, options: ServeOptions = {}): Promi
     const ctx = new JobCtx(
       session,
       new Caller(run.principal, model.id, model.resolved.roleName),
-      { id: requestId, deadline: new Date(Date.now() + timeoutMs), signal: stop.signal },
+      { id: requestId, deadline: new Date(Date.now() + timeoutMs), signal: stop.signal, locale: canonicalLocale(run.locale) },
       { id: model.id, version: model.version },
       ctxLog,
       "0",

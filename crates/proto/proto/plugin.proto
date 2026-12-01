@@ -1391,6 +1391,8 @@ message JobRun {
   int64 scheduled_at_unix_ms = 7;
   uint32 timeout_ms = 8;
   uint64 request_id = 9;
+  // the workspace's language, as `Request.locale`
+  string locale = 10;
 }
 // Stop the run's handler; answer its JobDone when it has stopped. From this moment every call carrying the
 // attempt's `request_id` is answered `cancelled`, and its open transactions roll back.
@@ -1505,6 +1507,9 @@ message Request {
   // A raw endpoint gets the body as it came, with BODY_FORMAT_UNSPECIFIED.
   enum BodyFormat { BODY_FORMAT_UNSPECIFIED = 0; JSON = 1; FORM_URLENCODED = 2; FORM_MULTIPART = 3; }
   BodyFormat body_format = 10;
+  // The workspace's language as a canonical tag (`es`, `pt-BR`), the one its screens speak: texts the handler
+  // builds (`ctx.text`) take it from the plugin's catalogs. Empty: none is set, English.
+  string locale = 11;
 }
 
 // The caller of a plugin request, resolved by the platform. An invoke between plugins carries the original caller.

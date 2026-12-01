@@ -28,6 +28,15 @@ fn main() {
 }
 ```
 
+A text a person reads that the handler builds (a caption, a notice, a notification's title) is declared once with its
+key and English, and comes out in the workspace's language from the plugin's `locales/<tag>.yaml`:
+
+```rust
+celobus_sdk::text!(pub LEADS = "leads.caption", "{n, plural, one {# lead} other {# leads}} · oldest first");
+
+let caption = ctx.text(LEADS, &[("n", leads.len().into())]); // ctx.locale(): "es", "pt-BR", "en", …
+```
+
 The SDKs for TypeScript and C# and the plugin contract: <https://github.com/celobus/sdk>.
 
 Source-available under the PolyForm Shield License 1.0.0 (`LICENSE`).

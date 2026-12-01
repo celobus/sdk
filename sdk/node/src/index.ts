@@ -51,6 +51,8 @@
 // Locales: the text written in code is English (`ui.text('orders.title', 'Orders')`); each other locale is registered
 // with `plugin({ i18n: { defaultLocale: 'en', locales: ['en', 'es'] } })` and its texts are read from
 // `locales/es.yaml` in the plugin's package (nested maps or flat dotted keys) when the plugin describes itself.
+// A text the code builds is declared with `text(key, en)` (its English goes into the descriptor by itself) and built
+// in the workspace's language with `ctx.text(it, args)` (`ctx.locale`).
 export { Decimal, type DecimalLike } from "./decimal.js";
 export {
   EntityDef,
@@ -113,6 +115,7 @@ export {
 export { Secret } from "./secret.js";
 export { SettingsDef, settingsDef, type SettingsChange, type SettingsOptions } from "./settings.js";
 export type { I18nOptions } from "./i18n.js";
+export { text, type Text, type TextValue } from "./texts.js";
 export {
   HistoryDef,
   historyOf,

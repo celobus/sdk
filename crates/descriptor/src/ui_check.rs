@@ -2538,6 +2538,21 @@ impl<'a> Check<'a> {
                 format!("the options are {size} bytes, at most {VIZ_MAX_OPTIONS}"),
             );
         }
+        // texts in the options and the layers' options: their shape and the values their args read (their keys are
+        // checked with every other key, by collect_keys)
+        let layers = v
+            .layers
+            .iter()
+            .enumerate()
+            .map(|(i, l)| (format!("{p}.layers[{i}].options"), &l.options));
+        for (op, options) in std::iter::once((format!("{p}.options"), &v.options)).chain(layers) {
+            for (tp, t) in option_texts(options, &op) {
+                match t {
+                    Ok(t) => self.text_val(&t, &tp, sc, ctx),
+                    Err(why) => self.err("E_UI_TEXT", tp, why),
+                }
+            }
+        }
         // the kind is the one named (and checked) above: neither an option nor a bind replaces it
         if v.options.contains_key("kind") {
             self.err(
@@ -2647,7 +2662,25 @@ impl<'a> Check<'a> {
                         }
                     }
                 }
-                VizSource::Value(x) => self.val(x, &format!("{bp}.from.value"), sc, ctx),
+                VizSource::Value(x) => {
+                    // a bind writes data, never read as a text: a text to translate is a static option
+                    if let Value::Lit(j) = x
+                        && holds_option_text(j)
+                    {
+                        self.errors.push(
+                            Error::new(
+                                "E_UI_TEXT",
+                                format!("{bp}.from.value"),
+                                "a bound literal is data, not a text to translate",
+                            )
+                            .help(format!(
+                                "give the text as a static option: .option({:?}, t(..))",
+                                b.to
+                            )),
+                        );
+                    }
+                    self.val(x, &format!("{bp}.from.value"), sc, ctx)
+                }
             }
         }
         match &v.select {
@@ -5087,6 +5120,17 @@ fn lit_fits(ty: &str, repeated: bool, v: &serde_json::Value) -> bool {
     }
 }
 
+/// Whether a literal holds an option text (`{"$text": …}`) anywhere.
+fn holds_option_text(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Object(m) => {
+            m.contains_key(OPTION_TEXT) || m.values().any(holds_option_text)
+        }
+        serde_json::Value::Array(a) => a.iter().any(holds_option_text),
+        _ => false,
+    }
+}
+
 /// Every text key used, with where.
 fn collect_keys(ui: &Ui) -> Vec<(String, String)> {
     let mut out = vec![];
@@ -5101,7 +5145,19 @@ fn collect_keys(ui: &Ui) -> Vec<(String, String)> {
                     out.push((path.clone(), k.clone()));
                 }
                 for (k, x) in m {
-                    // a viz's options and the key map of its rows are data of the plugin, not texts
+                    // a viz's options and the key map of its rows are data of the plugin: only the option texts
+                    // (`{"$text": …}`) in the options are texts
+                    if viz
+                        && k == "options"
+                        && let serde_json::Value::Object(o) = x
+                    {
+                        for (p, t) in option_texts(o, &format!("{path}.{k}")) {
+                            if let Ok(Text::Key { key, .. }) = t {
+                                out.push((p, key));
+                            }
+                        }
+                        continue;
+                    }
                     if k == "texts" || viz && (k == "options" || k == "map") {
                         continue;
                     }

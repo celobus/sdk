@@ -180,6 +180,9 @@ public static class ShopPlugin
                 .Option("fmt", "money")
                 .Option("limit", 5)
                 .Option("field", "product")
+                // texts in the options: translated like any other, here with an argument and beside a bare key
+                .Option("emptyText", Ui.Text("report.no_sales", "No sales of {product}").Arg("product", product))
+                .Option("legend", new JsonArray(new JsonObject { ["label"] = Ui.Text("report.units", "Units sold"), ["key"] = "units" }))
                 .SelectParam(product))
             .Quarter(Viz.Figure.Metric()
                 .Title("Revenue")

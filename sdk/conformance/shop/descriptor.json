@@ -2919,8 +2919,28 @@
                           "family": "bar",
                           "kind": "bar",
                           "options": {
+                            "emptyText": {
+                              "$text": {
+                                "args": {
+                                  "product": {
+                                    "param": "product"
+                                  }
+                                },
+                                "key": "report.no_sales"
+                              }
+                            },
                             "field": "product",
                             "fmt": "money",
+                            "legend": [
+                              {
+                                "key": "units",
+                                "label": {
+                                  "$text": {
+                                    "key": "report.units"
+                                  }
+                                }
+                              }
+                            ],
                             "limit": 5
                           },
                           "select": {
@@ -4633,8 +4653,10 @@
         "orders.count": "{total} orders · newest first",
         "orders.title": "Orders",
         "report.month": "30 days",
+        "report.no_sales": "No sales of {product}",
         "report.retail": "Retail",
         "report.revenue": "Revenue",
+        "report.units": "Units sold",
         "report.week": "7 days"
       }
     }

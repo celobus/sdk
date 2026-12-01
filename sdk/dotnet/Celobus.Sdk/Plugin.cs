@@ -17,6 +17,9 @@ internal sealed class PluginDefinition(string id, string version)
 {
     public string Id { get; } = id;
     public string Version { get; set; } = version;
+
+    /// <summary>The assembly that called <c>Plugin.Create</c>: its static <see cref="Text"/> fields are the plugin's texts.</summary>
+    public Assembly? Assembly { get; set; }
     public string? Title { get; set; }
     public string Description { get; set; } = "";
     public List<Role> Roles { get; } = [];
@@ -110,8 +113,11 @@ public sealed class Plugin
     /// project, without build metadata), unless <see cref="Version"/> sets it.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static Plugin Create(string id) =>
-        new(new PluginDefinition(id, AssemblyVersion(Assembly.GetCallingAssembly())));
+    public static Plugin Create(string id)
+    {
+        var caller = Assembly.GetCallingAssembly();
+        return new(new PluginDefinition(id, AssemblyVersion(caller)) { Assembly = caller });
+    }
 
     /// <summary>The plugin id.</summary>
     public string Id => _def.Id;

@@ -438,7 +438,8 @@ internal sealed class JobPool(
             DateTimeOffset.FromUnixTimeMilliseconds(run.ScheduledAtUnixMs));
         var runLog = log.With(new("request_id", run.RequestId), new("job", run.Job), new("run_id", run.RunId),
             new("attempt", run.Attempt));
-        var ctx = new Ctx(syscalls, plugin, new RequestInfo(run.RequestId, run.Job, DateTimeOffset.UtcNow + timeout, null),
+        var ctx = new Ctx(syscalls, plugin, new RequestInfo(run.RequestId, run.Job, DateTimeOffset.UtcNow + timeout, null)
+            { LocaleTag = Locales.CanonicalTag(run.Locale) ?? "" },
             new Caller(plugin.Id, run.Principal), runLog, active.Stop.Token, job: info);
         var target = new RunLogTarget(run.RequestId, send);
         _ = Task.Run(() => Execute(active, job, run.Payload, ctx, target, runLog));

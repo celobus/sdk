@@ -75,6 +75,7 @@ pub mod settings;
 #[cfg(test)]
 mod settings_tests;
 pub mod sql;
+pub mod texts;
 pub mod types;
 pub mod ui;
 pub mod webhook;
@@ -114,6 +115,7 @@ pub use query::Query;
 pub use runlog::run_log_layer;
 pub use settings::{Secret, Settings, SettingsChange};
 pub use sql::{Exported, Read, Sql};
+pub use texts::{Text, TextArg, TextRef};
 pub use types::{Date, Decimal, File, Id, Json, Timestamp, Uuid};
 pub use workspace::{
     CreatedGroup, Invitation, InvitationsCreated, SkippedInvitation, Workspace, WorkspaceReply,
@@ -148,6 +150,7 @@ pub mod prelude {
     pub use crate::query::{ColumnCompare, View, days_ago};
     pub use crate::settings::{Secret, Settings, SettingsChange};
     pub use crate::sql::{Exported, Read, Sql};
+    pub use crate::texts::{Text, TextArg};
     pub use crate::types::{Date, Decimal, File, Id, Json, Timestamp, Uuid};
     pub use celobus_sdk_derive::{Entity, LakeTable, Message, View};
     /// `read_to_end`, `write_all` and the rest on a file's reader and writer.

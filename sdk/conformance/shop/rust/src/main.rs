@@ -633,6 +633,15 @@ fn report_screen() -> Screen {
                     .option("fmt", "money")
                     .option("limit", 5)
                     .option("field", "product")
+                    // texts in the options: translated like any other, here with an argument and beside a bare key
+                    .option(
+                        "emptyText",
+                        t("report.no_sales", "No sales of {product}").arg("product", product.val()),
+                    )
+                    .option(
+                        "legend",
+                        json!([{ "label": t("report.units", "Units sold"), "key": "units" }]),
+                    )
                     .select_param(&product),
             )
             .quarter(

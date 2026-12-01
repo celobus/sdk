@@ -66,6 +66,19 @@ export class TextKey {
   }
 }
 
+/**
+ * Texts inside a viz's or a map layer's options: each `ui.text(key, en)`, at any depth, is written as `{ $text: … }`,
+ * which the client draws in the member's language (a bare `{ key }` there stays data of the kind: a table's columns).
+ */
+function optionTexts(v: unknown): unknown {
+  if (v instanceof TextKey) return { $text: v };
+  if (Array.isArray(v)) return v.map(optionTexts);
+  if (v !== null && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype) {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, optionTexts(x)]));
+  }
+  return v;
+}
+
 function endpointRef(def: EndpointDef<any, any>): Deferred {
   return new Deferred((r, path) => r.endpoint(def, path));
 }
@@ -2061,14 +2074,20 @@ export class VizB extends Node {
     return this;
   }
 
-  /** A static option of the kind: `.option('fmt', 'money')`, `.option('bands', [50, 80])`. */
+  /**
+   * A static option of the kind: `.option('fmt', 'money')`, `.option('bands', [50, 80])`. A text to translate is a
+   * `ui.text(key, en)`: `.option('emptyText', ui.text('sales.empty', 'No sales yet'))`.
+   */
   option(name: string, value: unknown): this {
     return this.options({ [name]: value });
   }
 
-  /** Several static options at once: `.options({ fmt: 'money', curve: 'smooth' })`. */
+  /**
+   * Several static options at once: `.options({ fmt: 'money', curve: 'smooth' })`; texts as `ui.text(key, en)` at
+   * any depth (`{ cols: [{ label: ui.text('sales.day', 'Day'), key: 'day' }] }`).
+   */
   options(options: Record<string, unknown>): this {
-    this.body.options = { ...(this.body.options as Record<string, unknown> | undefined), ...options };
+    this.body.options = { ...(this.body.options as Record<string, unknown> | undefined), ...(optionTexts(options) as Record<string, unknown>) };
     return this;
   }
 
@@ -2154,7 +2173,8 @@ export class VizB extends Node {
    * (`summary.field(summaryResponse.f.revenue)`), a state, a param or a literal.
    */
   value(to: string, v: ValueLike<unknown>): this {
-    return this.bind(to, { value: value(v) });
+    // a text is written as one, so the check can say it belongs in the options (a bind writes data)
+    return this.bind(to, { value: v instanceof TextKey ? { lit: { $text: v } } : value(v) });
   }
 
   /** Another option for the bind just added: `.rows(q, ..).to('parts')`, `.series(q, ..).to('groups')`. */
@@ -2432,9 +2452,9 @@ export class MapLayerB<R> {
     return this;
   }
 
-  /** A static option of the layer: `.option('size', true)`. */
+  /** A static option of the layer: `.option('size', true)`; a text as `ui.text(key, en)` (`.option('unit', ui.text('map.unit', 'homes'))`). */
   option(name: string, value: unknown): this {
-    this.l.options = { ...(this.l.options ?? {}), [name]: value };
+    this.l.options = { ...(this.l.options ?? {}), [name]: optionTexts(value) };
     return this;
   }
 

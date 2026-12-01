@@ -310,6 +310,7 @@ async fn run_step(
                 scheduled_at_unix_ms: 1_795_000_000_000,
                 timeout_ms: 120_000,
                 request_id: id,
+                locale: String::new(),
             })))
             .await
             .unwrap();

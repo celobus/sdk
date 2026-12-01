@@ -1,0 +1,12 @@
+{
+  "about": "The texts leg of the SDK conformance: a fake platform sends each SDK's hello the request CountText with the workspace's language (`locale`, empty: none set) and checks the text its handler built with ctx.text from its catalogs (English in code, Spanish in locales/es.yaml).",
+  "steps": [
+    { "locale": "es", "count": 1, "text": "1 nota" },
+    { "locale": "es", "count": 12345, "text": "12.345 notas" },
+    { "locale": "es-MX", "count": 2, "text": "2 notas" },
+    { "locale": "", "count": 1, "text": "1 note" },
+    { "locale": "en", "count": 2, "text": "2 notes" },
+    { "locale": "ru", "count": 21, "text": "21 notes" },
+    { "locale": "de", "count": 1234, "text": "1.234 notes" }
+  ]
+}

@@ -137,6 +137,19 @@
         "read"
       ],
       "timeout_ms": 30000
+    },
+    {
+      "auth": "user",
+      "description": "Says a count in the workspace's language.",
+      "idempotency": "off",
+      "input": "CountTextRequest",
+      "name": "CountText",
+      "output": "CountTextReply",
+      "roles": [],
+      "scopes": [
+        "read"
+      ],
+      "timeout_ms": 30000
     }
   ],
   "entities": [
@@ -715,6 +728,36 @@
       "fields": [
         {
           "description": "",
+          "name": "count",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "int64"
+        }
+      ],
+      "kind": "message",
+      "name": "CountTextRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "text",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "CountTextReply"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
           "name": "id",
           "number": 1,
           "optional": false,
@@ -778,5 +821,16 @@
   "schema": 1,
   "scopes": [],
   "title": "Hello",
+  "ui": {
+    "catalog": 4,
+    "texts": {
+      "en": {
+        "notes.count": "{count, plural, one {# note} other {# notes}}"
+      },
+      "es": {
+        "notes.count": "{count, plural, one {# nota} other {# notas}}"
+      }
+    }
+  },
   "version": "0.1.0"
 }

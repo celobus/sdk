@@ -295,6 +295,30 @@ impl<T> From<Val<T>> for Txt {
     }
 }
 
+/// A text inside a `viz`'s or a map layer's options, translated like any other:
+/// `.options(json!({"emptyText": t("reports.empty", "No data yet")}))`, `.option("unit", t("reports.unit", "orders"))`.
+/// A catalog text (or a value) is written as `{"$text": …}`, which the client draws in the member's language; a
+/// literal stays a plain string.
+impl serde::Serialize for Txt {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        match &self.0 {
+            Text::Plain(p) => s.serialize_str(p),
+            t => {
+                let mut m = s.serialize_map(Some(1))?;
+                m.serialize_entry(doc::OPTION_TEXT, t)?;
+                m.end()
+            }
+        }
+    }
+}
+
+impl From<Txt> for Json {
+    fn from(t: Txt) -> Json {
+        serde_json::to_value(&t).expect("a text is JSON")
+    }
+}
+
 /// A catalog text: its key and its English (fallback) text, collected into the descriptor's `en` catalog.
 pub fn t(key: &str, en: &str) -> Txt {
     TEXTS.lock().unwrap().insert(key.into(), en.into());
@@ -2800,7 +2824,8 @@ impl<R> MapLayerB<R> {
         self
     }
 
-    /// A static option of the layer: `.option("size", true)`, `.option("fmt", "money")`.
+    /// A static option of the layer: `.option("size", true)`, `.option("fmt", "money")`, a text as [`t`]
+    /// (`.option("unit", t("map.unit", "homes"))`).
     pub fn option(mut self, name: &str, value: impl Into<Json>) -> Self {
         self.l.options.insert(name.into(), value.into());
         self
@@ -2961,13 +2986,15 @@ impl VizB {
     }
 
     /// A static option of the kind: `.option("fmt", "money")`, `.option("target", 120)`,
-    /// `.option("bands", json!([50, 80]))` (`json!` is re-exported by this module).
+    /// `.option("bands", json!([50, 80]))` (`json!` is re-exported by this module). A text to translate is a
+    /// [`t`]: `.option("emptyText", t("sales.empty", "No sales yet"))`, or inside `json!` at any depth.
     pub fn option(mut self, name: &str, value: impl Into<Json>) -> Self {
         self.v.options.insert(name.into(), value.into());
         self
     }
 
-    /// Several static options at once: `.options(json!({"fmt": "money", "curve": "smooth"}))`.
+    /// Several static options at once: `.options(json!({"fmt": "money", "curve": "smooth"}))`; texts as [`t`]
+    /// in them (`json!({"unit": t("sales.unit", "orders")})`).
     ///
     /// # Panics
     ///

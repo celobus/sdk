@@ -557,7 +557,8 @@ export interface PluginOptions {
   /**
    * The plugin's locales: `i18n: { defaultLocale: 'en', locales: ['en', 'es'] }`. The text written in code
    * (`ui.text(key, en)`) is English; each other locale's texts are read from `locales/<tag>.yaml` in the plugin's
-   * package root when the plugin describes itself, and go into the descriptor's `ui.texts[<tag>]`. A file maps keys to
+   * package root when the plugin describes itself, and go into the descriptor's `ui.texts[<tag>]`; serving reads them
+   * again, for `ctx.text` (`celobus plugin build` puts `locales/` in the package). A file maps keys to
    * texts, nested (`orders:` then `  title: Pedidos`, the key `orders.title`), flat (`orders.title: Pedidos`) or both;
    * a key a file gives twice, or that `ui.define({ texts })` also gives for that locale, is a definition error. The
    * package root is the directory of the nearest `package.json` above the program being run (`node dist/main.js`),

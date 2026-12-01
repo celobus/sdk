@@ -49,5 +49,7 @@ public static class HelloPlugin
         .Endpoint<ListNotes>()
         .Endpoint<CountAllNotes>()
         .Endpoint<NotesByOwner>()
-        .Endpoint<NoteReaders>();
+        .Endpoint<NoteReaders>()
+        .Endpoint<CountText>()
+        .Locale("es");
 }

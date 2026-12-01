@@ -204,7 +204,10 @@ pub fn check_keys(
                 match closest(key, en.keys()) {
                     Some(c) => e.help(format!("did you mean {c}?")),
                     None => {
-                        e.help("a key is the key of an English text in code: t(key, \"English\")")
+                        e.help(
+                            "a key is the key of an English text in code: t(key, \"English\") on a screen, \
+                             text!(NAME = key, \"English\") for a text the code builds",
+                        )
                     }
                 },
             ));

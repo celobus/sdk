@@ -711,3 +711,14 @@ job({
   testCtx(p, { caller: { userId: 'u', kind: 'anonymous' } });
   void [format, wrong, req, bytes];
 }
+
+// texts the code builds: a declared text or a key, arguments by name, in the workspace's language
+import { text as declareText, type Text } from '@celobus/sdk';
+const leads: Text = declareText('leads.caption', '{n, plural, one {# lead} other {# leads}} · oldest first');
+const inSpanish = testCtx(tested, { locale: 'es' });
+const caption: string = inSpanish.text(leads, { n: 4, who: 'Sarah', big: 5n, ok: true, none: null, gone: undefined });
+const byKey: string = inSpanish.text('leads.caption');
+const tag: string = inSpanish.locale;
+// @ts-expect-error an argument is a string, a number, a bigint, a boolean or nothing
+inSpanish.text(leads, { when: new Date() });
+void caption, byKey, tag;

@@ -164,6 +164,28 @@ async fn delete_note(_: Ctx, _: DeleteNoteRequest) -> Result<Row<Note>> {
     Err(Error::unavailable("describe only"))
 }
 
+#[derive(Message, Clone, Debug)]
+pub struct CountTextRequest {
+    pub count: i64,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct CountTextReply {
+    pub text: String,
+}
+
+// a text only a handler builds: in the descriptor's English texts by itself
+celobus_sdk::text!(
+    NOTES_COUNT = "notes.count",
+    "{count, plural, one {# note} other {# notes}}"
+);
+
+async fn count_text(ctx: Ctx, req: CountTextRequest) -> Result<CountTextReply> {
+    Ok(CountTextReply {
+        text: ctx.text(NOTES_COUNT, &[("count", req.count.into())]),
+    })
+}
+
 fn hello_plugin() -> Plugin {
     Plugin::new("hello", "0.1.0")
         .title("Hello")
@@ -228,6 +250,15 @@ fn hello_plugin() -> Plugin {
             Endpoint::new(note_readers)
                 .describe("Lists who reads a note.")
                 .read_only(),
+        )
+        .endpoint(
+            Endpoint::new(count_text)
+                .describe("Says a count in the workspace's language.")
+                .read_only(),
+        )
+        .locale(
+            "es",
+            include_str!("../../../sdk/conformance/hello/rust/locales/es.yaml"),
         )
 }
 

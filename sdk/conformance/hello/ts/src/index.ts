@@ -1,7 +1,7 @@
 // The SDK conformance plugin `hello`, TypeScript. It declares the same roles, capability, dependency, enum,
 // messages, entities and endpoints as the Rust and C# versions; `--describe` must print the same canonical
 // descriptor (sdk/conformance/hello/descriptor.json).
-import { endpoint, entity, plugin, role, t } from '@celobus/sdk';
+import { endpoint, entity, plugin, role, t, text } from '@celobus/sdk';
 import * as platform from '@celobus/sdk/platform';
 
 // --- identity -------------------------------------------------------------------------------------
@@ -117,6 +117,18 @@ export const noteReadersReply = t.message('NoteReadersReply', {
   names: t.array(t.text()), // the readers' names, sorted (at most 100)
   total: t.int(), // how many read it in all
 });
+
+export const countTextRequest = t.message('CountTextRequest', {
+  count: t.bigint(),
+});
+
+export const countTextReply = t.message('CountTextReply', {
+  text: t.text(),
+});
+
+// A text only a handler builds: its English goes into the descriptor's `ui.texts.en`, its Spanish is in
+// `locales/es.yaml`.
+export const notesCount = text('notes.count', '{count, plural, one {# note} other {# notes}}');
 
 // --- endpoints ------------------------------------------------------------------------------------
 
@@ -235,6 +247,17 @@ export const noteReaders = endpoint({
   },
 });
 
+/** The count as a text in the workspace's language (`ctx.text`). */
+export const countText = endpoint({
+  description: "Says a count in the workspace's language.",
+  input: countTextRequest,
+  output: countTextReply,
+  readOnly: true,
+  async handler(ctx, { count }) {
+    return { text: ctx.text(notesCount, { count }) };
+  },
+});
+
 export default plugin({
   id: 'hello', // the version is package.json's
   title: 'Hello',
@@ -246,5 +269,6 @@ export default plugin({
   },
   dependencies: [{ plugin: 'greeter', calls: ['Greet'] }],
   entities: { note, greeting },
-  endpoints: { hello, getNote, saveNote, deleteNote, listNotes, countAllNotes, notesByOwner, noteReaders },
+  endpoints: { hello, getNote, saveNote, deleteNote, listNotes, countAllNotes, notesByOwner, noteReaders, countText },
+  i18n: { defaultLocale: 'en', locales: ['en', 'es'] },
 });

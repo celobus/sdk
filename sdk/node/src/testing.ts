@@ -7,6 +7,7 @@ import type { Plugin } from "./plugin.js";
 import { encodeFieldValue, messageFields } from "./codec.js";
 import type { MessageDef } from "./schema.js";
 import { SettingsCache } from "./settings.js";
+import { canonicalLocale } from "./texts.js";
 
 /** The settings a test gives, in the plugin's JSON mapping. */
 function testSettings(schema: MessageDef<any> | undefined, values: Record<string, unknown>): SettingsCache {
@@ -70,6 +71,11 @@ export interface TestCtxOptions {
   requestUrl?: string;
   /** `ctx.bodyFormat`; default `unspecified`. */
   bodyFormat?: BodyFormat;
+  /**
+   * The workspace's language (`ctx.locale`, and the one `ctx.text` builds texts in); default none (`en`). `ctx.text`
+   * reads the plugin's texts: its declared ones, its screens' and the files of the locales it registers.
+   */
+  locale?: string;
   /** Sets `ctx.request.deadline`; default 30 s from now. */
   timeoutMs?: number;
   /** `ctx.signal`; default one that never aborts. */
@@ -127,6 +133,7 @@ export function testCtx(plugin: Plugin, options: TestCtxOptions = {}): Ctx {
     files: options.files ?? new MemoryFiles(),
   };
   if (options.settings !== undefined) session.settings = testSettings(model.settings, options.settings);
+  session.texts = plugin.catalogs().catalogs;
   const c = options.caller === "anonymous" ? undefined : options.caller;
   const anonymous = options.caller === "anonymous"
     ? { userId: "", kind: "ANONYMOUS", displayName: "", roles: [], groups: [], scopes: [] }
@@ -163,6 +170,7 @@ export function testCtx(plugin: Plugin, options: TestCtxOptions = {}): Ctx {
       clientAddress: options.clientAddress ?? "",
       url: options.requestUrl ?? "",
       bodyFormat: options.bodyFormat ?? "unspecified",
+      locale: canonicalLocale(options.locale),
     },
     { id, version: model.descriptor.version },
     options.log ?? quiet,

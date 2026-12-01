@@ -1,8 +1,8 @@
 // The locales of a plugin's texts (`plugin({ i18n })`). The text written in code is English: `ui.text(key, en)` puts
 // it into the descriptor's `ui.texts.en`. Every other locale the plugin registers is a file `locales/<tag>.yaml` in
 // its package root, read when the plugin describes itself (`--describe`, `plugin.describe()`, `plugin.check()`) and
-// merged into `ui.texts[<tag>]` as a flat map of keys to texts. Serving reads no file: the package's descriptor
-// carries the texts.
+// merged into `ui.texts[<tag>]` as a flat map of keys to texts. Serving reads them again, for `ctx.text` (texts.ts):
+// `celobus plugin build` puts `locales/` in the package.
 //
 // A file is a map of keys to texts. Nested maps flatten to dotted keys, and flat dotted keys are allowed too, mixed
 // in one file; both of these are the key `orders.title`:

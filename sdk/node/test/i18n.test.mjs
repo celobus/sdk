@@ -179,7 +179,7 @@ test("--describe fails with the file's errors (exit 2)", () => {
   assert.match(m.stderr, /error\[E_I18N_LOCALE\] at locales\[es\]: the texts of es: locales\/es\.yaml: there is no such file/);
 });
 
-test("serving and the test context read no catalog", async () => {
+test("serving and the test context do not refuse a missing catalog", async () => {
   const { plugin, endpoint, t } = await import(sdk);
   const ping = endpoint({ input: t.message("PingRequest", {}), output: t.message("PingReply", {}), async handler() { return {}; } });
   // es is registered but there is no locales/es.yaml anywhere: describing fails, the model to serve with does not

@@ -24,6 +24,10 @@ import type { File } from "./schema.js";
 import { AccessIntrospection } from "./introspect.js";
 import { Workspace } from "./workspace.js";
 import type { AgentMode } from "./declare.js";
+import { Catalogs, type Text, type TextValue } from "./texts.js";
+
+/** The catalogs of a context without any (a declared text gives its English). */
+let noTexts: Catalogs | undefined;
 
 /** @internal What the platform answers a syscall (`SyscallResult`, protobuf field names in camelCase). */
 export interface SyscallResult extends DbResult, FilesResult {
@@ -116,6 +120,8 @@ export interface SyscallSession {
   files?: Files;
   /** The plugin's settings as the platform sent them (or a test gave); absent: none. */
   settings?: SettingsCache;
+  /** The plugin's text catalogs (`ctx.text`); absent: none (declared texts give their English). */
+  texts?: Catalogs;
 }
 
 /** @internal `Principal` as the platform sends it. */
@@ -294,6 +300,8 @@ export interface RequestInfo {
   readonly url?: string;
   /** What the caller sent (`BodyFormat`); `unspecified` when not said. */
   readonly bodyFormat?: BodyFormat;
+  /** The workspace's language as the platform sent it (a canonical tag); empty: none set (`ctx.locale` is `en`). */
+  readonly locale?: string;
 }
 
 /**
@@ -1283,6 +1291,30 @@ export class Ctx {
   /** What the caller sent: JSON or a form the platform turned into the request message (`ctx.request.bodyFormat`). */
   get bodyFormat(): BodyFormat {
     return this.request.bodyFormat ?? "unspecified";
+  }
+
+  /**
+   * The workspace's language as a canonical tag (`es`, `pt-BR`): the one its screens speak, sent with every call the
+   * plugin handles (endpoints, job runs, the settings check, agents' calls). `en` when the workspace has none.
+   */
+  get locale(): string {
+    return this.request.locale || "en";
+  }
+
+  /**
+   * A text the plugin's code builds, in the workspace's language (`ctx.locale`): a declared text (`text(key, en)`) or
+   * a key of the plugin's catalogs, its arguments by name. The template is the one of the exact tag in the plugin's
+   * texts (`locales/<tag>.yaml`), else of its language, else the English one, else the key; plural forms follow the
+   * rules of the language the template is written in, numbers the workspace's format. A template outside the subset
+   * the screens draw falls back to the English one, then to the template as it is: this never throws.
+   *
+   *   export const leads = text("leads.caption", "{n, plural, one {# lead} other {# leads}} · oldest first");
+   *   ctx.text(leads, { n: rows.length })   // "4 leads · oldest first"; "4 clientes potenciales · …" in es
+   */
+  text(text: Text | string, args: Readonly<Record<string, TextValue>> = {}): string {
+    const key = typeof text === "string" ? text : text.key;
+    const en = typeof text === "string" ? undefined : text.en;
+    return (this.session.texts ?? (noTexts ??= new Catalogs())).render(this.request.locale ?? "", key, en, args);
   }
 
   /**

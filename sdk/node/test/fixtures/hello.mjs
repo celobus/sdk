@@ -1,6 +1,6 @@
 // The conformance plugin of sdk/conformance/hello/ts/src/index.ts, in JavaScript against the build, with the
 // version written out (the tests do not run from the plugin's package).
-import { endpoint, entity, plugin, role, t } from "../../dist/index.js";
+import { endpoint, entity, plugin, role, t, text, ui } from "../../dist/index.js";
 import * as platform from "../../dist/platform.js";
 
 export const clerk = role({ title: "Clerk" });
@@ -157,6 +157,22 @@ export const noteReaders = endpoint({
   },
 });
 
+export const countTextRequest = t.message("CountTextRequest", { count: t.bigint() });
+export const countTextReply = t.message("CountTextReply", { text: t.text() });
+
+// a text only a handler builds: in ui.texts.en by itself
+export const notesCount = text("notes.count", "{count, plural, one {# note} other {# notes}}");
+
+export const countText = endpoint({
+  description: "Says a count in the workspace's language.",
+  input: countTextRequest,
+  output: countTextReply,
+  readOnly: true,
+  async handler(ctx, { count }) {
+    return { text: ctx.text(notesCount, { count }) };
+  },
+});
+
 export default plugin({
   id: "hello",
   version: "0.1.0",
@@ -169,5 +185,7 @@ export default plugin({
   },
   dependencies: [{ plugin: "greeter", calls: ["Greet"] }],
   entities: { note, greeting },
-  endpoints: { hello, getNote, saveNote, deleteNote, listNotes, countAllNotes, notesByOwner, noteReaders },
+  endpoints: { hello, getNote, saveNote, deleteNote, listNotes, countAllNotes, notesByOwner, noteReaders, countText },
+  // the Spanish of locales/es.yaml, given in code (the tests do not run from the plugin's package)
+  ui: ui.define({ texts: { es: { "notes.count": "{count, plural, one {# nota} other {# notas}}" } } }),
 });

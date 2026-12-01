@@ -66,6 +66,8 @@ internal sealed class Runtime
             JobKeys = def.Jobs.GroupBy(j => j.Payload).ToDictionary(g => g.Key, g => g.First().Key),
             // the settings the platform sends at registration and on each change, kept across sessions
             SettingsCache = def.Settings is { } s ? new SettingsCache(s.Type) : null,
+            // the texts of its descriptor (with the embedded locales), for ctx.Text
+            Texts = Catalogs(def),
         };
     }
 
@@ -405,6 +407,13 @@ internal sealed class Runtime
         });
     }
 
+    /// <summary>The plugin's text catalogs, from its descriptor (none when it does not describe).</summary>
+    private static TextCatalogs Catalogs(PluginDefinition def)
+    {
+        try { return TextCatalogs.FromUi(Descriptor.Build(def).Json["ui"]); }
+        catch (Exception) { return TextCatalogs.Empty; }
+    }
+
     private static RequestInfo Info(Request req, string name, TimeSpan timeout) =>
         new(req.Id, name, DateTimeOffset.UtcNow + timeout, Header(req, "idempotency-key"), req.ClientAddress, req.Url,
             req.BodyFormat switch
@@ -413,7 +422,7 @@ internal sealed class Runtime
                 Request.Types.BodyFormat.FormUrlencoded => BodyFormat.FormUrlencoded,
                 Request.Types.BodyFormat.FormMultipart => BodyFormat.FormMultipart,
                 _ => BodyFormat.Unspecified,
-            });
+            }) { LocaleTag = Locales.CanonicalTag(req.Locale) ?? "" };
 
     /// <summary>Runs a handler, mapping its errors, its deadline and the session's end to answers.</summary>
     private static async Task<Response> Run(string name, TimeSpan timeout, ILogger log, CancellationTokenSource deadline,

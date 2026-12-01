@@ -132,7 +132,8 @@ impl Service {
             info: Arc::new(
                 PluginInfo::new(plugin.id.clone(), plugin.version.clone())
                     .with_jobs(plugin.jobs.iter().map(|j| (j.payload, j.name.clone())))
-                    .with_settings_message(plugin.settings.as_ref().map(|s| s.message)),
+                    .with_settings_message(plugin.settings.as_ref().map(|s| s.message))
+                    .with_texts(crate::texts::Catalogs::of_ui(descriptor.ui.as_ref())),
             ),
             jobs,
             job_slots,
@@ -214,11 +215,13 @@ impl Service {
         let ctx = Ctx::new(
             link,
             self.info.clone(),
-            RequestInfo::new(req.id, route.timeout, idempotency_key).with_http(
-                req.client_address,
-                req.url,
-                BodyFormat::from_proto(req.body_format),
-            ),
+            RequestInfo::new(req.id, route.timeout, idempotency_key)
+                .with_http(
+                    req.client_address,
+                    req.url,
+                    BodyFormat::from_proto(req.body_format),
+                )
+                .with_locale(&req.locale),
             Caller::from_principal(req.principal, self.info.id()),
         );
         match run_handler(req.id, route, (handler)(ctx, body)).await {
@@ -251,11 +254,13 @@ impl Service {
         let ctx = Ctx::new(
             link,
             self.info.clone(),
-            RequestInfo::new(req.id, route.timeout, None).with_http(
-                req.client_address.clone(),
-                req.url.clone(),
-                BodyFormat::Unspecified,
-            ),
+            RequestInfo::new(req.id, route.timeout, None)
+                .with_http(
+                    req.client_address.clone(),
+                    req.url.clone(),
+                    BodyFormat::Unspecified,
+                )
+                .with_locale(&req.locale),
             Caller::from_principal(req.principal, self.info.id()),
         );
         let request = HttpRequest::from_parts(
@@ -429,7 +434,8 @@ impl Service {
                 run.request_id,
                 Duration::from_millis(run.timeout_ms as u64),
                 None,
-            ),
+            )
+            .with_locale(&run.locale),
             Caller::from_principal(run.principal, self.info.id()),
             JobInfo {
                 job: run.job.clone(),

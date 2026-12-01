@@ -34,6 +34,16 @@ import plugin from './index.js';
 await plugin.serve();
 ```
 
+Texts the code builds (captions, notices, notification titles) speak the workspace's language: declare each with its
+key and English, translate it in `locales/<tag>.yaml` like a screen's texts, and build it with `ctx.text`:
+
+```ts
+import { text } from '@celobus/sdk';
+
+export const ordersCount = text('orders.count', '{n, plural, one {# order} other {# orders}}');
+// in a handler: ctx.text(ordersCount, { n: 4 }) is "4 orders", "4 pedidos" in a Spanish workspace (ctx.locale)
+```
+
 The SDKs for Rust and C# and the plugin contract: <https://github.com/celobus/sdk>.
 
 Source-available under the PolyForm Shield License 1.0.0 (`LICENSE`).

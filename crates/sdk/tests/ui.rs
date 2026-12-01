@@ -649,6 +649,35 @@ fn the_options_of_a_viz_are_an_object() {
     let _ = viz::line::line().options(serde_json::json!(["fmt", "money"]));
 }
 
+#[test]
+fn texts_in_the_options_of_a_viz_are_translated() {
+    // a catalog text is written as {"$text": …} at any depth; a literal stays a string; a bare {key} stays data
+    let n: N = viz::table::grid()
+        .options(json!({
+            "emptyText": t("report.empty", "No sales yet"),
+            "cols": [
+                { "label": t("report.day", "Day {n}").arg("n", lit(1i32)), "key": "day" },
+                { "label": Txt::from("Total"), "key": "total" },
+                { "key": "orders" }
+            ],
+        }))
+        .option("unit", t("report.unit", "orders"))
+        .into();
+    let v = serde_json::to_value(&n.0).unwrap();
+    let o = &v["viz"]["options"];
+    assert_eq!(
+        o["emptyText"],
+        json!({ "$text": { "key": "report.empty" } })
+    );
+    assert_eq!(
+        o["cols"][0],
+        json!({ "label": { "$text": { "key": "report.day", "args": { "n": { "lit": 1 } } } }, "key": "day" })
+    );
+    assert_eq!(o["cols"][1]["label"], "Total");
+    assert_eq!(o["cols"][2], json!({ "key": "orders" }));
+    assert_eq!(o["unit"], json!({ "$text": { "key": "report.unit" } }));
+}
+
 // ---------------------------------------------------------------------------------------------- report screens
 
 #[derive(Message, Clone, Debug, Default, PartialEq)]

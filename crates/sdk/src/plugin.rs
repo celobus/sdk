@@ -1502,6 +1502,8 @@ impl Plugin {
         if let Some(s) = &d.settings {
             crate::ui::settings_texts(&mut d.ui, &s.form.sections);
         }
+        // the texts the plugin's code builds (`text!`): their English in `ui.texts.en`, in a texts-only UI without one
+        crate::texts::merge_declared(&mut d.ui)?;
         // upload inputs carry their file field's options, so a screen checks a file before uploading it
         if let Some(ui) = d.ui.as_mut() {
             fill_uploads(ui, &d.endpoints, &d.messages);

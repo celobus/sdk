@@ -848,15 +848,17 @@ public sealed class VizNode : Node
     }
 
     /// <summary>A static option of the kind: <c>.Option("fmt", "money")</c>, <c>.Option("target", 120)</c>,
-    /// <c>.Option("bands", new JsonArray(50, 80))</c>.</summary>
+    /// <c>.Option("bands", new JsonArray(50, 80))</c>. A text to translate is a <see cref="Ui.Text(string, string)"/>:
+    /// <c>.Option("emptyText", Ui.Text("sales.empty", "No sales yet"))</c>, or one inside the JSON at any depth.</summary>
     public VizNode Option(string name, JsonNode? value)
     {
-        if (_options is null) Body["options"] = _options = new JsonObject();
+        if (_options is null) Body["options"] = new OptionsJson(_options = new JsonObject());
         _options[name] = value?.DeepClone();
         return this;
     }
 
-    /// <summary>Several static options at once: <c>.Options(new JsonObject { ["fmt"] = "money", ["curve"] = "smooth" })</c>.</summary>
+    /// <summary>Several static options at once: <c>.Options(new JsonObject { ["fmt"] = "money", ["curve"] = "smooth" })</c>;
+    /// texts as <see cref="Ui.Text(string, string)"/> in them (<c>["unit"] = Ui.Text("sales.unit", "orders")</c>).</summary>
     public VizNode Options(JsonObject options)
     {
         foreach (var (name, value) in options) Option(name, value);
@@ -958,7 +960,8 @@ public sealed class VizNode : Node
     /// query's field (<c>summary.Field(r =&gt; r.Revenue)</c>), a state or a param.</summary>
     public VizNode Value<T>(string to, Val<T> value) => Add(to, "value", Val<T>.Json(value));
 
-    /// <summary>A literal in the option <paramref name="to"/>: <c>.Value("target", 120)</c>, <c>.Value("unit", "orders")</c>.</summary>
+    /// <summary>A literal in the option <paramref name="to"/>: <c>.Value("target", 120)</c>, <c>.Value("unit", "orders")</c>.
+    /// A bound literal is data: a text to translate goes in <see cref="Option"/> (<c>.Option("unit", Ui.Text(..))</c>).</summary>
     public VizNode Value(string to, JsonNode? literal) => Add(to, "value", UiJson.One("lit", literal?.DeepClone()));
 
     /// <summary>Another option for the bind just added: <c>.Rows(q, ..).To("parts")</c>, <c>.Series(q, ..).To("groups")</c>.</summary>
@@ -1257,7 +1260,8 @@ public sealed class MapLayerSpec<TRow>
     /// <summary>The layer's name in the key.</summary>
     public MapLayerSpec<TRow> Title(Txt title) { _title = title; return this; }
 
-    /// <summary>A static option of the layer: <c>.Option("size", true)</c>.</summary>
+    /// <summary>A static option of the layer: <c>.Option("size", true)</c>; a text as <see cref="Ui.Text(string, string)"/>
+    /// (<c>.Option("unit", Ui.Text("map.unit", "homes"))</c>).</summary>
     public MapLayerSpec<TRow> Option(string name, JsonNode? value)
     {
         _options ??= new JsonObject();
@@ -1277,7 +1281,7 @@ public sealed class MapLayerSpec<TRow>
         if (_query is not null) o["query"] = _query;
         if (_anyField) o["fields"] = _fields;
         if (_title is not null) o["title"] = _title;
-        if (_options is not null) o["options"] = _options.DeepClone();
+        if (_options is not null) o["options"] = new OptionsJson(_options.DeepClone().AsObject());
         if (_select is not null) o["select"] = _select.DeepClone();
         return o;
     }

@@ -12,6 +12,10 @@
     <Version>0.1.0</Version>
   </PropertyGroup>
   <ItemGroup>
+    <!-- locales/es.yaml for `.Locale("es")` (a project that references the Celobus.Sdk package embeds it by itself) -->
+    <EmbeddedResource Include="locales/*.yaml" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../../../dotnet/Celobus.Sdk/Celobus.Sdk.csproj" />
   </ItemGroup>
 </Project>

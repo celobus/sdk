@@ -272,6 +272,8 @@ pub struct PluginInfo {
     jobs: Option<HashMap<&'static str, String>>,
     /// its settings as the platform last sent them (`ctx.settings()`)
     settings: Arc<crate::settings::SettingsCache>,
+    /// its text catalogs (`ui.texts` of its descriptor), for `ctx.text`
+    texts: Arc<crate::texts::Catalogs>,
 }
 
 impl PluginInfo {
@@ -281,7 +283,14 @@ impl PluginInfo {
             version: version.into(),
             jobs: None,
             settings: Default::default(),
+            texts: Default::default(),
         }
+    }
+
+    /// With the plugin's text catalogs (its descriptor's `ui.texts`).
+    pub(crate) fn with_texts(mut self, texts: crate::texts::Catalogs) -> Self {
+        self.texts = Arc::new(texts);
+        self
     }
 
     /// With the settings message the plugin declares (`Plugin::settings`), whose values the platform sends.
@@ -333,6 +342,8 @@ pub struct RequestInfo {
     client_address: String,
     url: String,
     body_format: crate::http::BodyFormat,
+    /// the workspace's language, canonical; empty: English
+    locale: String,
 }
 
 impl RequestInfo {
@@ -344,7 +355,14 @@ impl RequestInfo {
             client_address: String::new(),
             url: String::new(),
             body_format: crate::http::BodyFormat::Unspecified,
+            locale: String::new(),
         }
+    }
+
+    /// With the workspace's language the platform sent (`Request.locale`, `JobRun.locale`).
+    pub(crate) fn with_locale(mut self, locale: &str) -> Self {
+        self.locale = celobus_descriptor::ui_check::canonical_tag(locale).unwrap_or_default();
+        self
     }
 
     /// With what the platform's edge saw of the request: the client's address, the public URL, the body's format.
@@ -835,6 +853,74 @@ impl Ctx {
 
     pub fn caller(&self) -> &Caller {
         &self.inner.caller
+    }
+
+    /// The workspace's language as a canonical tag (`es`, `pt-BR`): the one its screens speak, sent with every call
+    /// the plugin handles (endpoints, job runs, the settings check, agents' calls). `en` when the workspace has none.
+    pub fn locale(&self) -> &str {
+        match self.inner.request.locale.as_str() {
+            "" => celobus_descriptor::i18n::DEFAULT_LOCALE,
+            l => l,
+        }
+    }
+
+    /// A text the plugin's code builds, in the workspace's language ([`Ctx::locale`]): a declared text
+    /// ([`text!`](crate::text!)) or a key of the plugin's catalogs, its arguments by name. The template is the one of
+    /// the exact tag in the plugin's texts (`locales/<tag>.yaml`), else of its language, else the English one, else
+    /// the key; plural forms follow the rules of the language the template is written in, numbers the workspace's
+    /// format. A template outside the subset the screens draw falls back to the English one, then to the template as
+    /// it is: this never fails.
+    ///
+    /// ```ignore
+    /// celobus_sdk::text!(LEADS = "leads.caption", "{n, plural, one {# lead} other {# leads}} · oldest first");
+    /// let caption = ctx.text(LEADS, &[("n", leads.len().into())]); // "4 leads · oldest first", "4 Leads · …"
+    /// ```
+    pub fn text(
+        &self,
+        text: impl crate::texts::TextRef,
+        args: &[(&str, crate::texts::TextArg)],
+    ) -> String {
+        self.inner
+            .plugin
+            .texts
+            .render(self.locale(), text.key(), text.en(), args)
+    }
+
+    /// The same context in another workspace language (unit tests of handlers that build texts): `ctx.locale()`
+    /// answers its canonical form (`en` for one that is not a tag).
+    pub fn with_locale(&self, locale: &str) -> Self {
+        let mut request = self.inner.request.clone();
+        request = request.with_locale(locale);
+        self.rebuilt(self.inner.plugin.clone(), request)
+    }
+
+    /// The same context with the plugin's texts (unit tests): `ctx.text` reads its translations, from the files of
+    /// the locales it registers (`Plugin::locale`). Panics when the plugin has definition errors.
+    pub fn with_texts(&self, plugin: &crate::Plugin) -> Self {
+        let d = plugin
+            .descriptor()
+            .unwrap_or_else(|e| panic!("the plugin has definition errors:\n{e}"));
+        let info = (*self.inner.plugin)
+            .clone()
+            .with_texts(crate::texts::Catalogs::of_ui(d.ui.as_ref()));
+        self.rebuilt(Arc::new(info), self.inner.request.clone())
+    }
+
+    fn rebuilt(&self, plugin: Arc<PluginInfo>, request: RequestInfo) -> Self {
+        Self {
+            inner: Arc::new(CtxInner {
+                link: self.inner.link.clone(),
+                plugin,
+                request,
+                caller: self.inner.caller.clone(),
+                job: self.inner.job.clone(),
+                appends: Default::default(),
+                files: self.inner.files.clone(),
+            }),
+            tx: self.tx,
+            system: self.system.clone(),
+            analytic: self.analytic,
+        }
     }
 
     pub fn request(&self) -> &RequestInfo {

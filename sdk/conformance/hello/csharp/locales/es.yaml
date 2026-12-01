@@ -1,0 +1,2 @@
+# The Spanish texts of the conformance plugin hello.
+notes.count: "{count, plural, one {# nota} other {# notas}}"

@@ -1269,7 +1269,8 @@ pub struct Viz {
     /// The muted text at the right of the head (`Last 30 days`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<Text>,
-    /// The static options of the kind (`{"fmt": "money", "curve": "smooth"}`), at most [`VIZ_MAX_OPTIONS`] bytes.
+    /// The static options of the kind (`{"fmt": "money", "curve": "smooth"}`), at most [`VIZ_MAX_OPTIONS`] bytes. A
+    /// string in them may be a text to translate: `{"$text": {"key": …}}` ([`OPTION_TEXT`]).
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
     pub options: serde_json::Map<String, Json>,
     /// Data written into the options before drawing, in order (at most [`VIZ_MAX_BINDS`]).
@@ -1430,7 +1431,7 @@ pub struct MapLayer {
     /// The layer's name in the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<Text>,
-    /// Static options of the layer (`{"size": true, "fmt": "money"}`).
+    /// Static options of the layer (`{"size": true, "fmt": "money"}`); texts in them as in a `viz`'s ([`OPTION_TEXT`]).
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
     pub options: serde_json::Map<String, Json>,
     /// The state or param that receives what the member picks: a row's `id` (else its `name`) for points,
@@ -1557,6 +1558,65 @@ impl MapLayerKind {
             ],
         }
     }
+}
+
+/// The member that makes an object inside a `viz`'s options (or a map layer's) a text: `{"$text": T}`, where `T` is
+/// a text as anywhere in the document (a catalog key `{"key": "reports.empty", "args": {…}}`, a value, a string). The
+/// client draws it in the member's language, as any other text, before the binds write their data in. A bare
+/// `{"key": …}` stays data there: the kinds read objects with a `key` of their own (a table's columns, the axes of
+/// `parallel`).
+pub const OPTION_TEXT: &str = "$text";
+
+/// The texts inside options (`{"$text": T}`, at any depth), each with its path under `path`; an object with a
+/// `$text` member that is not such a text gives why.
+pub fn option_texts(
+    options: &serde_json::Map<String, Json>,
+    path: &str,
+) -> Vec<(String, Result<Text, String>)> {
+    fn walk(v: &Json, path: String, out: &mut Vec<(String, Result<Text, String>)>) {
+        match v {
+            Json::Object(m) => {
+                if let Some(inner) = m.get(OPTION_TEXT) {
+                    out.push((path, option_text(m, inner)));
+                    return;
+                }
+                for (k, x) in m {
+                    walk(x, format!("{path}.{k}"), out);
+                }
+            }
+            Json::Array(a) => {
+                for (i, x) in a.iter().enumerate() {
+                    walk(x, format!("{path}[{i}]"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    for (k, v) in options {
+        walk(v, format!("{path}.{k}"), &mut out);
+    }
+    out
+}
+
+fn option_text(m: &serde_json::Map<String, Json>, inner: &Json) -> Result<Text, String> {
+    const SHAPE: &str = "{\"$text\": {\"key\": …, \"args\": {…}}}";
+    if m.len() > 1 {
+        return Err(format!(
+            "an option text is {SHAPE} alone, with no other members"
+        ));
+    }
+    if let Json::Object(o) = inner
+        && o.contains_key("key")
+        && !o.keys().all(|k| k == "key" || k == "args")
+    {
+        return Err(format!(
+            "an option text's key has only args beside it: {SHAPE}"
+        ));
+    }
+    serde_json::from_value::<Text>(inner.clone()).map_err(|_| {
+        format!("{OPTION_TEXT} holds a text: a catalog key {SHAPE}, a value or a string")
+    })
 }
 
 /// The largest `options` of a `viz`, as compact JSON.

@@ -2947,7 +2947,7 @@ fn a_map_is_checked() {
     );
 }
 
-/// The size of a document as JSON and of each text catalog (`E_UI_LIMIT`), at their edges.
+/// The size of a document as JSON and of each text catalog (`E_UI_LIMIT`), at their edges, and the message's numbers.
 #[test]
 fn a_document_and_its_text_catalogs_are_bounded() {
     use crate::ui_check::{MAX_DOCUMENT, MAX_TEXTS};
@@ -2958,8 +2958,10 @@ fn a_document_and_its_text_catalogs_are_bounded() {
         ui["texts"]["en"]["nav.all"] = json!("x".repeat(MAX_TEXTS - "nav.all".len() + extra));
         errors(ui)
     };
-    assert_eq!(catalog(0), vec![]);
-    assert_eq!(catalog(1), limit("ui.texts[en]"));
+    // as large as the document: a catalog at its edge is a document over it, one past it is named too
+    assert_eq!(MAX_TEXTS, MAX_DOCUMENT);
+    assert_eq!(catalog(0), limit("ui"));
+    assert_eq!(catalog(1), [limit("ui"), limit("ui.texts[en]")].concat());
     // the document: locales under the catalog limit that together fill it to the byte
     let locales = ["de", "es", "fr", "it", "nl", "pl", "pt", "ru", "uk"];
     let with = |lens: &[usize]| {
@@ -2973,7 +2975,7 @@ fn a_document_and_its_text_catalogs_are_bounded() {
         let d: Descriptor = serde_json::from_value(shop(ui.clone())).unwrap();
         serde_json::to_string(d.ui.as_ref().unwrap()).unwrap().len()
     };
-    let start = 200_000;
+    let start = 1 << 20;
     let mut lens = vec![start; locales.len()];
     let left = MAX_DOCUMENT - size(&with(&lens));
     for n in lens.iter_mut() {
@@ -2986,6 +2988,17 @@ fn a_document_and_its_text_catalogs_are_bounded() {
     assert_eq!(errors(ui), vec![]);
     lens[0] += 1;
     assert_eq!(errors(with(&lens)), limit("ui"));
+    // the message says both sizes, readable and to the byte
+    let d: Descriptor = serde_json::from_value(shop(with(&lens))).unwrap();
+    let messages: Vec<String> = validate(&d).into_iter().map(|e| e.message).collect();
+    assert_eq!(
+        messages,
+        [format!(
+            "the document is 16.0 MiB ({} bytes), at most 16 MiB ({MAX_DOCUMENT} bytes) (every locale's texts \
+             included)",
+            MAX_DOCUMENT + 1
+        )]
+    );
 }
 
 /// A chat with an assistant (catalog 4): a sidebar of sessions, a state with a phone default, a rich list (agent

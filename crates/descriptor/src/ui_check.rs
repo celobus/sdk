@@ -16,8 +16,30 @@ pub const MAX_SCREENS: usize = 200;
 pub const MAX_QUERIES: usize = 50;
 pub const MAX_FOLLOWED: usize = 8;
 pub const MAX_NODES: usize = 2_000;
-pub const MAX_DOCUMENT: usize = 2 << 20;
-pub const MAX_TEXTS: usize = 256 << 10;
+/// The document as JSON, every locale's texts included: what a browser loads (once per version: it is immutable and
+/// gzipped on the way). A localized plugin's catalogs hold its screens' texts and those its code builds (`ctx.text`),
+/// so a large plugin in several languages reaches a few MiB; 16 MiB leaves it room.
+pub const MAX_DOCUMENT: usize = 16 << 20;
+/// One locale's catalog, keys and templates: as large as the document, so the document's limit is the one that binds;
+/// it names the locale when one catalog alone is too large.
+pub const MAX_TEXTS: usize = 16 << 20;
+
+/// A size as a person reads it and to the byte: `16.2 MiB (16987654 bytes)`, `16 MiB (16777216 bytes)`.
+fn bytes(n: usize) -> String {
+    let (unit, of) = if n >= 1 << 20 {
+        ("MiB", (1 << 20) as f64)
+    } else {
+        ("KiB", 1024.0)
+    };
+    let v = n as f64 / of;
+    let v = if v.fract() == 0.0 {
+        format!("{v}")
+    } else {
+        format!("{v:.1}")
+    };
+    format!("{v} {unit} ({n} bytes)")
+}
+
 /// The shortest poll.
 pub const MIN_POLL: u32 = 15;
 
@@ -630,7 +652,11 @@ impl<'a> Check<'a> {
             self.err(
                 "E_UI_LIMIT",
                 "ui",
-                format!("the document is {} bytes, at most {MAX_DOCUMENT}", s.len()),
+                format!(
+                    "the document is {}, at most {} (every locale's texts included)",
+                    bytes(s.len()),
+                    bytes(MAX_DOCUMENT)
+                ),
             );
         }
         for (loc, m) in &ui.texts {
@@ -639,7 +665,11 @@ impl<'a> Check<'a> {
                 self.err(
                     "E_UI_LIMIT",
                     format!("ui.texts[{loc}]"),
-                    format!("the {loc} catalog is {size} bytes, at most {MAX_TEXTS}"),
+                    format!(
+                        "the {loc} catalog is {}, at most {} (keys and texts)",
+                        bytes(size),
+                        bytes(MAX_TEXTS)
+                    ),
                 );
             }
         }

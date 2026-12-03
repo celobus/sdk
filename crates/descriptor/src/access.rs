@@ -331,43 +331,18 @@ fn entity(d: &Descriptor, e: &Entity, a: &Access) -> Vec<Error> {
         }
         c.scopes(list, &path);
     }
+    // An exported grant is the whole grant, its `via`s and `rows` relations included: a dependent's `via` into it
+    // follows the provider's own chain, and the install of either plugin counts `MAX_VIA_DEPTH` across both.
     for (i, x) in a.export.iter().enumerate() {
-        let path = format!("{}.export[{i}]", c.p);
-        match a.grant(x) {
-            None => c.out.push(
+        if a.grant(x).is_none() {
+            c.out.push(
                 Error::new(
                     "E_ACCESS_EXPORT",
-                    path,
+                    format!("{}.export[{i}]", c.p),
                     format!("{x:?} has no grant to export"),
                 )
                 .help("export read, update, delete or a declared action"),
-            ),
-            Some(g) => {
-                let mut all = vec![];
-                g.walk(&mut all);
-                if all.iter().any(|g| matches!(g, Grant::Via(_))) {
-                    c.out.push(
-                        Error::new(
-                            "E_ACCESS_EXPORT_NOT_ROW_LOCAL",
-                            path.clone(),
-                            format!("the {x} grant of {} uses via: an exported grant reads only the row's own columns, groups and roles", e.name),
-                        ),
-                    );
-                }
-                let rows = all.iter().any(|g| {
-                    matches!(g, Grant::Rel(name)
-                        if a.relation(name).is_some_and(|r| r.kind == RelationKind::Rows))
-                });
-                if rows {
-                    c.out.push(
-                        Error::new(
-                            "E_ACCESS_EXPORT_NOT_ROW_LOCAL",
-                            path,
-                            format!("the {x} grant of {} uses a rows relation: an exported grant reads only the row's own columns, groups and roles, not a junction's rows", e.name),
-                        ),
-                    );
-                }
-            }
+            );
         }
     }
     c.out

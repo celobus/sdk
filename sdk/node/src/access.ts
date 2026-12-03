@@ -314,7 +314,11 @@ export class AccessBuilder {
     return m;
   }
 
-  /** Permissions other plugins may inherit with `via`. */
+  /**
+   * Permissions other plugins may inherit with `via` (`read` also lets them query the entity). They get the whole
+   * grant, its `via`s and relations through rows included, and the provider's links count toward a dependent's limit
+   * of `via` depth.
+   */
   export(perms: string[]): void {
     this.exports.push(...perms);
   }

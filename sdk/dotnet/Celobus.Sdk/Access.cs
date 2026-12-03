@@ -278,7 +278,11 @@ public sealed class Access<T> where T : class
         return new MaskRule(mask);
     }
 
-    /// <summary>Permissions other plugins may inherit with <c>Via</c>.</summary>
+    /// <summary>
+    /// Permissions other plugins may inherit with <c>Via</c> (<c>Read</c> also lets them query the entity). They get the
+    /// whole grant, its <c>Via</c>s and relations through rows included, and the provider's links count toward a
+    /// dependent's limit of <c>Via</c> depth.
+    /// </summary>
     public void Export(params Perm[] perms)
     {
         foreach (var p in perms) _export.Add(p.Name);

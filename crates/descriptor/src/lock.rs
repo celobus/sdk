@@ -816,7 +816,9 @@ fn opened(old: &Descriptor, new: &Descriptor) -> Vec<Change> {
 pub const OPENED: &str = "W_CONTRACT_ENDPOINT_PUBLIC";
 
 /// The permissions an entity exports for `via` are a contract with the plugins that build on them: removing one
-/// is breaking; changing its grant changes what the dependents grant (a warning, named in the plan). An exported
+/// is breaking; changing its grant, or anything the grant reaches within the plugin (the permissions its `via`s and
+/// `holds` name, their scopes, the relations they name: [`reach`]), changes what the dependents grant (a warning,
+/// named in the plan). An exported
 /// `read` is also what dependents read (`ctx.query()`, declared SQL): a field of it removed or retyped is breaking, a
 /// new mask on one of its fields changes what they read (a warning).
 fn exports(old: &Descriptor, new: &Descriptor) -> Vec<Change> {
@@ -895,13 +897,12 @@ fn exports(old: &Descriptor, new: &Descriptor) -> Vec<Change> {
             let path = format!("entities[{}].access.export", o.name);
             match na {
                 Some(na) if na.export.contains(perm) => {
-                    if na.grant(perm) != oa.grant(perm) || na.scopes_of(perm) != oa.scopes_of(perm)
-                    {
+                    if let Some(what) = reach_changed(old, new, &o.name, perm) {
                         out.push(Change::new(
                             "W_CONTRACT_EXPORT_CHANGED",
                             path,
                             format!(
-                                "the exported {perm} grant of {} changed: the plugins that inherit it with via grant what it grants now",
+                                "the exported {perm} grant of {} changed{what}: the plugins that inherit it with via grant what it grants now",
                                 o.name
                             ),
                             false,
@@ -920,6 +921,144 @@ fn exports(old: &Descriptor, new: &Descriptor) -> Vec<Change> {
         }
     }
     out
+}
+
+/// What an exported permission `perm` of `entity` means within its plugin, as labelled parts in the order they are
+/// reached: its grant and scopes; the grant and scopes of every permission it reaches (a `via` into one of the
+/// plugin's own entities, a `holds`), and so on from those; the `admin` option of every entity reached (whether
+/// `workspace.admin` stands in for its roles); the definition of every relation they name (its kind, field and
+/// junction, and the type of the columns it names). A `via` into another plugin stops at the name in the
+/// grant: what that plugin's permission means is its own contract. A missing piece is `null`. Each permission is
+/// visited once, so a chain that goes round ends.
+fn reach(d: &Descriptor, entity: &str, perm: &str) -> Vec<(String, Value)> {
+    use crate::access::Grant;
+    let mut out = vec![];
+    let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut named: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut entities: BTreeSet<String> = BTreeSet::new();
+    let mut queue = std::collections::VecDeque::from([(entity.to_string(), perm.to_string())]);
+    while let Some((en, p)) = queue.pop_front() {
+        if !seen.insert((en.clone(), p.clone())) {
+            continue;
+        }
+        let e = d.entities.iter().find(|x| x.name == en);
+        let a = e.and_then(|e| e.access.as_ref());
+        let g = a.and_then(|a| a.grant(&p));
+        out.push((
+            format!("{en}.{p}"),
+            serde_json::to_value(g).unwrap_or(Value::Null),
+        ));
+        out.push((
+            format!("the scopes of {en}.{p}"),
+            serde_json::to_value(a.map(|a| a.scopes_of(&p)).unwrap_or_default())
+                .unwrap_or(Value::Null),
+        ));
+        if entities.insert(en.clone()) {
+            out.push((
+                format!("the admin bypass of {en}"),
+                a.map_or(Value::Null, |a| Value::Bool(a.admin)),
+            ));
+        }
+        let (Some(e), Some(a), Some(g)) = (e, a, g) else {
+            continue;
+        };
+        let mut all = vec![];
+        g.walk(&mut all);
+        for g in all {
+            let rel = match g {
+                Grant::Rel(rel) => rel,
+                Grant::Via(v) => &v.rel,
+                Grant::Holds(action) => {
+                    queue.push_back((en.clone(), action.clone()));
+                    continue;
+                }
+                _ => continue,
+            };
+            let r = a.relation(rel);
+            if named.insert((en.clone(), rel.clone())) {
+                out.push((
+                    format!("the relation {en}.{rel}"),
+                    relation_meaning(d, e, r),
+                ));
+            }
+            if let Grant::Via(v) = g
+                && let Some(t) = r.and_then(|r| own_target(d, e, r))
+            {
+                queue.push_back((t, v.perm.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// A relation's definition with the type of each column it names: `field` on the entity (on the junction, for a
+/// `rows` relation) and the junction's `target`. `null` when the relation is not declared.
+fn relation_meaning(
+    d: &Descriptor,
+    e: &crate::Entity,
+    r: Option<&crate::access::Relation>,
+) -> Value {
+    let Some(r) = r else { return Value::Null };
+    let column = |of: Option<&crate::Entity>, name: &str| {
+        of.and_then(|x| x.fields.iter().find(|f| f.name == name))
+            .map(|f| serde_json::json!({ "type": f.ty, "repeated": f.repeated }))
+            .unwrap_or(Value::Null)
+    };
+    let (subject, target) = match &r.rows {
+        Some(rows) => {
+            let j = d.entities.iter().find(|x| x.name == rows.entity);
+            (column(j, &r.field), column(j, &rows.target))
+        }
+        None => (column(Some(e), &r.field), Value::Null),
+    };
+    serde_json::json!({
+        "relation": serde_json::to_value(r).unwrap_or(Value::Null),
+        "field": subject,
+        "target": target,
+    })
+}
+
+/// The entity of the plugin's own that a `column` relation of `e` points to (a `via` follows it there).
+fn own_target(d: &Descriptor, e: &crate::Entity, r: &crate::access::Relation) -> Option<String> {
+    if r.kind != crate::access::RelationKind::Column {
+        return None;
+    }
+    let f = e.fields.iter().find(|f| f.name == r.field)?;
+    match FieldType::parse(&f.ty)? {
+        FieldType::Ref { plugin, entity } if plugin == d.id && !f.repeated => Some(entity),
+        _ => None,
+    }
+}
+
+/// How the exported `perm` of `entity` changed from `old` to `new` ([`reach`]), as the tail of the warning's first
+/// clause: `""` when its own grant or scopes changed, `" through employee.oversee, the relation employee.managers"`
+/// when only what it reaches did, `", and through …"` when both did. `None` when it means the same.
+fn reach_changed(old: &Descriptor, new: &Descriptor, entity: &str, perm: &str) -> Option<String> {
+    let (was, now) = (reach(old, entity, perm), reach(new, entity, perm));
+    if was == now {
+        return None;
+    }
+    let before: HashMap<&str, &Value> = was.iter().map(|(l, v)| (l.as_str(), v)).collect();
+    // the parts both reach and that differ; one reached by only one side always follows such a part
+    let differ: Vec<&str> = now
+        .iter()
+        .filter(|(l, v)| before.get(l.as_str()).is_some_and(|w| *w != v))
+        .map(|(l, _)| l.as_str())
+        .collect();
+    // the first two parts are the exported permission's own grant and scopes
+    let own = now
+        .iter()
+        .take(2)
+        .any(|(l, _)| differ.contains(&l.as_str()));
+    let through: Vec<&str> = differ
+        .into_iter()
+        .filter(|l| !now.iter().take(2).any(|(x, _)| x == l))
+        .collect();
+    Some(match (own, through.is_empty()) {
+        (_, true) => String::new(),
+        (false, false) => format!(" through {}", through.join(", ")),
+        (true, false) => format!(", and through {}", through.join(", ")),
+    })
 }
 
 /// The part of the version a release from `old` to `new` moves (semver).
@@ -1558,5 +1697,189 @@ mod tests {
             json!([]),
         );
         assert!(compare(&old, &new).iter().all(|c| !c.breaking));
+    }
+
+    /// `crm`: a contact its owner's overseers read (`contact.read = owner.via(employee.oversee)`), where `oversee =
+    /// me | managers` and `managers` is a `rows` relation over the junction `supervision` (its active rows); a `deal`
+    /// that nothing exported reaches.
+    fn crm() -> Value {
+        json!({ "id": "crm", "entities": [
+          { "name": "contact", "message": "Contact",
+            "fields": [field("id", "uuid"), field("owner_id", "ref:crm.employee")],
+            "access": { "relations": [{ "name": "owner", "kind": "column", "field": "owner_id" }],
+                        "read": { "via": { "rel": "owner", "perm": "oversee" } },
+                        "export": ["read"] } },
+          { "name": "employee", "message": "Employee",
+            "fields": [field("id", "uuid"), field("user_id", "ref:platform.user"),
+                       field("buddy_id", "ref:platform.user")],
+            "access": {
+              "relations": [
+                { "name": "me", "kind": "column", "field": "user_id" },
+                { "name": "buddy", "kind": "column", "field": "buddy_id" },
+                { "name": "managers", "kind": "rows", "field": "manager_id",
+                  "rows": { "entity": "supervision", "target": "employee_id",
+                            "filter": [{ "field": "active", "op": "eq", "value": true }] } }],
+              "read": { "rel": "me" },
+              "update": { "rel": "me" },
+              "permits": [{ "action": "oversee", "grant": { "any": [{ "rel": "me" }, { "rel": "managers" }] } }] } },
+          { "name": "supervision", "message": "Supervision",
+            "fields": [field("id", "uuid"), field("employee_id", "ref:crm.employee"),
+                       field("manager_id", "ref:platform.user"), field("active", "bool")] },
+          { "name": "deal", "message": "Deal",
+            "fields": [field("id", "uuid"), field("owner_id", "ref:platform.user")],
+            "access": { "relations": [{ "name": "owner", "kind": "column", "field": "owner_id" }],
+                        "read": { "rel": "owner" } } }
+        ] })
+    }
+
+    fn crm_changes(f: impl FnOnce(&mut Value)) -> Vec<Change> {
+        let mut v = crm();
+        f(&mut v);
+        compare(&desc(crm()), &desc(v))
+            .into_iter()
+            .filter(|c| c.code == "W_CONTRACT_EXPORT_CHANGED")
+            .collect()
+    }
+
+    #[test]
+    fn an_exported_grant_is_compared_with_what_it_reaches() {
+        // the same deep closure: no warning
+        assert_eq!(crm_changes(|_| {}), []);
+        // the exported grant itself
+        let c = crm_changes(|v| {
+            v["entities"][0]["access"]["read"] =
+                json!({ "via": { "rel": "owner", "perm": "read" } })
+        });
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert_eq!(
+            c[0].message,
+            "the exported read grant of contact changed: the plugins that inherit it with via grant what it grants now"
+        );
+        assert_eq!(c[0].path, "entities[contact].access.export");
+        assert!(!c[0].breaking);
+        // a permit the exported grant reaches with via
+        let c = crm_changes(|v| {
+            v["entities"][1]["access"]["permits"][0]["grant"] = json!({ "rel": "me" })
+        });
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert_eq!(
+            c[0].message,
+            "the exported read grant of contact changed through employee.oversee: the plugins that inherit it with via grant what it grants now"
+        );
+        // the filter of a rows relation the reached permit names
+        let c = crm_changes(|v| {
+            v["entities"][1]["access"]["relations"][2]["rows"]["filter"] = json!([])
+        });
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert!(
+            c[0].message
+                .contains("changed through the relation employee.managers:"),
+            "{c:?}"
+        );
+        // its junction's subject column retyped (a person to a group)
+        let c =
+            crm_changes(|v| v["entities"][2]["fields"][2]["type"] = json!("ref:platform.group"));
+        assert!(
+            c.len() == 1 && c[0].message.contains("the relation employee.managers"),
+            "{c:?}"
+        );
+        // the field of a column relation on the way
+        let c = crm_changes(|v| {
+            v["entities"][1]["access"]["relations"][0]["field"] = json!("buddy_id")
+        });
+        assert!(
+            c.len() == 1 && c[0].message.contains("the relation employee.me"),
+            "{c:?}"
+        );
+        // the scopes of the reached permit
+        let c = crm_changes(|v| {
+            v["scopes"] =
+                json!([{ "name": "hr", "title": "", "description": "", "sensitive": false }]);
+            v["entities"][1]["access"]["scopes"] = json!({ "oversee": ["hr"] });
+        });
+        assert!(
+            c.len() == 1
+                && c[0]
+                    .message
+                    .contains("through the scopes of employee.oversee"),
+            "{c:?}"
+        );
+        // the grant and what it reaches, both
+        let c = crm_changes(|v| {
+            v["entities"][0]["access"]["read"] = json!({ "all": [{ "via": { "rel": "owner", "perm": "oversee" } }, "authenticated"] });
+            v["entities"][1]["access"]["permits"][0]["grant"] = json!({ "rel": "me" });
+        });
+        assert!(
+            c.len() == 1
+                && c[0]
+                    .message
+                    .contains("changed, and through employee.oversee:"),
+            "{c:?}"
+        );
+        // the admin bypass of a reached entity
+        let c = crm_changes(|v| v["entities"][1]["access"]["admin"] = json!(false));
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert_eq!(
+            c[0].message,
+            "the exported read grant of contact changed through the admin bypass of employee: the plugins that inherit it with via grant what it grants now"
+        );
+        // the admin bypass of an entity nothing exported reaches
+        assert_eq!(
+            crm_changes(|v| v["entities"][3]["access"]["admin"] = json!(false)),
+            []
+        );
+        // a permit reached by holds
+        let held = |grant: Value| {
+            move |v: &mut Value| {
+                let a = &mut v["entities"][1]["access"];
+                a["permits"][0]["grant"] = json!({ "holds": "lead" });
+                a["permits"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({ "action": "lead", "grant": grant }));
+            }
+        };
+        let mut was = crm();
+        held(json!({ "rel": "me" }))(&mut was);
+        let mut now = crm();
+        held(json!({ "rel": "managers" }))(&mut now);
+        let c = compare(&desc(was), &desc(now));
+        assert!(
+            c.iter()
+                .any(|c| c.message.contains("through employee.lead:")),
+            "{c:?}"
+        );
+    }
+
+    #[test]
+    fn what_an_exported_grant_does_not_reach_is_not_compared() {
+        // an unrelated entity
+        assert_eq!(
+            crm_changes(|v| v["entities"][3]["access"]["read"] = json!("authenticated")),
+            []
+        );
+        // another grant of the reached entity, a relation nothing reached names, a junction column no relation names
+        assert_eq!(
+            crm_changes(|v| {
+                let a = &mut v["entities"][1]["access"];
+                a["update"] = json!("authenticated");
+                a["relations"][1]["field"] = json!("user_id");
+                v["entities"][2]["fields"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(field("note", "string"));
+            }),
+            []
+        );
+        // a via that goes round ends
+        let mut v = crm();
+        v["entities"][1]["access"]["permits"][0]["grant"] =
+            json!({ "any": [{ "holds": "lead" }, { "rel": "me" }] });
+        v["entities"][1]["access"]["permits"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "action": "lead", "grant": { "holds": "oversee" } }));
+        let d = desc(v);
+        assert_eq!(compare(&d, &d), []);
     }
 }

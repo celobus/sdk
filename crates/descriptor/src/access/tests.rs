@@ -210,10 +210,11 @@ fn guards_masks_and_exports_are_checked() {
         note(v)["masks"][0]["roles"] = json!(["boss"]);
     });
     assert_eq!(c[0].0, "E_ACCESS_ROLE_UNKNOWN");
+    // an exported grant may follow via: dependents get the whole grant
     let c = codes_after(|v| {
         note(v)["export"] = json!(["read"]);
     });
-    assert_eq!(c[0].0, "E_ACCESS_EXPORT_NOT_ROW_LOCAL");
+    assert!(c.is_empty(), "an exported grant with via: {c:?}");
     let c = codes_after(|v| {
         note(v)["export"] = json!(["archive"]);
     });
@@ -539,18 +540,26 @@ fn a_rows_relation_names_a_junction_of_the_plugin_pointing_here_and_a_subject() 
 }
 
 #[test]
-fn a_rows_relation_is_not_followed_by_via_nor_exported() {
+fn a_rows_relation_is_not_followed_by_via_but_is_exported() {
     let c = codes_with_members(|v| {
         v["entities"][0]["access"]["read"] = json!({ "via": { "rel": "member", "perm": "read" } })
     });
     assert_eq!(c[0].0, "E_ACCESS_VIA_TARGET");
-    let c = codes_with_members(|v| v["entities"][0]["access"]["export"] = json!(["update"]));
-    assert_eq!(
-        c[0],
-        (
-            "E_ACCESS_EXPORT_NOT_ROW_LOCAL",
-            "entities[notebook].access.export[0]".into()
-        )
+    // an exported grant may name a rows relation: dependents get the whole grant, the junction's rows included
+    let c =
+        codes_with_members(|v| v["entities"][0]["access"]["export"] = json!(["read", "update"]));
+    assert!(
+        c.is_empty(),
+        "an exported grant with a rows relation: {c:?}"
+    );
+    // and a via into a grant that names one
+    let c = codes_with_members(|v| {
+        v["entities"][0]["access"]["export"] = json!(["read"]);
+        v["entities"][1]["access"]["export"] = json!(["read"]);
+    });
+    assert!(
+        c.is_empty(),
+        "an exported grant with via into a rows relation: {c:?}"
     );
     // the subject column's own name on the target is no relation to a row (the notebook has no user_id)
     let c = codes_with_members(|v| {

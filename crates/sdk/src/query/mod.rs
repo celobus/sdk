@@ -25,8 +25,8 @@
 //! caller does not see their own write in it at once, so a screen that shows what was just saved reads it with
 //! `ctx.query()`. Every analytic answer says when its data is from (`as_of`); it is never waited for and never
 //! refused for being old. A query runs at most 10 s (`analytic_time_limit`) within the copy's memory
-//! (`analytic_memory_limit`); four of the workspace run at once, two of one plugin (`analytic_busy` after a short
-//! wait); `unavailable` while the copy is being made, when its data is older than the workspace's limit (15 minutes
+//! (`analytic_memory_limit`); four or more of the workspace run at once, two or more of one plugin, as the
+//! workspace's memory allows (`analytic_busy` after a short wait); `unavailable` while the copy is being made, when its data is older than the workspace's limit (15 minutes
 //! unless the workspace sets another; never a fallback to `ctx.query()`) or when the workspace has none. It is refused
 //! inside a transaction; `search` is not
 //! available there. Text compares and orders by its bytes there. Decimals compute there with at most 20 digits before

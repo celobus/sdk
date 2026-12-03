@@ -1,6 +1,6 @@
 {
   "name": "@celobus/sdk",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "The Celobus plugin SDK for Node.js (TypeScript): declarations, the descriptor and the plugin session",
   "license": "SEE LICENSE IN LICENSE",
   "author": "Celobus",

@@ -51,8 +51,9 @@ public sealed record QueryAnswer<T>(T Rows, DateTimeOffset? AsOf, ulong? Generat
 /// The analytic copy of the workspace's entities (<c>ctx.Analytics()</c>): <c>Query&lt;T&gt;()</c> is
 /// <c>ctx.Query&lt;T&gt;()</c> read there, for reports and figures over many rows. Its answer may be slightly behind
 /// (usually under a second, never promised) and says when its data is from. A query runs at most 10 s (422
-/// <c>analytic_time_limit</c>) within the copy's memory (422 <c>analytic_memory_limit</c>); four of the workspace run
-/// at once, two of the plugin (503 <c>analytic_busy</c> after a short wait); 503 <c>unavailable</c> while the copy is
+/// <c>analytic_time_limit</c>) within the copy's memory (422 <c>analytic_memory_limit</c>); four or more of the
+/// workspace run at once, two or more of the plugin, as the workspace's memory allows (503 <c>analytic_busy</c> after
+/// a short wait); 503 <c>unavailable</c> while the copy is
 /// being made, when its data is older than the workspace's limit (15 minutes unless the workspace sets another) or when
 /// the workspace has none. Refused inside a transaction (400 <c>invalid</c>); <c>Query.Search</c> is
 /// not available there. Text compares and orders by its bytes there. Decimals compute there with at most 20 digits

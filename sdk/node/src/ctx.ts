@@ -1435,8 +1435,8 @@ export class Ctx {
    * for reports and figures over many rows. Its answer may be slightly behind (usually under a second, never
    * promised) and says when its data is from (`allAsOf()`, `countAsOf()`, `asOf` on a page); a screen that must show
    * what was just saved reads with `ctx.query()`. A query runs at most 10 s (422 `analytic_time_limit`) within the
-   * copy's memory (422 `analytic_memory_limit`); four of the workspace run at once, two of the plugin (503
-   * `analytic_busy` after a short wait); 503 `unavailable` while the copy is being made, when its data is older than
+   * copy's memory (422 `analytic_memory_limit`); four or more of the workspace run at once, two or more of the
+   * plugin, as the workspace's memory allows (503 `analytic_busy` after a short wait); 503 `unavailable` while the copy is being made, when its data is older than
    * the workspace's limit (15 minutes unless the workspace sets another; never a fallback to `ctx.query()`) or when the
    * workspace has none. Refused inside a transaction (400 `invalid`).
    */

@@ -41,7 +41,7 @@ test("declared texts go into the English catalog: a texts-only document without 
   assert.deepEqual(errors, []);
   assert.deepEqual(only.texts, { en: { "a.b": "A {n}", "a.c": "C" } });
   assert.equal(typeof only.catalog, "number");
-  const { ui: next, errors: none } = mergeDeclared({ catalog: 4, texts: { en: { "nav.all": "All" } } },
+  const { ui: next, errors: none } = mergeDeclared({ catalog: 5, texts: { en: { "nav.all": "All" } } },
     [{ key: "a.b", en: "B" }, { key: "a.b", en: "B" }, { key: "nav.all", en: "All" }]);
   assert.deepEqual(none, []);
   assert.deepEqual(next.texts.en, { "nav.all": "All", "a.b": "B" });
@@ -50,7 +50,7 @@ test("declared texts go into the English catalog: a texts-only document without 
 test("a key with two English texts is E_I18N_DUPLICATE", () => {
   const twice = mergeDeclared(undefined, [{ key: "a.b", en: "B" }, { key: "a.b", en: "Bee" }]).errors;
   assert.deepEqual(twice.map((e) => [e.code, e.path]), [["E_I18N_DUPLICATE", "texts[a.b]"]]);
-  const screen = mergeDeclared({ catalog: 4, texts: { en: { "nav.all": "All" } } }, [{ key: "nav.all", en: "Everything" }]).errors;
+  const screen = mergeDeclared({ catalog: 5, texts: { en: { "nav.all": "All" } } }, [{ key: "nav.all", en: "Everything" }]).errors;
   assert.deepEqual(screen.map((e) => e.code), ["E_I18N_DUPLICATE"]);
   assert.match(screen[0].message, /a screen gives it "All"/);
 });

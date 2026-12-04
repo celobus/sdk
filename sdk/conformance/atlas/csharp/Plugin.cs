@@ -7,8 +7,12 @@
 // `propose`: a new session starts it for the person who writes, a message to an open one is forwarded in its writer's
 // request, and the head shows whose rights the run acts with (the speaker's). Offers whose update and win need
 // `propose` and whose commission reads only with `sensitive`, which the assistant does not hold; an endpoint that
-// writes to the dependency `crm`, which refuses the assistant's runs (`crm:write` is not among its scopes). Its
-// `--describe` must equal ../descriptor.json.
+// writes to the dependency `crm`, which refuses the assistant's runs (`crm:write` is not among its scopes). A listings
+// screen of catalog revision 5: a board with columns and lanes from queries (every column part, a rule reading the
+// target column, totals, per-column pages, a card with a cover, open, move, add and a menu), a board with listed
+// columns and fixed lanes (a tone, a collapsed column, a warning and a blocking limit, a column without add and with
+// its own rule), a record header with a cover, a gallery with every slot, and covers on a table, its compact row, a
+// list and a map's popup. Its `--describe` must equal ../descriptor.json.
 using System.Text.Json.Nodes;
 using Celobus.Sdk;
 using Celobus.Sdk.Ui;
@@ -68,6 +72,48 @@ public sealed partial record Offer(Id<Offer> Id, Id<Platform.User> OwnerId, stri
 [Message] public sealed record Posted(bool Ok);
 [Message] public sealed record SessionsParams(string? Id);
 
+// Where a listing is (catalog 5): the columns of the listings board.
+[Message] public enum ListingStage { Lead, Listed, Offer, Sold }
+
+// A listing on the board: its stage and agent (the board's columns and lanes), a price, labels, a cover.
+[Message] public sealed record Listing(string Id, string Title, string Line, ListingStage Stage, string Agent, string OwnerId,
+    decimal Price, string Currency, IReadOnlyList<string> Labels, bool Signed, File? Cover, double Lat, double Lon);
+[Message] public sealed record ListingsRequest(ListingStage Stage, string PageToken, int PageSize);
+[Message] public sealed record ListingsResponse(IReadOnlyList<Listing> Listings, string NextPageToken);
+
+// A stage as the plugin's members define it: the board's columns from a query.
+[Message] public sealed record StageRow(ListingStage Id, string Name, string Tone, int Position, bool Folded, int Wip,
+    string WipMode, bool Open, bool NeedsSigned);
+[Message] public sealed record StagesResponse(IReadOnlyList<StageRow> Stages);
+
+// An agent of the office: the board's lanes from a query.
+[Message] public sealed record AgentRow(string Id, string Name);
+[Message] public sealed record AgentsResponse(IReadOnlyList<AgentRow> Agents);
+
+// A column's numbers: how many listings and their sum.
+[Message] public sealed record StageTotal(ListingStage Stage, long Count, decimal Price);
+[Message] public sealed record TotalsResponse(IReadOnlyList<StageTotal> Totals);
+
+[Message] public sealed record MoveListingRequest(string Id, ListingStage Stage, string Agent, string Before, int Index);
+[Message] public sealed record NewListingRequest(ListingStage Stage, string Agent);
+[Message] public sealed record ListingStagesRequest;
+[Message] public sealed record ListingAgentsRequest;
+[Message] public sealed record ListingTotalsRequest;
+[Message] public sealed record ListingRequest(string Id);
+[Message] public sealed record PhotosRequest(string Id);
+[Message] public sealed record ArchiveListingRequest(string Id);
+[Message] public sealed record SetCoverRequest(string Id);
+[Message] public sealed record DeletePhotoRequest(string Id);
+[Message] public sealed record ListingView(string Title, File? Cover);
+
+// A listing's photo: its file, caption and whether it is the cover.
+[Message] public sealed record Photo(string Id, File File, string Caption, bool IsCover);
+[Message] public sealed record PhotosResponse(IReadOnlyList<Photo> Photos);
+[Message] public sealed record AddPhotosRequest(string Listing, IReadOnlyList<File> Files);
+[Message] public sealed record MovePhotoRequest(string Id, string After, int Index);
+[Message] public sealed record Done(bool Ok);
+[Message] public sealed record ListingsParams(string? Listing);
+
 [Message] public sealed record AtlasParams(string? Quarter, int? Window, string? Then, string? Area, string? District, int? Upto);
 
 public sealed class Quarters : Endpoint<QuartersRequest, QuartersResponse>
@@ -92,6 +138,85 @@ public sealed class Sessions : Endpoint<SessionsRequest, SessionsResponse>
 {
     public override void Configure(EndpointOptions e) => e.Describe("The caller's sessions, newest first.").Ui().ReadOnly();
     public override Task<SessionsResponse> Handle(Ctx ctx, SessionsRequest req) => Task.FromResult(new SessionsResponse([], ""));
+}
+
+public sealed class Listings : Endpoint<ListingsRequest, ListingsResponse>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("The listings of a stage.").Ui().ReadOnly();
+    public override Task<ListingsResponse> Handle(Ctx ctx, ListingsRequest req) => Task.FromResult(new ListingsResponse([], ""));
+}
+
+public sealed class ListingStages : Endpoint<ListingStagesRequest, StagesResponse>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("The stages of the listings board.").Ui().ReadOnly();
+    public override Task<StagesResponse> Handle(Ctx ctx, ListingStagesRequest req) => Task.FromResult(new StagesResponse([]));
+}
+
+public sealed class ListingAgents : Endpoint<ListingAgentsRequest, AgentsResponse>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("The agents of the office.").Ui().ReadOnly();
+    public override Task<AgentsResponse> Handle(Ctx ctx, ListingAgentsRequest req) => Task.FromResult(new AgentsResponse([]));
+}
+
+public sealed class ListingTotals : Endpoint<ListingTotalsRequest, TotalsResponse>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("How many listings each stage holds and their sum.").Ui().ReadOnly();
+    public override Task<TotalsResponse> Handle(Ctx ctx, ListingTotalsRequest req) => Task.FromResult(new TotalsResponse([]));
+}
+
+public sealed class ListingHead : Endpoint<ListingRequest, ListingView>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("A listing's head.").Ui().ReadOnly();
+    public override Task<ListingView> Handle(Ctx ctx, ListingRequest req) => Task.FromResult(new ListingView("", null));
+}
+
+public sealed class Photos : Endpoint<PhotosRequest, PhotosResponse>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("A listing's photos, the cover first.").Ui().ReadOnly();
+    public override Task<PhotosResponse> Handle(Ctx ctx, PhotosRequest req) => Task.FromResult(new PhotosResponse([]));
+}
+
+public sealed class MoveListing : Endpoint<MoveListingRequest, Done>
+{
+    public override void Configure(EndpointOptions e) =>
+        e.Describe("Moves a listing to a stage and an agent.").Ui().Idempotency(IdempotencyMode.Optional);
+    public override Task<Done> Handle(Ctx ctx, MoveListingRequest req) => Task.FromResult(new Done(true));
+}
+
+public sealed class NewListing : Endpoint<NewListingRequest, Done>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("Adds a listing to a stage.").Ui().Idempotency(IdempotencyMode.Optional);
+    public override Task<Done> Handle(Ctx ctx, NewListingRequest req) => Task.FromResult(new Done(true));
+}
+
+public sealed class ArchiveListing : Endpoint<ArchiveListingRequest, Done>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("Archives a listing.").Ui().Idempotency(IdempotencyMode.Optional);
+    public override Task<Done> Handle(Ctx ctx, ArchiveListingRequest req) => Task.FromResult(new Done(true));
+}
+
+public sealed class AddPhotos : Endpoint<AddPhotosRequest, Done>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("Adds uploaded photos to a listing.").Ui().Idempotency(IdempotencyMode.Optional);
+    public override Task<Done> Handle(Ctx ctx, AddPhotosRequest req) => Task.FromResult(new Done(true));
+}
+
+public sealed class MovePhoto : Endpoint<MovePhotoRequest, Done>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("Moves a photo after another.").Ui().Idempotency(IdempotencyMode.Optional);
+    public override Task<Done> Handle(Ctx ctx, MovePhotoRequest req) => Task.FromResult(new Done(true));
+}
+
+public sealed class SetCover : Endpoint<SetCoverRequest, Done>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("Makes a photo the listing's cover.").Ui().Idempotency(IdempotencyMode.Optional);
+    public override Task<Done> Handle(Ctx ctx, SetCoverRequest req) => Task.FromResult(new Done(true));
+}
+
+public sealed class DeletePhoto : Endpoint<DeletePhotoRequest, Done>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("Deletes a photo.").Ui().Idempotency(IdempotencyMode.Optional);
+    public override Task<Done> Handle(Ctx ctx, DeletePhotoRequest req) => Task.FromResult(new Done(true));
 }
 
 // The assistant of the sessions: it acts in delegated mode, for the person who wrote the turn it answers.
@@ -152,6 +277,7 @@ public static class AtlasPlugin
 {
     public static readonly ScreenKey<AtlasParams> Key = new("atlas");
     public static readonly ScreenKey<SessionsParams> SessionsKey = new("sessions");
+    public static readonly ScreenKey<ListingsParams> ListingsKey = new("listings");
 
     public static Plugin Define() => Plugin.Create("atlas")
         .Title("Atlas")
@@ -173,7 +299,20 @@ public static class AtlasPlugin
         .Endpoint<SessionHead>()
         .Endpoint<Post>()
         .Endpoint<Forward>()
-        .Ui(new PluginUi().Screen(AtlasScreen()).Screen(SessionsScreen()));
+        .Endpoint<Listings>()
+        .Endpoint<ListingStages>()
+        .Endpoint<ListingAgents>()
+        .Endpoint<ListingTotals>()
+        .Endpoint<ListingHead>()
+        .Endpoint<Photos>()
+        .Endpoint<MoveListing>()
+        .Endpoint<NewListing>()
+        .Endpoint<ArchiveListing>()
+        .Endpoint<AddPhotos>()
+        .Endpoint<MovePhoto>()
+        .Endpoint<SetCover>()
+        .Endpoint<DeletePhoto>()
+        .Ui(new PluginUi().Screen(AtlasScreen()).Screen(SessionsScreen()).Screen(ListingsScreen()));
 
     /// <summary>The owner and managers read and create offers; changing one, and marking it won (managers only), also
     /// needs <c>propose</c>; the commission reads for managers holding <c>sensitive</c>.</summary>
@@ -324,5 +463,121 @@ public static class AtlasPlugin
                     .Option("labels", new JsonObject { ["new"] = "Opened", ["still"] = "Open", ["gone"] = "Closed" }))
                 .Time(Time.Flow(periods, x => x.Key, x => x.Label).At(quarter).Compare(then).CompareBy(TimeCompare.Previous)
                     .Control(TimeControl.Ruler).Grain(TimeGrain.Year)));
+    });
+
+    // Listings (catalog 5): a board whose columns and lanes come from queries, a board of listed columns and fixed
+    // lanes, the open listing's head and photos, and covers on a table, a list and a map.
+    private static Screen ListingsScreen() => Screen.Build(ListingsKey, s =>
+    {
+        var openId = s.Param(p => p.Listing);
+        s.Title("Listings");
+        var rows = s.Query("listings", Query.Call(Listings.Ref).Rows(r => r.Listings).Paged());
+        var stages = s.Query("stages", Query.Call(ListingStages.Ref).Rows(r => r.Stages));
+        var agents = s.Query("agents", Query.Call(ListingAgents.Ref).Rows(r => r.Agents));
+        var totals = s.Query("totals", Query.Call(ListingTotals.Ref).Rows(r => r.Totals));
+        var record = s.Query("listing", Query.Call(ListingHead.Ref).Arg(r => r.Id, openId.OrEmpty()));
+        var shots = s.Query("photos", Query.Call(Photos.Ref).Arg(r => r.Id, openId.OrEmpty()).Rows(r => r.Photos));
+        var open = s.RowAction("open_listing", rows, (a, r) => a.SetParam(openId, r.Get<string?>(l => l.Id)));
+        var moves = s.RowAction("move_listing", rows, (a, r) => a
+            .Call(MoveListing.Ref, c => c
+                .Arg(x => x.Id, r.Get(l => l.Id))
+                .Arg(x => x.Stage, Moved.Column<ListingStage>())
+                .Arg(x => x.Agent, Moved.Lane<string>())
+                .Arg(x => x.Before, Moved.Before<string>())
+                .Arg(x => x.Index, Moved.Index()))
+            .OnError(e => e.ToastError()));
+        var movesStage = s.RowAction("move_stage", rows, (a, r) => a
+            .Call(MoveListing.Ref, c => c.Arg(x => x.Id, r.Get(l => l.Id)).Arg(x => x.Stage, Moved.Column<ListingStage>())));
+        var add = s.Action("new_listing", a => a
+            .Call(NewListing.Ref, c => c.Arg(x => x.Stage, Moved.Column<ListingStage>()).Arg(x => x.Agent, Moved.Lane<string>())));
+        var archive = s.RowAction("archive_listing", rows, (a, r) => a
+            .Call(ArchiveListing.Ref, c => c.Arg(x => x.Id, r.Get(l => l.Id))));
+        var upload = s.Action("add_photos", a => a.Call(AddPhotos.Ref, c => c.Arg(x => x.Listing, openId.OrEmpty())));
+        var reorder = s.RowAction("move_photo", shots, (a, r) => a
+            .Call(MovePhoto.Ref, c => c
+                .Arg(x => x.Id, r.Get(p => p.Id))
+                .Arg(x => x.After, Moved.After<string>())
+                .Arg(x => x.Index, Moved.Index())));
+        var cover = s.RowAction("set_cover", shots, (a, r) => a.Call(SetCover.Ref, c => c.Arg(x => x.Id, r.Get(p => p.Id))));
+        var delete = s.RowAction("delete_photo", shots, (a, r) => a
+            .Confirm(Confirm.Danger("Delete this photo?"))
+            .Call(DeletePhoto.Ref, c => c.Arg(x => x.Id, r.Get(p => p.Id))));
+        return Ui.Stack(
+            Ui.Kanban(rows, l => l.Id)
+                .ColumnsFrom(l => l.Stage, Ui.ColumnsFrom(stages, x => x.Id, x => x.Name)
+                    .Tone(x => x.Tone)
+                    .Order(x => x.Position)
+                    .Collapsed(x => x.Folded)
+                    .Limit(x => x.Wip)
+                    .LimitMode(x => x.WipMode)
+                    .Add(x => x.Open))
+                .LanesFrom(l => l.Agent, Ui.LanesFrom(agents, x => x.Id, x => x.Name))
+                .Accepts(r => (!Ui.ColumnField((StageRow x) => x.NeedsSigned).Eq(Ui.Lit(true))).Or(r.Get(l => l.Signed).Eq(Ui.Lit(true))),
+                    "Needs a signed agreement.")
+                .Totals(totals, t => t.Stage, t => t.Count)
+                .TotalsMoneyIn((StageTotal t) => t.Price, "USD")
+                .PageBy((ListingsRequest r) => r.Stage, 20)
+                .Card(c => c
+                    .Title(l => l.Title)
+                    .Subtitle(l => l.Line)
+                    .Money(l => l.Price, l => l.Currency)
+                    .Badge(l => l.Labels)
+                    .Member(l => l.OwnerId)
+                    .Cover(l => l.Cover)
+                    .CoverIcon("building-2"))
+                .Open(open)
+                .Moves(moves)
+                .Add(add)
+                .Menu(_ => [Ui.MenuItem("Archive listing", archive).Danger()])
+                .Empty("No listings here"),
+            Ui.Kanban(rows, l => l.Id)
+                .Columns(l => l.Stage,
+                    Ui.Column(ListingStage.Lead, "Lead").Collapsed(),
+                    Ui.Column(ListingStage.Listed, "Listed").Limit(8),
+                    Ui.Column(ListingStage.Offer, "Under offer").Tone(Tone.Attention).Limit(3, LimitMode.Block),
+                    Ui.Column(ListingStage.Sold, "Sold").Tone(Tone.Ok).NoAdd()
+                        .Accepts((Row<Listing> r) => r.Get(l => l.Stage).Eq(ListingStage.Offer), "Sold only from Under offer."))
+                .Lanes(l => l.Agent, Ui.Lane("ana", "Ana"), Ui.Lane("bo", "Bo").Collapsed())
+                .FixedLanes()
+                .Card(c => c.Title(l => l.Title).Cover(l => l.Cover).CoverInitials())
+                .Moves(movesStage),
+            Ui.Stack(
+                    Ui.RecordHeader(record.Field(v => v.Title))
+                        .Cover(record.Field(v => v.Cover))
+                        .CoverIcon("building-2"),
+                    Ui.Gallery(shots, p => p.Id, p => p.File)
+                        .Caption(p => p.Caption)
+                        .Cover(p => p.IsCover)
+                        .CoverAction(cover)
+                        .CoverLabel("Set as cover")
+                        .Upload(upload, (AddPhotosRequest r) => r.Files)
+                        .UploadLabel("Add photos")
+                        .Reorder(reorder)
+                        .Actions(_ => [Ui.MenuItem("Delete", delete).Icon("trash-2").Danger()])
+                        .Empty("No photos yet")
+                        .Help("The cover shows on the board, in lists and on the map."))
+                .Visible(!openId.Empty()),
+            Ui.Table(rows)
+                .Col(l => l.Title, "Listing")
+                .WithCover(l => l.Cover)
+                .CoverInitials()
+                .Money(l => l.Price, "Price", l => l.Currency)
+                .Open(open)
+                .Compact(r => r.View(r.Get(l => l.Title)).Cover(l => l.Cover).CoverIcon("building-2")),
+            Ui.List(rows, l => l.Title)
+                .Subtitle(l => l.Line)
+                .Cover(l => l.Cover)
+                .CoverIcon("building-2")
+                .Open(open),
+            Viz.Geo.Map().Title("Listings").Connection("maps")
+                .Layer(MapLayer.Points(rows)
+                    .Lat(l => l.Lat)
+                    .Lon(l => l.Lon)
+                    .Id(l => l.Id)
+                    .Cover(l => l.Cover)
+                    .Popup(l => l.Title)
+                    .PopupSubtitle(l => l.Line)
+                    .PopupOpen(open)
+                    .PopupCoverIcon("building-2")));
     });
 }

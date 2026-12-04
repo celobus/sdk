@@ -1146,6 +1146,10 @@ message File {
 // short-lived URL to read the bytes, valid until `url_expires_at_ms` (unix milliseconds, at most 30 minutes ahead;
 // a string in JSON, as `size`). A plugin never gets one: the platform turns the plugin's File values into FileView
 // on the way to the client.
+//
+// An image (JPEG, PNG, WebP, GIF) also gets previews the platform makes after its upload: `thumb_url` (320 px on the
+// long side) and `preview_url` (1280 px), WebP, upright, without metadata, valid as long as `url`. Both are absent
+// for any other file, an image too large for previews, and while they are being made.
 message FileView {
   string id = 1;
   string name = 2;
@@ -1153,6 +1157,8 @@ message FileView {
   uint64 size = 4;
   string url = 5;
   int64 url_expires_at_ms = 6;
+  string thumb_url = 7;
+  string preview_url = 8;
 }
 
 // Starts writing a new file of the plugin (`ctx.files().create(name, type)`): its first page of part URLs. Inside a

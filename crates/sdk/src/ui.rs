@@ -37,6 +37,8 @@ use crate::message::{FieldValue, Message, Registry};
 
 mod app;
 pub use app::*;
+mod board;
+pub use board::*;
 
 // ---------------------------------------------------------------------------------------------- fields and values
 
@@ -1987,6 +1989,8 @@ impl<R> TableB<R> {
             format,
             align: None,
             sort: None,
+            cover: None,
+            cover_fallback: None,
         });
         self
     }
@@ -2176,6 +2180,8 @@ pub fn list<Resp, R, T>(q: &Q<Resp, R>, title: Field<R, T>) -> ListB<R> {
             select: None,
             section: None,
             search_state: None,
+            cover: None,
+            cover_fallback: None,
         },
         _r: PhantomData,
     }
@@ -2798,6 +2804,7 @@ impl MapLayer {
                 title: None,
                 options: serde_json::Map::new(),
                 select: None,
+                popup: None,
             },
             _r: PhantomData,
         }
@@ -2857,6 +2864,7 @@ impl MapLayer {
                 title: None,
                 options: serde_json::Map::new(),
                 select: None,
+                popup: None,
             },
             _r: PhantomData,
         }
@@ -4422,6 +4430,8 @@ pub fn row_view<R>(title: impl Into<Txt>) -> RowViewB<R> {
             avatar: None,
             icon: None,
             status: None,
+            cover: None,
+            cover_fallback: None,
         },
         PhantomData,
     )
@@ -4796,6 +4806,8 @@ pub fn record_header(title: impl Into<Txt>) -> RecordHeaderB {
         menu: None,
         expand: None,
         close: None,
+        cover: None,
+        cover_fallback: None,
     })
 }
 

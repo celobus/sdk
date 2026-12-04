@@ -431,6 +431,10 @@ struct Ctx {
     picks: Vec<String>,
     result: Option<String>,
     error: bool,
+    /// The drop values available here (catalog 5), each with its type when known.
+    moves: Vec<(MoveField, Option<String>)>,
+    /// The target column's row message, in a board's rules of columns from a query (catalog 5).
+    column: Option<String>,
 }
 
 /// The form context of an agent run's message box (its only value is `{form: text}`).
@@ -1362,6 +1366,24 @@ impl<'a> Check<'a> {
                 .cloned()
                 .unwrap_or_else(|| vec![Ctx::default()]);
             let ctx = merge(&ctxs);
+            // a drop value is read only where every use gives it (a board's move, not also a button)
+            let reads_move = a.steps.iter().chain(&a.on_error).any(|s| match s {
+                Step::Call(c) => c.args.iter().any(|x| matches!(x.value, Value::Move(_))),
+                _ => false,
+            });
+            if reads_move && !ctx.moves.is_empty() && ctxs.iter().any(|c| c.moves.is_empty()) {
+                self.errors.push(
+                    Error::new(
+                        "E_UI_MOVE_CONTEXT",
+                        &ap,
+                        format!(
+                            "{} reads where a card was dropped, and is also run where nothing was",
+                            a.name
+                        ),
+                    )
+                    .help("declare a separate action for the button or menu item"),
+                );
+            }
             let mut c = ctx.clone();
             for (i, s) in a.steps.iter().enumerate() {
                 self.step(s, &format!("{ap}.steps[{i}]"), sc, &mut c, screens);
@@ -1794,13 +1816,22 @@ impl<'a> Check<'a> {
                     for tw in &t.row_tone {
                         self.cond(&tw.when, &format!("{p}.row_tone"), sc, &rc);
                     }
-                    for c in &t.columns {
+                    for (i, c) in t.columns.iter().enumerate() {
                         for f in [c.subtitle.as_ref(), c.avatar.as_ref()]
                             .into_iter()
                             .flatten()
                         {
                             self.row_field(&msg, f, &format!("{p}.columns[{}]", c.field));
                         }
+                        let cp = format!("{p}.columns[{}]", c.field);
+                        if i > 0 && (c.cover.is_some() || c.cover_fallback.is_some()) {
+                            self.err(
+                                "E_UI_SHAPE",
+                                format!("{cp}.cover"),
+                                "a table's cover stands before its first column's value",
+                            );
+                        }
+                        self.cover(&msg, c.cover.as_deref(), c.cover_fallback.as_ref(), &cp);
                     }
                     if let Some(v) = &t.compact {
                         self.row_view(v, &msg, &format!("{p}.compact"), sc, &rc);
@@ -1881,6 +1912,7 @@ impl<'a> Check<'a> {
                     if let Some(f) = &l.online {
                         self.row_field(&msg, f, &format!("{p}.online"));
                     }
+                    self.cover(&msg, l.cover.as_deref(), l.cover_fallback.as_ref(), &p);
                     if let Some(t) = &l.tile {
                         self.row_field(&msg, &t.icon, &format!("{p}.tile.icon"));
                         if let Some(e) = &t.engine {
@@ -1945,6 +1977,8 @@ impl<'a> Check<'a> {
             },
             Kind::Strip(x) => self.strip(x, &p, sc, ctx),
             Kind::Composer(x) => self.composer(x, &p, sc, ctx),
+            Kind::Kanban(x) => self.kanban(x, &p, sc, ctx),
+            Kind::Gallery(x) => self.gallery(x, &p, sc, ctx),
             Kind::Chart(c) => {
                 if let Some(msg) = self.rows_message(&c.query, sc, &p) {
                     self.row_field(&msg, &c.x, &format!("{p}.x"));
@@ -2382,6 +2416,21 @@ impl<'a> Check<'a> {
                         self.menu_item(it, &format!("{p}.menu.items[{i}]"), sc, ctx);
                     }
                 }
+                if let Some(v) = &h.cover
+                    && let Some(ty) = self.value(v, &format!("{p}.cover"), sc, ctx)
+                    && ty != crate::FILE_TYPE
+                {
+                    self.err(
+                        "E_UI_ARG_TYPE",
+                        format!("{p}.cover"),
+                        format!("a cover is a single file, not {ty}"),
+                    );
+                }
+                self.cover_fallback(
+                    h.cover.is_some(),
+                    h.cover_fallback.as_ref(),
+                    &format!("{p}.cover_fallback"),
+                );
             }
             Kind::AgentRun(r) => {
                 let data = |f: &str| Value::Data {
@@ -2746,8 +2795,635 @@ impl<'a> Check<'a> {
             self.target(t, &format!("{p}.open"), sc, ctx, screens, false);
         }
         self.viz_map(v, p, sc);
+        self.map_popups(v, p, sc, ctx);
         if let Some(t) = &v.time {
             self.viz_time(v, t, &format!("{p}.time"), sc);
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------ catalog 5
+
+    /// A cover in a row template: a single `File` row field, and its fallback.
+    fn cover(&mut self, msg: &str, f: Option<&str>, fb: Option<&CoverFallback>, p: &str) {
+        if let Some(f) = f
+            && let Some(field) = self.row_field(msg, f, &format!("{p}.cover"))
+            && (!field.is_file() || field.repeated)
+        {
+            self.err(
+                "E_UI_ARG_TYPE",
+                format!("{p}.cover"),
+                format!(
+                    "{msg}.{f} is {}{}; a cover is a single file",
+                    if field.repeated { "a list of " } else { "" },
+                    field.ty
+                ),
+            );
+        }
+        self.cover_fallback(f.is_some(), fb, &format!("{p}.cover_fallback"));
+    }
+
+    /// A cover's fallback: an icon or the title's initials, exactly one, beside a cover.
+    fn cover_fallback(&mut self, cover: bool, fb: Option<&CoverFallback>, p: &str) {
+        let Some(fb) = fb else { return };
+        if !cover {
+            self.err("E_UI_SHAPE", p, "a cover's fallback stands beside a cover");
+        }
+        if fb.icon.is_some() == fb.initials {
+            self.err(
+                "E_UI_SHAPE",
+                p,
+                "a cover's fallback is an icon or the title's initials: one of the two",
+            );
+        }
+    }
+
+    /// The popups of a map's `points` layers: row fields of the layer's query, an action with `{row}`.
+    fn map_popups(&mut self, v: &Viz, p: &str, sc: &Scope<'a>, ctx: &Ctx) {
+        for (i, l) in v.layers.iter().enumerate() {
+            let Some(pop) = &l.popup else { continue };
+            let pp = format!("{p}.layers[{i}].popup");
+            if l.kind != MapLayerKind::Points {
+                self.err(
+                    "E_UI_SHAPE",
+                    &pp,
+                    format!("a popup belongs to a points layer, not {}", l.kind.name()),
+                );
+                continue;
+            }
+            self.cover_fallback(
+                l.fields.contains_key("cover"),
+                pop.cover_fallback.as_ref(),
+                &format!("{pp}.cover_fallback"),
+            );
+            let Some(q) = &l.query else { continue };
+            if !sc.queries.contains_key(q.as_str()) {
+                continue; // reported by the layer
+            }
+            let Some(msg) = self.rows_message(q, sc, &pp) else {
+                continue;
+            };
+            self.row_field(&msg, &pop.title, &format!("{pp}.title"));
+            if let Some(f) = &pop.subtitle {
+                self.row_field(&msg, f, &format!("{pp}.subtitle"));
+            }
+            if let Some(a) = &pop.open {
+                let rc = self.row_ctx(q, msg.clone(), sc, ctx);
+                self.use_action(a, &format!("{pp}.open"), sc, &rc);
+            }
+        }
+    }
+
+    /// Whether an action's calls pass this drop value in an argument.
+    fn reads_move(&self, action: &str, m: MoveField, sc: &Scope<'a>) -> bool {
+        sc.actions.get(action).is_some_and(|a| {
+            a.steps.iter().any(|s| match s {
+                Step::Call(c) => c.args.iter().any(|x| x.value == Value::Move(m)),
+                _ => false,
+            })
+        })
+    }
+
+    /// A board: its query and key, its columns and lanes, its rules, totals, paging, card and actions.
+    fn kanban(&mut self, k: &'a Kanban, p: &str, sc: &Scope<'a>, ctx: &Ctx) {
+        let msg = self.rows_message(&k.query, sc, p);
+        let mut key_ty = None;
+        if let Some(m) = &msg {
+            key_ty = self
+                .row_field(m, &k.key, &format!("{p}.key"))
+                .map(|f| f.ty.clone());
+        }
+        let (col_ty, col_from) = self.groups(
+            &k.columns,
+            msg.as_deref(),
+            &format!("{p}.columns"),
+            true,
+            sc,
+            ctx,
+        );
+        if k.columns.fixed {
+            self.err(
+                "E_UI_SHAPE",
+                format!("{p}.columns.fixed"),
+                "fixed belongs to lanes: cards that never change lane",
+            );
+        }
+        let lane_ty = k.lanes.as_ref().and_then(|l| {
+            self.groups(l, msg.as_deref(), &format!("{p}.lanes"), false, sc, ctx)
+                .0
+        });
+        let mut targets = vec![(MoveField::Column, col_ty.clone())];
+        if k.lanes.is_some() {
+            targets.push((MoveField::Lane, lane_ty.clone()));
+        }
+        let card = match &msg {
+            Some(m) => self.row_ctx(&k.query, m.clone(), sc, ctx),
+            None => ctx.clone(),
+        };
+        // the board's rules: the card, the target and (columns from a query) the target column's row
+        let rules = Ctx {
+            moves: targets.clone(),
+            column: col_from,
+            ..card.clone()
+        };
+        self.rules(&k.accepts, &format!("{p}.accepts"), sc, &rules);
+        // the column's own rules (no column row: a listed column is its own)
+        let col_rules = Ctx {
+            moves: targets.clone(),
+            column: None,
+            ..card.clone()
+        };
+        for (i, g) in k.columns.list.iter().enumerate() {
+            self.rules(
+                &g.accepts,
+                &format!("{p}.columns.list[{i}].accepts"),
+                sc,
+                &col_rules,
+            );
+        }
+        if let Some(t) = &k.totals {
+            let tp = format!("{p}.totals");
+            if let Some(tm) = self.rows_message(&t.query, sc, &tp) {
+                if let Some(f) = self.row_field(&tm, &t.value, &format!("{tp}.value"))
+                    && let Some(ct) = &col_ty
+                    && (f.repeated || !compatible(ct, &f.ty))
+                {
+                    self.err(
+                        "E_UI_KANBAN_GROUP",
+                        format!("{tp}.value"),
+                        format!("{tm}.{} is {}, the columns' values are {ct}", t.value, f.ty),
+                    );
+                }
+                if let Some(f) = self.row_field(&tm, &t.count, &format!("{tp}.count"))
+                    && (f.repeated || !matches!(f.ty.as_str(), "int32" | "int64"))
+                {
+                    self.err(
+                        "E_UI_ARG_TYPE",
+                        format!("{tp}.count"),
+                        format!("{tm}.{} is {}; a count is an int", t.count, f.ty),
+                    );
+                }
+                if let Some(f) = &t.sum {
+                    self.row_field(&tm, f, &format!("{tp}.sum"));
+                }
+                if let Some(Format::Money {
+                    currency: Some(cur),
+                    ..
+                }) = &t.format
+                {
+                    self.row_field(&tm, cur, &format!("{tp}.format"));
+                }
+            }
+        }
+        if let Some(pg) = &k.page {
+            let pp = format!("{p}.page");
+            if !(1..=KANBAN_MAX_PAGE).contains(&pg.size) {
+                self.err(
+                    "E_UI_LIMIT",
+                    format!("{pp}.size"),
+                    format!(
+                        "a column reads 1 to {KANBAN_MAX_PAGE} cards at a time, not {}",
+                        pg.size
+                    ),
+                );
+            }
+            if let Some(q) = sc.queries.get(k.query.as_str()) {
+                if !q.paged {
+                    self.err(
+                        "E_UI_SHAPE",
+                        &pp,
+                        format!(
+                            "per-column pages read a paged query: {} is not paged",
+                            k.query
+                        ),
+                    );
+                }
+                if let Some(e) = self.d.endpoints.iter().find(|e| e.name == q.endpoint) {
+                    match self.path(&e.input, &pg.arg) {
+                        None => self.err(
+                            "E_UI_FIELD_UNKNOWN",
+                            format!("{pp}.arg"),
+                            format!("{} has no field {}", e.input, pg.arg),
+                        ),
+                        Some(f) => {
+                            if let Some(ct) = &col_ty
+                                && (f.repeated || !compatible(ct, &f.ty))
+                            {
+                                self.err(
+                                    "E_UI_KANBAN_GROUP",
+                                    format!("{pp}.arg"),
+                                    format!(
+                                        "{}.{} is {}, the columns' values are {ct}",
+                                        e.input, pg.arg, f.ty
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(m) = &msg {
+            self.card(&k.card, m, &card, &format!("{p}.card"));
+        }
+        if let Some(a) = &k.open {
+            self.use_action(a, &format!("{p}.open"), sc, &card);
+        }
+        if let Some(a) = &k.r#move {
+            let mut moves = targets.clone();
+            moves.extend([
+                (MoveField::Before, key_ty.clone()),
+                (MoveField::After, key_ty.clone()),
+                (MoveField::Index, Some("int32".into())),
+            ]);
+            let mc = Ctx {
+                moves,
+                ..card.clone()
+            };
+            self.use_action(a, &format!("{p}.move"), sc, &mc);
+            if sc.actions.contains_key(a.as_str()) {
+                if !self.reads_move(a, MoveField::Column, sc) {
+                    self.errors.push(
+                        Error::new(
+                            "E_UI_MOVE_CONTEXT",
+                            format!("{p}.move"),
+                            format!("the move action {a} passes no move.column to its call"),
+                        )
+                        .help("the plugin learns the target column from an argument set to move.column"),
+                    );
+                }
+                if let Some(l) = &k.lanes
+                    && !l.fixed
+                    && !self.reads_move(a, MoveField::Lane, sc)
+                {
+                    self.errors.push(
+                        Error::new(
+                            "E_UI_MOVE_CONTEXT",
+                            format!("{p}.move"),
+                            format!(
+                                "the move action {a} passes no move.lane, and cards may change lane"
+                            ),
+                        )
+                        .help("pass move.lane to the call, or mark the lanes fixed"),
+                    );
+                }
+            }
+        }
+        if let Some(a) = &k.add {
+            let ac = Ctx {
+                moves: targets.clone(),
+                ..ctx.clone()
+            };
+            self.use_action(a, &format!("{p}.add"), sc, &ac);
+        }
+        if k.menu.len() > KANBAN_MAX_MENU {
+            self.err(
+                "E_UI_LIMIT",
+                format!("{p}.menu"),
+                format!("{} menu items, at most {KANBAN_MAX_MENU}", k.menu.len()),
+            );
+        }
+        for (i, it) in k.menu.iter().enumerate() {
+            self.menu_item(it, &format!("{p}.menu[{i}]"), sc, &card);
+        }
+        if let Some(t) = &k.empty {
+            self.text_val(t, &format!("{p}.empty"), sc, ctx);
+        }
+    }
+
+    /// The rules of a drop: at most [`KANBAN_MAX_RULES`], conditions and reasons in the rules' context.
+    fn rules(&mut self, rules: &[Accept], p: &str, sc: &Scope<'a>, rc: &Ctx) {
+        if rules.len() > KANBAN_MAX_RULES {
+            self.err(
+                "E_UI_LIMIT",
+                p,
+                format!("{} rules, at most {KANBAN_MAX_RULES}", rules.len()),
+            );
+        }
+        for (i, r) in rules.iter().enumerate() {
+            self.cond(&r.when, &format!("{p}[{i}].when"), sc, rc);
+            self.text_val(&r.reason, &format!("{p}[{i}].reason"), sc, rc);
+        }
+    }
+
+    /// A grouping (`columns` or `lanes`): the field's type, and the message of the rows of `from`.
+    fn groups(
+        &mut self,
+        g: &'a Groups,
+        msg: Option<&str>,
+        p: &str,
+        columns: bool,
+        sc: &Scope<'a>,
+        ctx: &Ctx,
+    ) -> (Option<String>, Option<String>) {
+        let mut ty = None;
+        if let Some(m) = msg
+            && let Some(f) = self.row_field(m, &g.by, &format!("{p}.by"))
+        {
+            let groupable = !f.repeated
+                && matches!(
+                    FieldType::parse(&f.ty),
+                    Some(
+                        FieldType::Scalar("string" | "bool" | "int32" | "int64" | "uuid" | "date")
+                            | FieldType::Enum(_)
+                            | FieldType::Ref { .. }
+                    )
+                );
+            if groupable {
+                ty = Some(f.ty.clone());
+            } else {
+                self.errors.push(
+                    Error::new(
+                        "E_UI_KANBAN_GROUP",
+                        format!("{p}.by"),
+                        format!(
+                            "{m}.{} is {}{}; cards are grouped by a single value",
+                            g.by,
+                            if f.repeated { "a list of " } else { "" },
+                            f.ty
+                        ),
+                    )
+                    .help("an enum, string, bool, int32, int64, uuid, ref or date field"),
+                );
+            }
+        }
+        let what = if columns { "column" } else { "lane" };
+        if g.list.is_empty() == g.from.is_none() {
+            self.err(
+                "E_UI_SHAPE",
+                p,
+                format!("the {what}s are a list or come from a query (from): one of the two"),
+            );
+        }
+        if g.list.len() > KANBAN_MAX_GROUPS {
+            self.err(
+                "E_UI_LIMIT",
+                format!("{p}.list"),
+                format!("{} {what}s, at most {KANBAN_MAX_GROUPS}", g.list.len()),
+            );
+        }
+        let mut seen: Vec<String> = vec![];
+        for (i, x) in g.list.iter().enumerate() {
+            let gp = format!("{p}.list[{i}]");
+            self.text_val(&x.label, &format!("{gp}.label"), sc, ctx);
+            if let Some(t) = &ty
+                && let Some(why) = self.param_default(t, &x.value)
+            {
+                self.err(
+                    "E_UI_KANBAN_GROUP",
+                    format!("{gp}.value"),
+                    format!("a {what}'s value {why}"),
+                );
+            }
+            let v = scalar_text(&x.value).to_lowercase();
+            if seen.contains(&v) {
+                self.err(
+                    "E_UI_KANBAN_GROUP",
+                    format!("{gp}.value"),
+                    format!("two {what}s have the value {}", x.value),
+                );
+            }
+            seen.push(v);
+            if columns {
+                if x.limit.as_ref().is_some_and(|l| l.max == 0) {
+                    self.err(
+                        "E_UI_LIMIT",
+                        format!("{gp}.limit.max"),
+                        "a column's limit is at least 1 card",
+                    );
+                }
+            } else if x.limit.is_some() || x.add.is_some() || !x.accepts.is_empty() {
+                self.err(
+                    "E_UI_SHAPE",
+                    &gp,
+                    "limit, add and accepts are a column's, not a lane's",
+                );
+            }
+        }
+        let mut from_msg = None;
+        if let Some(f) = &g.from {
+            let fp = format!("{p}.from");
+            if let Some(fm) = self.rows_message(&f.query, sc, &fp) {
+                if let Some(v) = self.row_field(&fm, &f.value, &format!("{fp}.value"))
+                    && let Some(t) = &ty
+                    && (v.repeated || !compatible(t, &v.ty))
+                {
+                    self.err(
+                        "E_UI_KANBAN_GROUP",
+                        format!("{fp}.value"),
+                        format!("{fm}.{} is {}, the cards' {} is {t}", f.value, v.ty, g.by),
+                    );
+                }
+                self.row_field(&fm, &f.label, &format!("{fp}.label"));
+                let typed: [(&str, &Option<String>, &[&str]); 6] = [
+                    ("tone", &f.tone, &["string"]),
+                    ("order", &f.order, &["int32", "int64"]),
+                    ("collapsed", &f.collapsed, &["bool"]),
+                    ("limit", &f.limit, &["int32", "int64"]),
+                    ("limit_mode", &f.limit_mode, &["string"]),
+                    ("add", &f.add, &["bool"]),
+                ];
+                for (name, field, want) in typed {
+                    let Some(field) = field else { continue };
+                    if let Some(x) = self.row_field(&fm, field, &format!("{fp}.{name}"))
+                        && (x.repeated || !want.contains(&x.ty.as_str()))
+                    {
+                        self.err(
+                            "E_UI_ARG_TYPE",
+                            format!("{fp}.{name}"),
+                            format!(
+                                "{fm}.{field} is {}; {name} reads {}",
+                                x.ty,
+                                want.join(" or ")
+                            ),
+                        );
+                    }
+                }
+                from_msg = Some(fm);
+            }
+            if !columns && (f.limit.is_some() || f.limit_mode.is_some() || f.add.is_some()) {
+                self.err(
+                    "E_UI_SHAPE",
+                    &fp,
+                    "limit, limit_mode and add are a column's, not a lane's",
+                );
+            }
+        }
+        (ty, from_msg)
+    }
+
+    /// A board's card: row fields by path.
+    fn card(&mut self, c: &KanbanCard, msg: &str, rc: &Ctx, p: &str) {
+        self.fields_in(
+            rc,
+            &[
+                ("title", Some(&c.title)),
+                ("subtitle", c.subtitle.as_ref()),
+                ("member", c.member.as_ref()),
+                ("avatar", c.avatar.as_ref()),
+            ],
+            p,
+        );
+        if c.member.is_some() && c.avatar.is_some() {
+            self.err(
+                "E_UI_SHAPE",
+                format!("{p}.avatar"),
+                "a card shows a member or an avatar: one of the two",
+            );
+        }
+        if c.fields.len() > CARD_MAX_FIELDS {
+            self.err(
+                "E_UI_LIMIT",
+                format!("{p}.fields"),
+                format!("{} fields, at most {CARD_MAX_FIELDS}", c.fields.len()),
+            );
+        }
+        for (i, f) in c.fields.iter().enumerate() {
+            let fp = format!("{p}.fields[{i}]");
+            self.row_path(msg, &rc.joins, &f.field, &fp);
+            if let Some(Format::Money {
+                currency: Some(cur),
+                ..
+            }) = &f.format
+            {
+                self.row_path(msg, &rc.joins, cur, &format!("{fp}.format"));
+            }
+        }
+        if c.badges.len() > CARD_MAX_BADGES {
+            self.err(
+                "E_UI_LIMIT",
+                format!("{p}.badges"),
+                format!("{} badges, at most {CARD_MAX_BADGES}", c.badges.len()),
+            );
+        }
+        for (i, b) in c.badges.iter().enumerate() {
+            self.row_path(msg, &rc.joins, &b.field, &format!("{p}.badges[{i}]"));
+        }
+        self.cover(msg, c.cover.as_deref(), c.cover_fallback.as_ref(), p);
+    }
+
+    /// A gallery: its query, key, file, caption, cover, uploads, reorder and actions.
+    fn gallery(&mut self, g: &'a Gallery, p: &str, sc: &Scope<'a>, ctx: &Ctx) {
+        let msg = self.rows_message(&g.query, sc, p);
+        let mut key_ty = None;
+        let mut rc = ctx.clone();
+        if let Some(m) = &msg {
+            key_ty = self
+                .row_field(m, &g.key, &format!("{p}.key"))
+                .map(|f| f.ty.clone());
+            if let Some(f) = self.row_field(m, &g.file, &format!("{p}.file"))
+                && (!f.is_file() || f.repeated)
+            {
+                self.err(
+                    "E_UI_GALLERY_FILE",
+                    format!("{p}.file"),
+                    format!(
+                        "{m}.{} is {}{}; a gallery shows one file per row",
+                        g.file,
+                        if f.repeated { "a list of " } else { "" },
+                        f.ty
+                    ),
+                );
+            }
+            let checks: [(&str, Option<&String>, &str); 2] = [
+                ("caption", g.caption.as_ref(), "string"),
+                ("cover", g.cover.as_ref().map(|c| &c.field), "bool"),
+            ];
+            for (name, f, want) in checks {
+                let Some(f) = f else { continue };
+                let fp = if name == "cover" {
+                    format!("{p}.cover.field")
+                } else {
+                    format!("{p}.{name}")
+                };
+                if let Some(x) = self.row_field(m, f, &fp)
+                    && (x.repeated || x.ty != want)
+                {
+                    self.err(
+                        "E_UI_ARG_TYPE",
+                        &fp,
+                        format!("{m}.{f} is {}; the {name} is a {want}", x.ty),
+                    );
+                }
+            }
+            rc = self.row_ctx(&g.query, m.clone(), sc, ctx);
+        }
+        if let Some(c) = &g.cover {
+            if let Some(a) = &c.action {
+                self.use_action(a, &format!("{p}.cover"), sc, &rc);
+            }
+            if let Some(t) = &c.label {
+                self.text_val(t, &format!("{p}.cover.label"), sc, ctx);
+            }
+        }
+        if let Some(u) = &g.upload {
+            let up = format!("{p}.upload");
+            self.use_action(&u.action, &up, sc, ctx);
+            if let Some(t) = &u.label {
+                self.text_val(t, &format!("{up}.label"), sc, ctx);
+            }
+            let call = sc.actions.get(u.action.as_str()).and_then(|a| {
+                a.steps.iter().find_map(|s| match s {
+                    Step::Call(c) => Some(c),
+                    _ => None,
+                })
+            });
+            match call {
+                None if sc.actions.contains_key(u.action.as_str()) => self.err(
+                    "E_UI_SHAPE",
+                    format!("{up}.action"),
+                    format!(
+                        "the upload action {} calls no endpoint for the files to go to",
+                        u.action
+                    ),
+                ),
+                None => {}
+                Some(call) => {
+                    if let Some(e) = self.d.endpoints.iter().find(|e| e.name == call.endpoint) {
+                        match self.path(&e.input, &u.files) {
+                            None => self.err(
+                                "E_UI_FIELD_UNKNOWN",
+                                format!("{up}.files"),
+                                format!("{} has no field {}", e.input, u.files),
+                            ),
+                            Some(f) if !f.is_file() => self.err(
+                                "E_UI_ARG_TYPE",
+                                format!("{up}.files"),
+                                format!(
+                                    "{}.{} is {}; uploads go in a file field",
+                                    e.input, u.files, f.ty
+                                ),
+                            ),
+                            Some(_) => {}
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(a) = &g.reorder {
+            let mc = Ctx {
+                moves: vec![
+                    (MoveField::Before, key_ty.clone()),
+                    (MoveField::After, key_ty.clone()),
+                    (MoveField::Index, Some("int32".into())),
+                ],
+                ..rc.clone()
+            };
+            self.use_action(a, &format!("{p}.reorder"), sc, &mc);
+        }
+        if g.actions.len() > GALLERY_MAX_ACTIONS {
+            self.err(
+                "E_UI_LIMIT",
+                format!("{p}.actions"),
+                format!("{} actions, at most {GALLERY_MAX_ACTIONS}", g.actions.len()),
+            );
+        }
+        for (i, it) in g.actions.iter().enumerate() {
+            self.menu_item(it, &format!("{p}.actions[{i}]"), sc, &rc);
+        }
+        for (k, t) in [("empty", &g.empty), ("help", &g.help)] {
+            if let Some(t) = t {
+                self.text_val(t, &format!("{p}.{k}"), sc, ctx);
+            }
         }
     }
 
@@ -2777,12 +3453,14 @@ impl<'a> Check<'a> {
             RoleType::Number => matches!(ty, "double" | "decimal" | "int32" | "int64"),
             RoleType::Bool => ty == "bool",
             RoleType::Shape => matches!(ty, "json" | "string"),
+            RoleType::File => field.is_file(),
         };
         if !ok {
             let need = match want {
                 RoleType::Number => "a number (double, decimal, int32 or int64)",
                 RoleType::Bool => "a bool",
                 RoleType::Shape => "a GeoJSON geometry: a json field, or a string holding its text",
+                RoleType::File => "a single file",
                 RoleType::Any => "",
             };
             self.err(
@@ -4503,6 +5181,7 @@ impl<'a> Check<'a> {
         if let Some(s) = &v.status {
             self.row_field(msg, &s.field, &format!("{p}.status"));
         }
+        self.cover(msg, v.cover.as_deref(), v.cover_fallback.as_ref(), p);
     }
 
     fn input(&mut self, i: &'a Input, req: &str, p: &str, sc: &Scope<'a>, ctx: &Ctx, param: bool) {
@@ -4905,6 +5584,37 @@ impl<'a> Check<'a> {
                 None
             }
             Value::Caller(_) => Some("string".into()),
+            Value::Move(m) => match ctx.moves.iter().find(|(x, _)| x == m) {
+                Some((_, ty)) => ty.clone(),
+                None => {
+                    self.errors.push(
+                        Error::new(
+                            "E_UI_MOVE_CONTEXT",
+                            p,
+                            format!("move.{} is not available here", m.name()),
+                        )
+                        .help(
+                            "a board's move reads column, lane, before, after and index; its add and its rules \
+                             column and lane (lane only with lanes); a gallery's reorder before, after and index",
+                        ),
+                    );
+                    None
+                }
+            },
+            Value::Column(f) => match ctx.column.clone() {
+                Some(m) => self.row_field(&m, f, p).map(|x| x.ty.clone()),
+                None => {
+                    self.errors.push(
+                        Error::new(
+                            "E_UI_MOVE_CONTEXT",
+                            p,
+                            format!("column.{f} is only available in a board's rules"),
+                        )
+                        .help("the board's accepts read the target column's row when its columns come from a query"),
+                    );
+                    None
+                }
+            },
         }
     }
 
@@ -5083,6 +5793,12 @@ fn merge(ctxs: &[Ctx]) -> Ctx {
         if out.form.is_none() {
             out.form = c.form.clone();
             out.picks = c.picks.clone();
+        }
+        if out.moves.is_empty() {
+            out.moves = c.moves.clone();
+        }
+        if out.column.is_none() {
+            out.column = c.column.clone();
         }
     }
     out

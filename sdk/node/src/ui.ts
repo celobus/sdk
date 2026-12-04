@@ -23,8 +23,8 @@ import { snake } from "./names.js";
 import { EntityDef, FieldRef, MessageDef, PlatformEntity, type AnyField, type File, type Infer, type IoType, type IoValue, type Shape, type ValueOf } from "./schema.js";
 import { VIZ_KINDS } from "./viz-kinds.js";
 
-/** The catalog revision these builders write (2: charts and figures, `ui.viz`, and dashboards, `ui.board`; 3: the app-like primitives; 4: time travel, `time`, and maps, `ui.viz.geo.map()`). */
-export const CATALOG = 4;
+/** The catalog revision these builders write (2: charts and figures, `ui.viz`, and dashboards, `ui.board`; 3: the app-like primitives; 4: time travel, `time`, and maps, `ui.viz.geo.map()`; 5: the board `ui.kanban`, the `ui.gallery` and covers). */
+export const CATALOG = 5;
 
 /** A tone: a meaning (never a color) of a status, a toast, a notice, a row: `neutral` (nothing to note), `ok` (done or
  *  fine), `attention` (needs a look), `danger` (failed or at risk). */
@@ -1744,6 +1744,28 @@ export class TableB<R> extends Node {
     return this;
   }
 
+  /** The row's image before the value of the column just added, which must be the first: a single file row field
+   *  (catalog 5). */
+  withCover(f: FieldRef<R, File | undefined>): this {
+    const c = this.columns.at(-1);
+    if (c) c.cover = f.name;
+    return this;
+  }
+
+  /** Where the cover has no image: this icon of the kit (absent: `image`). */
+  coverIcon(icon: string): this {
+    const c = this.columns.find((x) => x.cover !== undefined);
+    if (c) c.cover_fallback = iconFallback(icon);
+    return this;
+  }
+
+  /** Where the cover has no image: the initials of the row's title. */
+  coverInitials(): this {
+    const c = this.columns.find((x) => x.cover !== undefined);
+    if (c) c.cover_fallback = initialsFallback();
+    return this;
+  }
+
   /** Rows can be checked; `state` holds the checked keys. */
   checks<K>(state: StateRef<K[]>, key: FieldRef<R, K>): this {
     this.body.checks = { state: state.name, key: key.name };
@@ -1935,6 +1957,24 @@ export class ListB<R> extends Node {
    */
   searchState(state: StateRef<string>): this {
     this.body.search_state = state.name;
+    return this;
+  }
+
+  /** The row's image: a single file row field (catalog 5). */
+  cover(f: FieldRef<R, File | undefined>): this {
+    this.body.cover = f.name;
+    return this;
+  }
+
+  /** Where the cover has no image: this icon of the kit (absent: `image`). */
+  coverIcon(icon: string): this {
+    this.body.cover_fallback = iconFallback(icon);
+    return this;
+  }
+
+  /** Where the cover has no image: the initials of the row's title. */
+  coverInitials(): this {
+    this.body.cover_fallback = initialsFallback();
     return this;
   }
 }
@@ -2599,11 +2639,51 @@ export class MapLayerB<R> {
     return this;
   }
 
+  /** A single file field: the place's image in its popup (a `points` layer; catalog 5). */
+  cover(f: FieldRef<R, File | undefined>): this {
+    return this.field("cover", f);
+  }
+
+  /** A popup over a picked place (a `points` layer; catalog 5): its cover, this title, a subtitle and Open. */
+  popup<T>(title: FieldRef<R, T>): this {
+    this.l.popup = { title: title.name };
+    return this;
+  }
+
+  private popupPart(): Record<string, unknown> {
+    if (this.l.popup === undefined) throw new Error("declare the popup first: .popup(title)");
+    return this.l.popup;
+  }
+
+  /** The popup's line under its title. */
+  popupSubtitle<T>(f: FieldRef<R, T>): this {
+    this.popupPart().subtitle = f.name;
+    return this;
+  }
+
+  /** The popup's Open button runs this action with the place's row. */
+  popupOpen(action: ActionRef): this {
+    this.popupPart().open = action.name;
+    return this;
+  }
+
+  /** Where the popup's cover has no image: this icon of the kit (absent: `image`). */
+  popupCoverIcon(icon: string): this {
+    this.popupPart().cover_fallback = iconFallback(icon);
+    return this;
+  }
+
+  /** Where the popup's cover has no image: the initials of its title. */
+  popupCoverInitials(): this {
+    this.popupPart().cover_fallback = initialsFallback();
+    return this;
+  }
+
   /** @internal */
   build(): Record<string, any> {
-    const { type, query, fields, title, options, select } = this.l;
+    const { type, query, fields, title, options, select, popup } = this.l;
     return Object.fromEntries(
-      Object.entries({ type, query, fields: Object.keys(fields).length ? fields : undefined, title, options, select }).filter(
+      Object.entries({ type, query, fields: Object.keys(fields).length ? fields : undefined, title, options, select, popup }).filter(
         ([, v]) => v !== undefined,
       ),
     );
@@ -3545,6 +3625,24 @@ export class RowViewB<R> extends Built {
     return this;
   }
 
+  /** The row's image: a single file row field (catalog 5). */
+  cover(f: FieldRef<R, File | undefined>): this {
+    this.v.cover = f.name;
+    return this;
+  }
+
+  /** Where the cover has no image: this icon of the kit (absent: `image`). */
+  coverIcon(icon: string): this {
+    this.v.cover_fallback = iconFallback(icon);
+    return this;
+  }
+
+  /** Where the cover has no image: the initials of the title. */
+  coverInitials(): this {
+    this.v.cover_fallback = initialsFallback();
+    return this;
+  }
+
   /** @internal */
   json(): unknown {
     return this.v;
@@ -3608,6 +3706,24 @@ export class RecordHeaderB extends Node {
   /** The action of the panel's close button. */
   close(action: ActionRef): this {
     this.body.close = action.name;
+    return this;
+  }
+
+  /** The record's image: a value holding a single file (`record.field(property.f.cover)`; catalog 5). */
+  cover(v: Val<File | undefined>): this {
+    this.body.cover = v;
+    return this;
+  }
+
+  /** Where the cover has no image: this icon of the kit (absent: `image`). */
+  coverIcon(icon: string): this {
+    this.body.cover_fallback = iconFallback(icon);
+    return this;
+  }
+
+  /** Where the cover has no image: the initials of the title. */
+  coverInitials(): this {
+    this.body.cover_fallback = initialsFallback();
     return this;
   }
 }
@@ -5499,6 +5615,518 @@ function composer(send: ActionRef): ComposerB {
   return new ComposerB(send.name);
 }
 
+// ---------------------------------------------------------------------------------------------- boards, galleries and covers (catalog 5)
+
+function iconFallback(icon: string): Record<string, unknown> {
+  return { icon };
+}
+
+function initialsFallback(): Record<string, unknown> {
+  return { initials: true };
+}
+
+/**
+ * Where a card or an image was dropped: values a board's `moves` action (all five), its `add` action and its rules
+ * (`column`, `lane`) and a gallery's `reorder` action (`before`, `after`, `index`) read. Each may take the field whose
+ * type it has (`ui.moved.column(listing.f.stage)`); without it the type comes from where the value goes.
+ */
+const moved = {
+  /** The target column's value (of the board's column field). */
+  column: <T = any>(_by?: FieldRef<any, T>): Val<T> => new Val<T>({ move: "column" }),
+  /** The target lane's value (of the board's lane field). */
+  lane: <T = any>(_by?: FieldRef<any, T>): Val<T> => new Val<T>({ move: "lane" }),
+  /** The key of the card (or image) it now sits after; empty at the start. */
+  before: <T = string>(_key?: FieldRef<any, T>): Val<T> => new Val<T>({ move: "before" }),
+  /** The key of the card (or image) it now sits before; empty at the end. */
+  after: <T = string>(_key?: FieldRef<any, T>): Val<T> => new Val<T>({ move: "after" }),
+  /** Its 0-based place among the loaded cards (or images) where it landed. */
+  index: (): Val<number> => new Val<number>({ move: "index" }),
+};
+
+/** A field of the target column's row, in a board's rules when its columns come from a query
+ *  (`ui.columnField(stageRow.f.needsQuote)`). */
+function columnField<T>(f: FieldRef<any, T>): Val<T> {
+  return new Val<T>({ column: f.name });
+}
+
+/** A column's limit: `warn` (the default) shows the excess, `block` refuses drops (and its `+`) once it is full. */
+export type LimitMode = "warn" | "block";
+
+/** A format of the kit for a card's field (`money` and `status` have their own methods). */
+export type FieldFormat =
+  | "text"
+  | "number"
+  | "percent"
+  | "date"
+  | "datetime"
+  | "relative"
+  | "bool"
+  | "elapsed"
+  | "countdown"
+  | "span"
+  | "member"
+  | "tags"
+  | "avatar"
+  | "mono"
+  | "file";
+
+function rule(when: Cond | ((r: RowRef<any>) => Cond), reason: Txt): Record<string, unknown> {
+  return { when: typeof when === "function" ? when(new RowRef<any>()) : when, reason: txt(reason) };
+}
+
+/** A listed column (or lane) of a board: `ui.column(..)`, `ui.lane(..)`. `V` is its value's type. */
+export class GroupB<V = unknown> extends Built {
+  declare readonly __value: V;
+  private readonly g: Record<string, unknown>;
+  private readonly rules: Record<string, unknown>[] = [];
+
+  constructor(value: V, label: Txt) {
+    super();
+    this.g = { value: encode(value), label: txt(label) };
+  }
+
+  /** The head's mark. */
+  tone(tone: Tone): this {
+    this.g.tone = tone;
+    return this;
+  }
+
+  /** Drawn folded (a narrow rail with its name and count) until the viewer opens it. */
+  collapsed(): this {
+    this.g.collapsed = true;
+    return this;
+  }
+
+  /**
+   * Columns only: the most cards the column is meant to hold (at least 1). `warn` (the default): past it, the head
+   * shows the excess (`6 / 5`); `block`: once full it refuses drops and its `+`.
+   */
+  limit(max: number, mode: LimitMode = "warn"): this {
+    this.g.limit = { max, mode: mode === "block" ? "block" : undefined };
+    return this;
+  }
+
+  /** Columns only: no `+` in this column, though the board has `add`. */
+  noAdd(): this {
+    this.g.add = false;
+    return this;
+  }
+
+  /**
+   * Columns only: a rule a drop into this column must pass (at most 8): `when` reads the card as it is now
+   * (`(r) => r.get(listing.f.signed).eq(true)`) and `ui.moved.lane()`; `reason` is shown on the column when it fails.
+   */
+  accepts<R = any>(when: Cond | ((r: RowRef<R>) => Cond), reason: Txt): this {
+    this.rules.push(rule(when as Cond | ((r: RowRef<any>) => Cond), reason));
+    this.g.accepts = this.rules;
+    return this;
+  }
+
+  /** @internal */
+  json(): unknown {
+    return this.g;
+  }
+}
+
+/** A column of a board: a value of its column field (an enum's value, a string, a bool, a number) and its name. */
+function column<const V>(value: V, label: Txt): GroupB<V> {
+  return new GroupB<V>(value, label);
+}
+
+/** A lane of a board: a value of its lane field and the lane's name (a lane takes `tone` and `collapsed`). */
+function lane<const V>(value: V, label: Txt): GroupB<V> {
+  return new GroupB<V>(value, label);
+}
+
+/** Columns (or lanes) read from a query: `ui.columnsFrom(..)`, `ui.lanesFrom(..)`. `S` is the query's row, `V` the
+ *  type of its value field. */
+export class GroupsFromB<S, V = unknown> extends Built {
+  declare readonly __row: (s: S) => S;
+  declare readonly __value: V;
+  private readonly f: Record<string, unknown>;
+
+  constructor(query: string, value: string, label: string) {
+    super();
+    this.f = { query, value, label };
+  }
+
+  /** A string field holding a tone's name (`ok`, `attention`, `danger`, `neutral`). */
+  tone(f: FieldRef<S, string | undefined>): this {
+    this.f.tone = f.name;
+    return this;
+  }
+
+  /** An int field the columns are sorted by (else the rows' order). */
+  order(f: FieldRef<S, number | bigint | undefined>): this {
+    this.f.order = f.name;
+    return this;
+  }
+
+  /** A bool field: drawn folded. */
+  collapsed(f: FieldRef<S, boolean | undefined>): this {
+    this.f.collapsed = f.name;
+    return this;
+  }
+
+  /** Columns only: an int field, the most cards the column is meant to hold (0: no limit). */
+  limit(f: FieldRef<S, number | bigint | undefined>): this {
+    this.f.limit = f.name;
+    return this;
+  }
+
+  /** Columns only: a string field, `warn` (the default) or `block`. */
+  limitMode(f: FieldRef<S, string | undefined>): this {
+    this.f.limit_mode = f.name;
+    return this;
+  }
+
+  /** Columns only: a bool field; the column offers `+` only when it is true. */
+  add(f: FieldRef<S, boolean | undefined>): this {
+    this.f.add = f.name;
+    return this;
+  }
+
+  /** @internal */
+  json(): unknown {
+    return this.f;
+  }
+}
+
+/** The columns as the rows of a query (stages the plugin's members define): each row's `value` (of the board's column
+ *  field) and `label`. */
+function columnsFrom<S, V, L>(q: Q<any, S>, value: FieldRef<S, V>, label: FieldRef<S, L>): GroupsFromB<S, V> {
+  return new GroupsFromB<S, V>(q.name, value.name, label.name);
+}
+
+/** The lanes as the rows of a query: each row's `value` (of the board's lane field) and `label`. */
+function lanesFrom<S, V, L>(q: Q<any, S>, value: FieldRef<S, V>, label: FieldRef<S, L>): GroupsFromB<S, V> {
+  return new GroupsFromB<S, V>(q.name, value.name, label.name);
+}
+
+/** A board's card: row fields of `R`; the client lays it out. */
+export class KanbanCardB<R> extends Built {
+  declare readonly __row: (r: R) => R;
+  private readonly c: Record<string, unknown> = { title: "" };
+  private readonly fieldList: Record<string, unknown>[] = [];
+  private readonly badgeList: Record<string, unknown>[] = [];
+
+  /** The card's title. */
+  title<T>(f: FieldRef<R, T>): this {
+    this.c.title = f.name;
+    return this;
+  }
+
+  /** The line under the title. */
+  subtitle<T>(f: FieldRef<R, T>): this {
+    this.c.subtitle = f.name;
+    return this;
+  }
+
+  private push(f: string, format?: Format): this {
+    this.fieldList.push({ field: f, format });
+    return this;
+  }
+
+  /** A field as text (at most 4 fields). */
+  field<T>(f: FieldRef<R, T>): this {
+    return this.push(f.name);
+  }
+
+  /**
+   * A field in a format of the kit (`'date'`, `'relative'`, `'number'`, …): `decimals` places for `number` and
+   * `percent`, `short` for `relative` (`5 min`, `2 h`, `Fri`).
+   */
+  fieldAs<T>(f: FieldRef<R, T>, format: FieldFormat, opts: { decimals?: number; short?: boolean } = {}): this {
+    const options: Record<string, unknown> = {};
+    if (format === "number" || format === "percent") options.decimals = opts.decimals;
+    if (format === "relative" && opts.short) options.short = true;
+    return this.push(f.name, { [format]: options });
+  }
+
+  /** A decimal amount in the currency of another field of the row. */
+  money<T>(f: FieldRef<R, T>, currency: FieldRef<R, string>): this {
+    return this.push(f.name, formats.money(currency.name));
+  }
+
+  /** A decimal amount in this ISO 4217 currency. */
+  moneyIn<T>(f: FieldRef<R, T>, code: string): this {
+    return this.push(f.name, formats.money(undefined, code));
+  }
+
+  /** An enum field as a status chip with a tone per value (at most 3 badges). */
+  status<T>(f: FieldRef<R, T>, tones: Tones<T>): this {
+    this.badgeList.push({ field: f.name, tones: tonesJson(tones) });
+    return this;
+  }
+
+  /** A field as a chip (a list of strings as tags; at most 3 badges). */
+  badge<T>(f: FieldRef<R, T>): this {
+    this.badgeList.push({ field: f.name });
+    return this;
+  }
+
+  /** A member id, drawn as their avatar. */
+  member<T>(f: FieldRef<R, T>): this {
+    this.c.member = f.name;
+    return this;
+  }
+
+  /** A picture URL or initials, drawn as an avatar. */
+  avatar<T>(f: FieldRef<R, T>): this {
+    this.c.avatar = f.name;
+    return this;
+  }
+
+  /** The card's image: a single file field. */
+  cover(f: FieldRef<R, File | undefined>): this {
+    this.c.cover = f.name;
+    return this;
+  }
+
+  /** Where the cover has no image: this icon of the kit (absent: `image`). */
+  coverIcon(icon: string): this {
+    this.c.cover_fallback = iconFallback(icon);
+    return this;
+  }
+
+  /** Where the cover has no image: the initials of the card's title. */
+  coverInitials(): this {
+    this.c.cover_fallback = initialsFallback();
+    return this;
+  }
+
+  /** @internal */
+  json(): unknown {
+    return { ...this.c, fields: some(this.fieldList), badges: some(this.badgeList) };
+  }
+}
+
+/** A board being built over rows of type `R` (`ui.kanban(..)`); `T` is the row of its totals' query, once declared. */
+export class KanbanB<R, T = never> extends Node {
+  declare readonly __row: (r: R) => R;
+  declare readonly __totals: (t: T) => T;
+  private readonly rules: Record<string, unknown>[] = [];
+
+  constructor(query: string, key: string) {
+    super("kanban", { query, key, columns: { by: "" }, card: new KanbanCardB<R>() });
+  }
+
+  /** The columns, listed in order: `by` is the card's field whose value puts it in a column. */
+  columns<V>(by: FieldRef<R, V>, columns: readonly GroupB<NoInfer<NonNullable<V>>>[]): this {
+    this.body.columns = { by: by.name, list: some(columns) };
+    return this;
+  }
+
+  /** The columns from a query's rows: `by` is the card's field whose value puts it in a column. */
+  columnsFrom<V>(by: FieldRef<R, V>, from: GroupsFromB<any, NoInfer<NonNullable<V>>>): this {
+    this.body.columns = { by: by.name, from };
+    return this;
+  }
+
+  private setLanes(g: Record<string, unknown>): void {
+    const fixed = (this.body.lanes as Record<string, unknown> | undefined)?.fixed;
+    this.body.lanes = { ...g, fixed };
+  }
+
+  /** Swimlanes, listed in order: `by` is the card's second field, each value a band across the columns. */
+  lanes<V>(by: FieldRef<R, V>, lanes: readonly GroupB<NoInfer<NonNullable<V>>>[]): this {
+    this.setLanes({ by: by.name, list: some(lanes) });
+    return this;
+  }
+
+  /** Swimlanes from a query's rows. */
+  lanesFrom<V>(by: FieldRef<R, V>, from: GroupsFromB<any, NoInfer<NonNullable<V>>>): this {
+    this.setLanes({ by: by.name, from });
+    return this;
+  }
+
+  /** Cards never change lane: a drop moves them between the columns of their own lane (declare the lanes first). */
+  fixedLanes(): this {
+    const lanes = this.body.lanes as Record<string, unknown> | undefined;
+    if (lanes) lanes.fixed = true;
+    return this;
+  }
+
+  /**
+   * A rule every target column applies to a drop (at most 8): `when` reads the card (`r.get(..)`), `ui.moved.column()`,
+   * `ui.moved.lane()` and, with columns from a query, `ui.columnField(..)`; `reason` is shown where it fails.
+   */
+  accepts(when: Cond | ((r: RowRef<R>) => Cond), reason: Txt): this {
+    this.rules.push(rule(when as Cond | ((r: RowRef<any>) => Cond), reason));
+    this.body.accepts = this.rules;
+    return this;
+  }
+
+  /** The column heads' numbers from a query with one row per column: its `value` and `count`. */
+  totals<U, V, C>(q: Q<any, U>, value: FieldRef<U, V>, count: FieldRef<U, C>): KanbanB<R, U> {
+    this.body.totals = { query: q.name, value: value.name, count: count.name };
+    return this as unknown as KanbanB<R, U>;
+  }
+
+  private totalsWith(sum: string, format?: Format): this {
+    const t = this.body.totals as Record<string, unknown> | undefined;
+    if (t === undefined) throw new Error("declare the totals first: .totals(q, value, count)");
+    t.sum = sum;
+    t.format = format;
+    return this;
+  }
+
+  /** A sum per column in the totals' rows, as a number (declare the totals first). */
+  totalsSum<S>(sum: FieldRef<T, S>): this {
+    return this.totalsWith(sum.name);
+  }
+
+  /** A sum per column in the totals' rows, an amount in this ISO 4217 currency (declare the totals first). */
+  totalsMoneyIn<S>(sum: FieldRef<T, S>, code: string): this {
+    return this.totalsWith(sum.name, formats.money(undefined, code));
+  }
+
+  /** A sum per column in the totals' rows, an amount in the currency of another field of those rows (declare the
+   *  totals first). */
+  totalsMoney<S>(sum: FieldRef<T, S>, currency: FieldRef<T, string>): this {
+    return this.totalsWith(sum.name, formats.money(currency.name));
+  }
+
+  /** Per-column reads of the `paged` query: `arg`, a field of its request, gets the column's value; `size` cards a
+   *  page (1 to 100). */
+  pageBy<Req, V>(arg: FieldRef<Req, V>, size: number): this {
+    this.body.page = { arg: arg.name, size };
+    return this;
+  }
+
+  /** The card: `(c) => c.title(listing.f.title).subtitle(..).money(..).cover(..)`. */
+  card(build: (c: KanbanCardB<R>) => unknown): this {
+    const c = new KanbanCardB<R>();
+    build(c);
+    this.body.card = c;
+    return this;
+  }
+
+  /** What a click or Enter on a card runs, with the card's row. */
+  open(action: ActionRef): this {
+    this.body.open = action.name;
+    return this;
+  }
+
+  /** What a drop runs, with the card's row and `ui.moved`'s values; without it the board is read-only. */
+  moves(action: ActionRef): this {
+    this.body.move = action.name;
+    return this;
+  }
+
+  /** A `+` in each column (and lane) runs this; `ui.moved.column()` and `ui.moved.lane()` say where. */
+  add(action: ActionRef): this {
+    this.body.add = action.name;
+    return this;
+  }
+
+  /** The card's `…` menu (at most 12 items; Move to is the client's own): `(r) => [ui.menuItem(..)]`. */
+  menu(items: readonly MenuItemB[] | ((r: RowRef<R>) => readonly MenuItemB[])): this {
+    this.body.menu = some(typeof items === "function" ? items(new RowRef<R>()) : items);
+    return this;
+  }
+
+  /** What an empty column says. */
+  empty(t: Txt): this {
+    this.body.empty = txt(t);
+    return this;
+  }
+}
+
+/**
+ * A board (catalog 5): the rows of a `read_only` query as cards, `key` the field that names a card. Give it its
+ * columns (`.columns(..)` or `.columnsFrom(..)`) and its card (`.card(..)`); `.moves(..)` makes it a board cards are
+ * moved on.
+ */
+function kanban<R, K>(q: Q<any, R>, key: FieldRef<R, K>): KanbanB<R> {
+  return new KanbanB<R>(q.name, key.name);
+}
+
+/** A gallery being built over rows of type `R` (`ui.gallery(..)`). */
+export class GalleryB<R> extends Node {
+  declare readonly __row: (r: R) => R;
+
+  constructor(query: string, key: string, file: string) {
+    super("gallery", { query, key, file });
+  }
+
+  /** A string field: the image's caption. */
+  caption(f: FieldRef<R, string | undefined>): this {
+    this.body.caption = f.name;
+    return this;
+  }
+
+  /** A bool field marking the cover, drawn first as a large tile. */
+  cover(f: FieldRef<R, boolean | undefined>): this {
+    this.body.cover = { field: f.name };
+    return this;
+  }
+
+  private coverPart(): Record<string, unknown> {
+    const c = this.body.cover as Record<string, unknown> | undefined;
+    if (c === undefined) throw new Error("declare the cover field first: .cover(field)");
+    return c;
+  }
+
+  /** The action the client's Set as cover control runs, with the image's row (declare the cover first). */
+  coverAction(action: ActionRef): this {
+    this.coverPart().action = action.name;
+    return this;
+  }
+
+  /** The Set as cover control's label (declare the cover first). */
+  coverLabel(t: Txt): this {
+    this.coverPart().label = txt(t);
+    return this;
+  }
+
+  /** Uploads: each file goes up as it is picked, then `action` runs once with their ids in `files`, a file or a list
+   *  of files field of the request of its first call. */
+  upload<Req>(action: ActionRef, files: FieldRef<Req, File | readonly File[] | undefined>): this {
+    this.body.upload = { action: action.name, files: files.name };
+    return this;
+  }
+
+  /** The upload button's label (declare the upload first). */
+  uploadLabel(t: Txt): this {
+    const u = this.body.upload as Record<string, unknown> | undefined;
+    if (u) u.label = txt(t);
+    return this;
+  }
+
+  /** What a drop in a new place runs, with the image's row and `ui.moved.before()`, `.after()`, `.index()`. */
+  reorder(action: ActionRef): this {
+    this.body.reorder = action.name;
+    return this;
+  }
+
+  /** The plugin's actions on an image (`ui.menuItem(..)`, at most 8): the tile's menu and the viewer's bar. */
+  actions(items: readonly MenuItemB[] | ((r: RowRef<R>) => readonly MenuItemB[])): this {
+    this.body.actions = some(typeof items === "function" ? items(new RowRef<R>()) : items);
+    return this;
+  }
+
+  /** What an empty gallery says. */
+  empty(t: Txt): this {
+    this.body.empty = txt(t);
+    return this;
+  }
+
+  /** A line under the grid. */
+  help(t: Txt): this {
+    this.body.help = txt(t);
+    return this;
+  }
+}
+
+/**
+ * A record's images (catalog 5): the rows of a `read_only` query, `key` the field naming an image, `file` its single
+ * file. The client shows them and its viewer; every write is one of the plugin's actions.
+ */
+function gallery<R, K>(q: Q<any, R>, key: FieldRef<R, K>, file: FieldRef<R, File | undefined>): GalleryB<R> {
+  return new GalleryB<R>(q.name, key.name, file.name);
+}
+
 // ---------------------------------------------------------------------------------------------- the namespace
 
 /** The UI builders. */
@@ -5641,6 +6269,17 @@ export const ui = {
   composer,
   mentions,
   recipients,
+  // boards and galleries (catalog 5)
+  kanban,
+  column,
+  lane,
+  columnsFrom,
+  lanesFrom,
+  /** Where a card or an image was dropped (catalog 5): `ui.moved.column()`, `.lane()`, `.before()`, `.after()`,
+   *  `.index()`, read by a board's move and add actions, its rules and a gallery's reorder action. */
+  moved,
+  columnField,
+  gallery,
   // contributions
   nav,
   entry,

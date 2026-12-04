@@ -201,6 +201,35 @@ pub fn read_contract(d: &Descriptor, entity: &str) -> Result<Vec<crate::ReadFiel
         .collect())
 }
 
+/// What `d` reads of its dependencies that `installed` (the descriptors a workspace would have, `d`'s providers among
+/// them) does not give it, each with its check code: a provider that is not installed (`E_DEP_NOT_INSTALLED`), an
+/// entity it does not have or does not export read of (`E_DEP_READ_NOT_EXPORTED`), a field it does not have or has
+/// with another type (`E_DEP_READ_FIELD`).
+pub fn read_problems(d: &Descriptor, installed: &[Descriptor]) -> Vec<String> {
+    let mut problems = vec![];
+    for dep in &d.dependencies {
+        for r in &dep.reads {
+            let Some(p) = installed.iter().find(|x| x.id == dep.plugin) else {
+                problems.push(format!(
+                    "E_DEP_NOT_INSTALLED: it reads {}.{}, and {} is not installed",
+                    dep.plugin, r.entity, dep.plugin
+                ));
+                continue;
+            };
+            match read_contract(p, &r.entity) {
+                Err(e) => problems.push(format!("E_DEP_READ_NOT_EXPORTED: {e}")),
+                Ok(fields) => {
+                    let have = fields.into_iter().map(|f| (f.name, f.ty)).collect();
+                    for m in read_mismatches(r, &have) {
+                        problems.push(format!("E_DEP_READ_FIELD: {}.{m}", dep.plugin));
+                    }
+                }
+            }
+        }
+    }
+    problems
+}
+
 /// What a read declaration needs that a provider's fields (`have`: field -> wire type) do not give.
 pub fn read_mismatches(
     read: &crate::DependencyRead,

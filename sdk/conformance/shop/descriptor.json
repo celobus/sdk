@@ -1828,7 +1828,7 @@
     }
   ],
   "ui": {
-    "catalog": 4,
+    "catalog": 5,
     "commands": [
       {
         "icon": "search",

@@ -7,12 +7,18 @@
 //! `propose`: a new session starts it for the person who writes, a message to an open one is forwarded in its
 //! writer's request, and the head shows whose rights the run acts with (the speaker's). Offers whose update and win
 //! need `propose` and whose commission reads only with `sensitive`, which the assistant does not hold; an endpoint
-//! that writes to the dependency `crm`, which refuses the assistant's runs (`crm:write` is not among its scopes). Its
+//! that writes to the dependency `crm`, which refuses the assistant's runs (`crm:write` is not among its scopes). A
+//! listings screen of catalog revision 5: a board with columns and lanes from queries (every column part, a rule
+//! reading the target column, totals, per-column pages, a card with a cover, open, move, add and a menu), a board
+//! with listed columns and fixed lanes (a tone, a collapsed column, a warning and a blocking limit, a column without
+//! add and with its own rule), a record header with a cover, a gallery with every slot, and covers on a table, its
+//! compact row, a list and a map's popup. Its
 //! `--describe` must equal `../descriptor.json`, as the TypeScript and C# versions' must
 //! (`scripts/sdk-conformance.sh`).
 
 use celobus_sdk::access::{Access, Rel};
 use celobus_sdk::prelude::*;
+use celobus_sdk::ui::Row;
 use celobus_sdk::ui::*;
 
 pub const MANAGER: Role = Role::new("manager").title("Deal manager");
@@ -214,6 +220,185 @@ pub struct SessionsParams {
 
 pub const SESSIONS: ScreenKey<SessionsParams> = ScreenKey::new("sessions");
 
+// Where a listing is (catalog 5): the columns of the listings board.
+#[derive(Message, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ListingStage {
+    #[default]
+    Lead,
+    Listed,
+    Offer,
+    Sold,
+}
+
+// A listing on the board: its stage and agent (the board's columns and lanes), a price, labels, a cover.
+#[derive(Message, Clone, Debug, Default)]
+pub struct Listing {
+    pub id: String,
+    pub title: String,
+    pub line: String,
+    pub stage: ListingStage,
+    pub agent: String,
+    pub owner_id: String,
+    pub price: Decimal,
+    pub currency: String,
+    pub labels: Vec<String>,
+    pub signed: bool,
+    pub cover: Option<File>,
+    pub lat: f64,
+    pub lon: f64,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct ListingsRequest {
+    pub stage: ListingStage,
+    pub page_token: String,
+    pub page_size: i32,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct ListingsResponse {
+    pub listings: Vec<Listing>,
+    pub next_page_token: String,
+}
+
+// A stage as the plugin's members define it: the board's columns from a query.
+#[derive(Message, Clone, Debug, Default)]
+pub struct StageRow {
+    pub id: ListingStage,
+    pub name: String,
+    pub tone: String,
+    pub position: i32,
+    pub folded: bool,
+    pub wip: i32,
+    pub wip_mode: String,
+    pub open: bool,
+    pub needs_signed: bool,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct StagesResponse {
+    pub stages: Vec<StageRow>,
+}
+
+// An agent of the office: the board's lanes from a query.
+#[derive(Message, Clone, Debug, Default)]
+pub struct AgentRow {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct AgentsResponse {
+    pub agents: Vec<AgentRow>,
+}
+
+// A column's numbers: how many listings and their sum.
+#[derive(Message, Clone, Debug, Default)]
+pub struct StageTotal {
+    pub stage: ListingStage,
+    pub count: i64,
+    pub price: Decimal,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct TotalsResponse {
+    pub totals: Vec<StageTotal>,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct MoveListingRequest {
+    pub id: String,
+    pub stage: ListingStage,
+    pub agent: String,
+    pub before: String,
+    pub index: i32,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct NewListingRequest {
+    pub stage: ListingStage,
+    pub agent: String,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct ListingStagesRequest {}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct ListingAgentsRequest {}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct ListingTotalsRequest {}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct ListingRequest {
+    pub id: String,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct PhotosRequest {
+    pub id: String,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct ArchiveListingRequest {
+    pub id: String,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct SetCoverRequest {
+    pub id: String,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct DeletePhotoRequest {
+    pub id: String,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct ListingView {
+    pub title: String,
+    pub cover: Option<File>,
+}
+
+// A listing's photo: its file, caption and whether it is the cover.
+#[derive(Message, Clone, Debug, Default)]
+pub struct Photo {
+    pub id: String,
+    pub file: File,
+    pub caption: String,
+    pub is_cover: bool,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct PhotosResponse {
+    pub photos: Vec<Photo>,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct AddPhotosRequest {
+    pub listing: String,
+    pub files: Vec<File>,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct MovePhotoRequest {
+    pub id: String,
+    pub after: String,
+    pub index: i32,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct Done {
+    pub ok: bool,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct ListingsParams {
+    pub listing: Option<String>,
+}
+
+pub const LISTINGS: ScreenKey<ListingsParams> = ScreenKey::new("listings");
+
 async fn quarters(_: Ctx, _: QuartersRequest) -> Result<QuartersResponse> {
     Ok(QuartersResponse::default())
 }
@@ -224,6 +409,58 @@ async fn deals(_: Ctx, _: DealsRequest) -> Result<DealsResponse> {
 
 async fn days(_: Ctx, _: DaysRequest) -> Result<DaysResponse> {
     Ok(DaysResponse::default())
+}
+
+async fn listings(_: Ctx, _: ListingsRequest) -> Result<ListingsResponse> {
+    Ok(ListingsResponse::default())
+}
+
+async fn listing_stages(_: Ctx, _: ListingStagesRequest) -> Result<StagesResponse> {
+    Ok(StagesResponse::default())
+}
+
+async fn listing_agents(_: Ctx, _: ListingAgentsRequest) -> Result<AgentsResponse> {
+    Ok(AgentsResponse::default())
+}
+
+async fn listing_totals(_: Ctx, _: ListingTotalsRequest) -> Result<TotalsResponse> {
+    Ok(TotalsResponse::default())
+}
+
+async fn listing(_: Ctx, _: ListingRequest) -> Result<ListingView> {
+    Ok(ListingView::default())
+}
+
+async fn photos(_: Ctx, _: PhotosRequest) -> Result<PhotosResponse> {
+    Ok(PhotosResponse::default())
+}
+
+async fn move_listing(_: Ctx, _: MoveListingRequest) -> Result<Done> {
+    Ok(Done { ok: true })
+}
+
+async fn new_listing(_: Ctx, _: NewListingRequest) -> Result<Done> {
+    Ok(Done { ok: true })
+}
+
+async fn archive_listing(_: Ctx, _: ArchiveListingRequest) -> Result<Done> {
+    Ok(Done { ok: true })
+}
+
+async fn add_photos(_: Ctx, _: AddPhotosRequest) -> Result<Done> {
+    Ok(Done { ok: true })
+}
+
+async fn move_photo(_: Ctx, _: MovePhotoRequest) -> Result<Done> {
+    Ok(Done { ok: true })
+}
+
+async fn set_cover(_: Ctx, _: SetCoverRequest) -> Result<Done> {
+    Ok(Done { ok: true })
+}
+
+async fn delete_photo(_: Ctx, _: DeletePhotoRequest) -> Result<Done> {
+    Ok(Done { ok: true })
 }
 
 async fn sessions(_: Ctx, _: SessionsRequest) -> Result<SessionsResponse> {
@@ -625,6 +862,218 @@ fn atlas_screen() -> Screen {
     })
 }
 
+// Listings (catalog 5): a board whose columns and lanes come from queries, a board of listed columns and fixed lanes,
+// the open listing's head and photos, and covers on a table, a list and a map.
+fn listings_screen() -> Screen {
+    Screen::build(LISTINGS, |s| {
+        let open_id = s.param(ListingsParams::listing);
+        s.title("Listings");
+        let rows = s.query(
+            "listings",
+            Query::call(listings)
+                .rows(ListingsResponse::listings)
+                .paged(),
+        );
+        let stages = s.query(
+            "stages",
+            Query::call(listing_stages).rows(StagesResponse::stages),
+        );
+        let agents = s.query(
+            "agents",
+            Query::call(listing_agents).rows(AgentsResponse::agents),
+        );
+        let totals = s.query(
+            "totals",
+            Query::call(listing_totals).rows(TotalsResponse::totals),
+        );
+        let record = s.query(
+            "listing",
+            Query::call(listing).arg(ListingRequest::id, open_id.or_empty()),
+        );
+        let shots = s.query(
+            "photos",
+            Query::call(photos)
+                .arg(PhotosRequest::id, open_id.or_empty())
+                .rows(PhotosResponse::photos),
+        );
+        let open = s.row_action("open_listing", &rows, |a, r| {
+            a.set_param(open_id, r.get(Listing::id))
+        });
+        let moves = s.row_action("move_listing", &rows, |a, r| {
+            a.call(move_listing, |c| {
+                c.arg(MoveListingRequest::id, r.get(Listing::id))
+                    .arg(MoveListingRequest::stage, moved::column(Listing::stage))
+                    .arg(MoveListingRequest::agent, moved::lane(Listing::agent))
+                    .arg(MoveListingRequest::before, moved::before(Listing::id))
+                    .arg(MoveListingRequest::index, moved::index())
+            })
+            .on_error(|e| e.toast_error())
+        });
+        let moves_stage = s.row_action("move_stage", &rows, |a, r| {
+            a.call(move_listing, |c| {
+                c.arg(MoveListingRequest::id, r.get(Listing::id))
+                    .arg(MoveListingRequest::stage, moved::column(Listing::stage))
+            })
+        });
+        let add = s.action("new_listing", |a| {
+            a.call(new_listing, |c| {
+                c.arg(NewListingRequest::stage, moved::column(Listing::stage))
+                    .arg(NewListingRequest::agent, moved::lane(Listing::agent))
+            })
+        });
+        let archive = s.row_action("archive_listing", &rows, |a, r| {
+            a.call(archive_listing, |c| {
+                c.arg(ArchiveListingRequest::id, r.get(Listing::id))
+            })
+        });
+        let upload = s.action("add_photos", |a| {
+            a.call(add_photos, |c| {
+                c.arg(AddPhotosRequest::listing, open_id.or_empty())
+            })
+        });
+        let reorder = s.row_action("move_photo", &shots, |a, r| {
+            a.call(move_photo, |c| {
+                c.arg(MovePhotoRequest::id, r.get(Photo::id))
+                    .arg(MovePhotoRequest::after, moved::after(Photo::id))
+                    .arg(MovePhotoRequest::index, moved::index())
+            })
+        });
+        let cover = s.row_action("set_cover", &shots, |a, r| {
+            a.call(set_cover, |c| c.arg(SetCoverRequest::id, r.get(Photo::id)))
+        });
+        let delete = s.row_action("delete_photo", &shots, |a, r| {
+            a.confirm(Confirm::danger("Delete this photo?"))
+                .call(delete_photo, |c| {
+                    c.arg(DeletePhotoRequest::id, r.get(Photo::id))
+                })
+        });
+        stack([
+            kanban(&rows, Listing::id)
+                .columns_from(
+                    Listing::stage,
+                    columns_from(&stages, StageRow::id, StageRow::name)
+                        .tone(StageRow::tone)
+                        .order(StageRow::position)
+                        .collapsed(StageRow::folded)
+                        .limit(StageRow::wip)
+                        .limit_mode(StageRow::wip_mode)
+                        .add(StageRow::open),
+                )
+                .lanes_from(
+                    Listing::agent,
+                    lanes_from(&agents, AgentRow::id, AgentRow::name),
+                )
+                .accepts(
+                    |r| {
+                        not(column_field(StageRow::needs_signed).eq(lit(true)))
+                            .or(r.get(Listing::signed).eq(lit(true)))
+                    },
+                    "Needs a signed agreement.",
+                )
+                .totals(&totals, StageTotal::stage, StageTotal::count)
+                .totals_money_in(StageTotal::price, "USD")
+                .page_by(ListingsRequest::stage, 20)
+                .card(|c| {
+                    c.title(Listing::title)
+                        .subtitle(Listing::line)
+                        .money(Listing::price, Listing::currency)
+                        .badge(Listing::labels)
+                        .member(Listing::owner_id)
+                        .cover(Listing::cover)
+                        .cover_icon("building-2")
+                })
+                .open(&open)
+                .moves(&moves)
+                .add(&add)
+                .menu(|_| [menu_item("Archive listing", &archive).danger()])
+                .empty("No listings here")
+                .into(),
+            kanban(&rows, Listing::id)
+                .columns(
+                    Listing::stage,
+                    [
+                        column(ListingStage::Lead, "Lead").collapsed(),
+                        column(ListingStage::Listed, "Listed").limit(8),
+                        column(ListingStage::Offer, "Under offer")
+                            .tone(Tone::Attention)
+                            .limit_block(3),
+                        column(ListingStage::Sold, "Sold")
+                            .tone(Tone::Ok)
+                            .no_add()
+                            .accepts(
+                                |r: Row<Listing>| r.get(Listing::stage).eq(ListingStage::Offer),
+                                "Sold only from Under offer.",
+                            ),
+                    ],
+                )
+                .lanes(
+                    Listing::agent,
+                    [lane("ana", "Ana"), lane("bo", "Bo").collapsed()],
+                )
+                .fixed_lanes()
+                .card(|c| {
+                    c.title(Listing::title)
+                        .cover(Listing::cover)
+                        .cover_initials()
+                })
+                .moves(&moves_stage)
+                .into(),
+            stack([
+                record_header(record.field(ListingView::title))
+                    .cover(record.field(ListingView::cover))
+                    .cover_icon("building-2")
+                    .into(),
+                gallery(&shots, Photo::id, Photo::file)
+                    .caption(Photo::caption)
+                    .cover(Photo::is_cover)
+                    .cover_action(&cover)
+                    .cover_label("Set as cover")
+                    .upload(&upload, AddPhotosRequest::files)
+                    .upload_label("Add photos")
+                    .reorder(&reorder)
+                    .actions(|_| [menu_item("Delete", &delete).icon("trash-2").danger()])
+                    .empty("No photos yet")
+                    .help("The cover shows on the board, in lists and on the map.")
+                    .into(),
+            ])
+            .visible(not(open_id.val().empty())),
+            table(&rows)
+                .col(Listing::title, "Listing")
+                .with_cover(Listing::cover)
+                .cover_initials()
+                .money(Listing::price, "Price", Listing::currency)
+                .open(&open)
+                .compact(|r| {
+                    row_view(r.get(Listing::title))
+                        .cover(Listing::cover)
+                        .cover_icon("building-2")
+                })
+                .into(),
+            list(&rows, Listing::title)
+                .subtitle(Listing::line)
+                .cover(Listing::cover)
+                .cover_icon("building-2")
+                .open(&open)
+                .into(),
+            viz::geo::map()
+                .title("Listings")
+                .connection("maps")
+                .layer(
+                    MapLayer::points(&rows)
+                        .lat(Listing::lat)
+                        .lon(Listing::lon)
+                        .id(Listing::id)
+                        .cover(Listing::cover)
+                        .popup(Listing::title)
+                        .popup_subtitle(Listing::line)
+                        .popup_open(&open)
+                        .popup_cover_icon("building-2"),
+                )
+                .into(),
+        ])
+    })
+}
+
 pub fn plugin() -> Plugin {
     Plugin::new("atlas", env!("CARGO_PKG_VERSION"))
         .title("Atlas")
@@ -692,7 +1141,88 @@ pub fn plugin() -> Plugin {
                 .describe("Copies an offer to the CRM as a lead.")
                 .scopes([PROPOSE]),
         )
-        .ui(Ui::new().screen(atlas_screen()).screen(sessions_screen()))
+        .endpoint(
+            Endpoint::new(listings)
+                .describe("The listings of a stage.")
+                .ui()
+                .read_only(),
+        )
+        .endpoint(
+            Endpoint::new(listing_stages)
+                .describe("The stages of the listings board.")
+                .ui()
+                .read_only(),
+        )
+        .endpoint(
+            Endpoint::new(listing_agents)
+                .describe("The agents of the office.")
+                .ui()
+                .read_only(),
+        )
+        .endpoint(
+            Endpoint::new(listing_totals)
+                .describe("How many listings each stage holds and their sum.")
+                .ui()
+                .read_only(),
+        )
+        .endpoint(
+            Endpoint::new(listing)
+                .describe("A listing's head.")
+                .ui()
+                .read_only(),
+        )
+        .endpoint(
+            Endpoint::new(photos)
+                .describe("A listing's photos, the cover first.")
+                .ui()
+                .read_only(),
+        )
+        .endpoint(
+            Endpoint::new(move_listing)
+                .describe("Moves a listing to a stage and an agent.")
+                .ui()
+                .idempotency(Idempotency::Optional),
+        )
+        .endpoint(
+            Endpoint::new(new_listing)
+                .describe("Adds a listing to a stage.")
+                .ui()
+                .idempotency(Idempotency::Optional),
+        )
+        .endpoint(
+            Endpoint::new(archive_listing)
+                .describe("Archives a listing.")
+                .ui()
+                .idempotency(Idempotency::Optional),
+        )
+        .endpoint(
+            Endpoint::new(add_photos)
+                .describe("Adds uploaded photos to a listing.")
+                .ui()
+                .idempotency(Idempotency::Optional),
+        )
+        .endpoint(
+            Endpoint::new(move_photo)
+                .describe("Moves a photo after another.")
+                .ui()
+                .idempotency(Idempotency::Optional),
+        )
+        .endpoint(
+            Endpoint::new(set_cover)
+                .describe("Makes a photo the listing's cover.")
+                .ui()
+                .idempotency(Idempotency::Optional),
+        )
+        .endpoint(
+            Endpoint::new(delete_photo)
+                .describe("Deletes a photo.")
+                .ui()
+                .idempotency(Idempotency::Optional),
+        )
+        .ui(Ui::new()
+            .screen(atlas_screen())
+            .screen(sessions_screen())
+            .screen(listings_screen()))
 }
 
 fn main() {

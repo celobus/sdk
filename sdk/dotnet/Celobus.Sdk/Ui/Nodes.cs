@@ -60,7 +60,7 @@ public static class NodeExtensions
     }
 }
 
-/// <summary>A field item, a metric, a text, a chart or a card's trailing value: what takes a format (<see cref="Formats"/>).</summary>
+/// <summary>A field item, a metric, a text, a chart, a card's trailing value or a board card's field: what takes a format (<see cref="Formats"/>).</summary>
 public interface IFormatted;
 
 /// <summary>Formats of a field item, a metric, a text, a chart or a card's trailing value (normative semantics in the proposal §4.6).</summary>
@@ -78,6 +78,7 @@ public static class Formats
         {
             case FieldItem f: f.Obj["format"] = format; break;
             case CardNode c: c.Body["trailing_format"] = format; break;
+            case KanbanCardField k: k.Obj["format"] = format; break;
             case Node n: n.Body["format"] = format; break;
         }
         return x;
@@ -263,7 +264,7 @@ public sealed class TabsNode : Node
 }
 
 /// <summary>A table over a query's rows; columns and row values are fields of the row message.</summary>
-public sealed class TableNode<TRow> : Node
+public sealed partial class TableNode<TRow> : Node
 {
     private readonly List<object> _columns;
     private readonly List<object> _rowActions;
@@ -433,7 +434,7 @@ public sealed class TableNode<TRow> : Node
 }
 
 /// <summary>A row drawn as a list item (<see cref="Row{TRow}.View"/>): title, subtitle, an amount and a status at the end, an avatar or icon at the start.</summary>
-public sealed class RowView<TRow> : IUiJson
+public sealed partial class RowView<TRow> : IUiJson
 {
     private readonly UiObj _o = new();
 
@@ -494,7 +495,7 @@ public sealed class RowView<TRow> : IUiJson
 }
 
 /// <summary>A list over a query's rows: a title per row, optionally a subtitle, meta, avatar, icon, status.</summary>
-public sealed class ListNode<TRow> : Node
+public sealed partial class ListNode<TRow> : Node
 {
     internal ListNode(string query, string title) : base("list")
     {
@@ -1252,7 +1253,7 @@ public static class MapLayer
 }
 
 /// <summary>A map layer being built over rows of type <typeparamref name="TRow"/>.</summary>
-public sealed class MapLayerSpec<TRow>
+public sealed partial class MapLayerSpec<TRow>
 {
     private readonly string _type;
     private readonly string? _query;
@@ -1339,6 +1340,7 @@ public sealed class MapLayerSpec<TRow>
         if (_title is not null) o["title"] = _title;
         if (_options is not null) o["options"] = new OptionsJson(_options.DeepClone().AsObject());
         if (_select is not null) o["select"] = _select.DeepClone();
+        if (_popup is not null) o["popup"] = _popup;
         return o;
     }
 }
@@ -1731,7 +1733,7 @@ public sealed class Crumb : IUiJson
 /// The head of a record (a panel or a page): <c>Ui.RecordHeader(title).Short(..).Subtitle(..).Tags(..).Actions(..).Menu(..)</c>;
 /// on a phone the title moves to the top bar, the actions to the bottom bar and the menu to an action sheet.
 /// </summary>
-public sealed class RecordHeaderNode : Node
+public sealed partial class RecordHeaderNode : Node
 {
     private readonly List<object> _tags;
     private readonly List<object> _actions;

@@ -611,7 +611,7 @@ public class UiTests
               "open":{"screen":"invoices"}}}
             """, ui["home"]![0]!["node"]);
         Same("""{"en":{"viz.share":"Share"}}""", ui["texts"]);
-        Assert.Equal(4, ui["catalog"]!.GetValue<int>());
+        Assert.Equal(5, ui["catalog"]!.GetValue<int>());
     }
 
     [Fact]
@@ -971,7 +971,7 @@ public class UiTests
                 .Text("de", "nav.billing", "Abrechnung")
                 .Text("en", "cmd.pay", "Pay one");
                 var j = ui.Build();
-                Assert.Equal(4, j["catalog"]!.GetValue<int>());
+                Assert.Equal(5, j["catalog"]!.GetValue<int>());
                 Same(
                 """
             [{"title":{"key":"nav.billing"},"icon":"receipt","entries":[
@@ -997,6 +997,6 @@ public class UiTests
 
         // building twice gives the same document
         Assert.True(JsonNode.DeepEquals(j, ui.Build()));
-        Same("""{"catalog":4}""", new PluginUi().Build());
+        Same("""{"catalog":5}""", new PluginUi().Build());
     }
 }

@@ -18,8 +18,11 @@ use serde_json::Value as Json;
 /// revision 3 the app-like primitives `stream`, `post`, `process`, `strip`, `composer`, `header`, the `pick` input,
 /// options of `split`, `list`, `icon_button`, `agent_run` and state, the steps `draft`, `reply_to`, `scroll_to`,
 /// `copy`, `merge`, the query options `older`, `debounce_ms`, `join`, and the formats `elapsed`, `countdown`,
-/// `span`; it deprecated `chat`; revision 4 time travel in a `viz`, `time`, and maps, the family `geo`).
-pub const CATALOG: u32 = 4;
+/// `span`; it deprecated `chat`; revision 4 time travel in a `viz`, `time`, and maps, the family `geo`; revision 5
+/// the board `kanban`, the `gallery`, the values `{move: …}` and `{column: …}`, and covers: `cover` and
+/// `cover_fallback` on a record header, a table's first column, a list, a row view and a card, the map `points` role
+/// `cover` and its `popup`).
+pub const CATALOG: u32 = 5;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
@@ -101,6 +104,39 @@ pub enum Value {
     Result(String),
     /// Inside `on_error`: what failed.
     Error(ErrorField),
+    /// Where a card or an image was dropped (catalog 5): in a board's `move` (and `column`, `lane` in its `add` and
+    /// its rules), in a gallery's `reorder` (`before`, `after`, `index`).
+    Move(MoveField),
+    /// A field of the target column's row, in a board's rules when its columns come from a query (catalog 5).
+    Column(String),
+}
+
+/// What a drop says (catalog 5).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MoveField {
+    /// The target column's value (of the board's `columns.by`).
+    Column,
+    /// The target lane's value (of the board's `lanes.by`).
+    Lane,
+    /// The key of the card (or image) now before it; empty at the start.
+    Before,
+    /// The key of the card (or image) now after it; empty at the end.
+    After,
+    /// Its 0-based place among the loaded cards (or images) there.
+    Index,
+}
+
+impl MoveField {
+    pub fn name(self) -> &'static str {
+        match self {
+            MoveField::Column => "column",
+            MoveField::Lane => "lane",
+            MoveField::Before => "before",
+            MoveField::After => "after",
+            MoveField::Index => "index",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -733,6 +769,9 @@ pub enum Kind {
     Process(Process),
     Strip(Strip),
     Composer(ComposerNode),
+    // catalog 5
+    Kanban(Kanban),
+    Gallery(Gallery),
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -1040,6 +1079,11 @@ pub struct Column {
     /// An avatar before the value: a row field with a picture URL or initials (`HW`), else the value's initials.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
+    /// The row's image before the value: a single `File` row field (catalog 5; the first column only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_fallback: Option<CoverFallback>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -1096,6 +1140,11 @@ pub struct RowView {
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<StatusField>,
+    /// The row's image: a single `File` row field (catalog 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_fallback: Option<CoverFallback>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -1170,6 +1219,11 @@ pub struct List {
     /// filtered (catalog 4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search_state: Option<String>,
+    /// The row's image: a single `File` row field (catalog 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_fallback: Option<CoverFallback>,
 }
 
 /// A list row's agent tile: row fields of the glyph and of the engine (`claude`, `codex`, `pi`).
@@ -1443,6 +1497,9 @@ pub struct MapLayer {
     /// regions, marks and change; the drawn polygon (GeoJSON text) for `area`. Null when nothing is picked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub select: Option<Bind>,
+    /// `points` only: the picked place's popup (catalog 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub popup: Option<MapPopup>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -1475,6 +1532,8 @@ pub enum RoleType {
     Number,
     Bool,
     Shape,
+    /// A single `File` (catalog 5).
+    File,
     Any,
 }
 
@@ -1508,6 +1567,7 @@ impl MapLayerKind {
                 ("stage", false, Any),
                 ("flag", false, Bool),
                 ("frame", false, Any),
+                ("cover", false, File),
             ],
             MapLayerKind::Hex => &[
                 ("lat", true, Number),
@@ -2039,6 +2099,11 @@ pub struct RecordHeader {
     pub expand: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub close: Option<String>,
+    /// The record's image: a value holding a single `File` (catalog 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_fallback: Option<CoverFallback>,
 }
 
 /// An agent's run on a record: who, its state, its steps, Stop and a message box. The data is the plugin's (a
@@ -3375,6 +3440,303 @@ pub struct Readonly {
     pub reason: Text,
 }
 
+// ---------------------------------------------------------------------------------------------- catalog 5
+
+/// The most columns (or lanes) a board lists ([`Groups::list`]).
+pub const KANBAN_MAX_GROUPS: usize = 24;
+/// The most fields of a kanban card.
+pub const CARD_MAX_FIELDS: usize = 4;
+/// The most badges of a kanban card.
+pub const CARD_MAX_BADGES: usize = 3;
+/// The most rules (`accepts`) in one place: a column, or the board.
+pub const KANBAN_MAX_RULES: usize = 8;
+/// The most items of a card's menu.
+pub const KANBAN_MAX_MENU: usize = 12;
+/// The most cards of one column read at a time (`page.size`).
+pub const KANBAN_MAX_PAGE: u32 = 100;
+/// The most actions of a gallery.
+pub const GALLERY_MAX_ACTIONS: usize = 8;
+
+/// A board (catalog 5): the rows of a query as cards in columns, the columns the values of a field of the rows
+/// (`columns.by`), optionally split into swimlanes by a second field (`lanes.by`). A drop (drag, keyboard, Move to)
+/// runs the plugin's `move` action with the target in `{move: …}`; nothing is moved by the client but on screen.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Kanban {
+    /// A `read_only` query with `rows`: the cards.
+    pub query: String,
+    /// The row field that names a card (live updates merge by it; `{move: before|after}` are keys).
+    pub key: String,
+    /// The columns: the grouping field and its values.
+    pub columns: Groups,
+    /// Swimlanes: a second grouping, each value a horizontal band.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lanes: Option<Groups>,
+    /// Rules every target column applies to a drop (all must hold; the first that fails gives the reason).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accepts: Vec<Accept>,
+    /// One row per column with its count (and sum): the column heads' numbers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub totals: Option<KanbanTotals>,
+    /// Per-column reads: the query is read once per shown column with `arg` set to its value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<KanbanPage>,
+    pub card: KanbanCard,
+    /// What a click or Enter on a card runs (`{row}` is the card).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<String>,
+    /// What a drop runs: `{row}` the card, `{move: column | lane | before | after | index}` where it landed. Without
+    /// it the board is read-only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#move: Option<String>,
+    /// A `+` in each column (and lane) runs this: `{move: column | lane}` is where the new card goes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub add: Option<String>,
+    /// The card's `…` menu (`{row}` is the card); the client adds Move to when `move` is declared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub menu: Vec<MenuItem>,
+    /// What an empty column says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empty: Option<Text>,
+}
+
+/// A grouping of a board's cards: the field `by` and its values, listed (`list`) or read from a query (`from`):
+/// exactly one of the two.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Groups {
+    /// A row field of the cards (a single enum, string, bool, int32, int64, uuid, ref or date).
+    pub by: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub list: Vec<Group>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<GroupsFrom>,
+    /// Lanes only: cards never change lane (a drop moves them between the columns of their own lane).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fixed: bool,
+}
+
+/// A column (or a lane) of a listed grouping.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Group {
+    /// A value of `by` (an enum's value, a string, a bool, a number).
+    pub value: Json,
+    pub label: Text,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
+    /// Drawn folded (a narrow rail with its name and count) until the viewer opens it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub collapsed: bool,
+    /// Columns only: how many cards it is meant to hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<GroupLimit>,
+    /// Columns only: `false` takes the board's `+` away from this column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub add: Option<bool>,
+    /// Columns only: rules a drop into this column must pass.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accepts: Vec<Accept>,
+}
+
+/// A column's limit: `warn` shows the excess, `block` refuses drops (and its `+`) once it is full.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GroupLimit {
+    pub max: u32,
+    #[serde(default, skip_serializing_if = "LimitMode::is_warn")]
+    pub mode: LimitMode,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LimitMode {
+    #[default]
+    Warn,
+    Block,
+}
+
+impl LimitMode {
+    fn is_warn(&self) -> bool {
+        *self == LimitMode::Warn
+    }
+}
+
+/// The columns (or lanes) as the rows of a query: row fields of each part.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GroupsFrom {
+    /// A `read_only` query with `rows`.
+    pub query: String,
+    /// The value of `by` the column holds.
+    pub value: String,
+    pub label: String,
+    /// A string holding a tone's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
+    /// An int the columns are sorted by (else the rows' order).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<String>,
+    /// A bool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collapsed: Option<String>,
+    /// Columns only: an int, the limit's `max` (0 is none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<String>,
+    /// Columns only: a string, `warn` or `block`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_mode: Option<String>,
+    /// Columns only: a bool; the column offers `+` only when it is true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub add: Option<String>,
+}
+
+/// A rule of a drop: `when` must hold (it reads `{row}`, the card as it is, `{move: column | lane}`, the target, and
+/// on the board's rules of columns from a query `{column: <field>}`, the target column's row); `reason` is shown on a
+/// column that refuses.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Accept {
+    pub when: Cond,
+    pub reason: Text,
+}
+
+/// The column heads' numbers: one row per column.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct KanbanTotals {
+    /// A query with `rows`.
+    pub query: String,
+    /// The column's value (a field of `columns.by`'s type).
+    pub value: String,
+    /// An int.
+    pub count: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sum: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<Format>,
+}
+
+/// Per-column paging: `arg` (a request field of `columns.by`'s type) gets the column's value, `size` the page size
+/// of the `paged` query.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct KanbanPage {
+    pub arg: String,
+    pub size: u32,
+}
+
+/// A card: row fields by path; the client lays it out.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct KanbanCard {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<CardField>,
+    /// Status chips (an enum or string with a tone per value; a list of strings as tags).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub badges: Vec<StatusField>,
+    /// A member id, drawn as their avatar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<String>,
+    /// A picture URL or initials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    /// A single `File`: the card's image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_fallback: Option<CoverFallback>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CardField {
+    pub field: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<Format>,
+}
+
+/// What stands where a cover has no image to show: an icon of the kit, or the initials of the place's title;
+/// exactly one. Absent: the icon `image`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct CoverFallback {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub initials: bool,
+}
+
+/// A record's images (catalog 5): a grid with the cover first, the client's viewer, and the plugin's own actions;
+/// the client writes nothing by itself.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Gallery {
+    /// A `read_only` query with `rows`: the images, in the plugin's order.
+    pub query: String,
+    /// The row field naming an image.
+    pub key: String,
+    /// A single `File` row field.
+    pub file: String,
+    /// A string row field: the caption.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<GalleryCover>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload: Option<GalleryUpload>,
+    /// What a drop in a new place runs: `{row}` and `{move: before | after | index}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reorder: Option<String>,
+    /// The plugin's actions on an image (`{row}`): the tile's menu and the viewer's bar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<MenuItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empty: Option<Text>,
+    /// A line under the grid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help: Option<Text>,
+}
+
+/// The cover: a bool row field marking it, and the action the client's Set as cover control runs.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GalleryCover {
+    pub field: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<Text>,
+}
+
+/// Uploads: each file goes up as it is picked, then `action` runs once with their ids in `files`, a file field of
+/// the request of its first `call`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GalleryUpload {
+    pub action: String,
+    pub files: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<Text>,
+}
+
+/// A map `points` layer's popup (catalog 5): the picked place's cover (its `cover` role), title, subtitle and Open.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapPopup {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    /// An action run with `{row}`, the place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_fallback: Option<CoverFallback>,
+}
+
 impl Kind {
     /// The primitive's name in the document (`table`, `icon_button`).
     pub fn name(&self) -> &'static str {
@@ -3421,6 +3783,8 @@ impl Kind {
             Kind::Process(_) => "process",
             Kind::Strip(_) => "strip",
             Kind::Composer(_) => "composer",
+            Kind::Kanban(_) => "kanban",
+            Kind::Gallery(_) => "gallery",
         }
     }
 
@@ -3445,6 +3809,8 @@ impl Kind {
                 | Kind::Process(_)
                 | Kind::Strip(_)
                 | Kind::Composer(_)
+                | Kind::Kanban(_)
+                | Kind::Gallery(_)
         )
     }
 
@@ -3457,6 +3823,26 @@ impl Kind {
             )
         };
         match self {
+            Kind::Kanban(_) | Kind::Gallery(_) => 5,
+            Kind::RecordHeader(h) if h.cover.is_some() || h.cover_fallback.is_some() => 5,
+            Kind::Table(t)
+                if t.columns
+                    .iter()
+                    .any(|c| c.cover.is_some() || c.cover_fallback.is_some())
+                    || t.compact
+                        .as_ref()
+                        .is_some_and(|v| v.cover.is_some() || v.cover_fallback.is_some()) =>
+            {
+                5
+            }
+            Kind::List(l) if l.cover.is_some() || l.cover_fallback.is_some() => 5,
+            Kind::Viz(v)
+                if v.layers
+                    .iter()
+                    .any(|l| l.popup.is_some() || l.fields.contains_key("cover")) =>
+            {
+                5
+            }
             Kind::Split(s) if s.sidebar.is_some() => 4,
             Kind::List(l)
                 if l.tile.is_some()

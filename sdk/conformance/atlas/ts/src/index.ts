@@ -7,8 +7,12 @@
 // `propose`: a new session starts it for the person who writes, a message to an open one is forwarded in its writer's
 // request, and the head shows whose rights the run acts with (the speaker's). Offers whose update and win need
 // `propose` and whose commission reads only with `sensitive`, which the assistant does not hold; an endpoint that
-// writes to the dependency `crm`, which refuses the assistant's runs (`crm:write` is not among its scopes).
-// `--describe` must print sdk/conformance/atlas/descriptor.json.
+// writes to the dependency `crm`, which refuses the assistant's runs (`crm:write` is not among its scopes). A listings
+// screen of catalog revision 5: a board with columns and lanes from queries (every column part, a rule reading the
+// target column, totals, per-column pages, a card with a cover, open, move, add and a menu), a board with listed
+// columns and fixed lanes (a tone, a collapsed column, a warning and a blocking limit, a column without add and with
+// its own rule), a record header with a cover, a gallery with every slot, and covers on a table, its compact row, a
+// list and a map's popup. `--describe` must print sdk/conformance/atlas/descriptor.json.
 import { Decimal, endpoint, entity, plugin, role, t, ui, workspace } from '@celobus/sdk';
 import * as platform from '@celobus/sdk/platform';
 
@@ -130,6 +134,78 @@ export const sessionsParams = t.message('SessionsParams', { id: t.text().optiona
 
 export const SESSIONS = ui.screenKey('sessions', sessionsParams);
 
+// Where a listing is (catalog 5): the columns of the listings board.
+export const listingStage = t.enum('ListingStage', ['lead', 'listed', 'offer', 'sold']);
+
+// A listing on the board: its stage and agent (the board's columns and lanes), a price, labels, a cover.
+export const listing = t.message('Listing', {
+  id: t.text(),
+  title: t.text(),
+  line: t.text(),
+  stage: listingStage,
+  agent: t.text(),
+  ownerId: t.text(),
+  price: t.decimal(),
+  currency: t.text(),
+  labels: t.array(t.text()),
+  signed: t.bool(),
+  cover: t.file().optional(),
+  lat: t.double(),
+  lon: t.double(),
+});
+export const listingsRequest = t.message('ListingsRequest', { stage: listingStage, pageToken: t.text(), pageSize: t.int() });
+export const listingsResponse = t.message('ListingsResponse', { listings: t.array(listing), nextPageToken: t.text() });
+
+// A stage as the plugin's members define it: the board's columns from a query.
+export const stageRow = t.message('StageRow', {
+  id: listingStage,
+  name: t.text(),
+  tone: t.text(),
+  position: t.int(),
+  folded: t.bool(),
+  wip: t.int(),
+  wipMode: t.text(),
+  open: t.bool(),
+  needsSigned: t.bool(),
+});
+export const stagesResponse = t.message('StagesResponse', { stages: t.array(stageRow) });
+
+// An agent of the office: the board's lanes from a query.
+export const agentRow = t.message('AgentRow', { id: t.text(), name: t.text() });
+export const agentsResponse = t.message('AgentsResponse', { agents: t.array(agentRow) });
+
+// A column's numbers: how many listings and their sum.
+export const stageTotal = t.message('StageTotal', { stage: listingStage, count: t.bigint(), price: t.decimal() });
+export const totalsResponse = t.message('TotalsResponse', { totals: t.array(stageTotal) });
+
+export const moveListingRequest = t.message('MoveListingRequest', {
+  id: t.text(),
+  stage: listingStage,
+  agent: t.text(),
+  before: t.text(),
+  index: t.int(),
+});
+export const newListingRequest = t.message('NewListingRequest', { stage: listingStage, agent: t.text() });
+export const listingStagesRequest = t.message('ListingStagesRequest', {});
+export const listingAgentsRequest = t.message('ListingAgentsRequest', {});
+export const listingTotalsRequest = t.message('ListingTotalsRequest', {});
+export const listingRequest = t.message('ListingRequest', { id: t.text() });
+export const photosRequest = t.message('PhotosRequest', { id: t.text() });
+export const archiveListingRequest = t.message('ArchiveListingRequest', { id: t.text() });
+export const setCoverRequest = t.message('SetCoverRequest', { id: t.text() });
+export const deletePhotoRequest = t.message('DeletePhotoRequest', { id: t.text() });
+export const listingView = t.message('ListingView', { title: t.text(), cover: t.file().optional() });
+
+// A listing's photo: its file, caption and whether it is the cover.
+export const photo = t.message('Photo', { id: t.text(), file: t.file(), caption: t.text(), isCover: t.bool() });
+export const photosResponse = t.message('PhotosResponse', { photos: t.array(photo) });
+export const addPhotosRequest = t.message('AddPhotosRequest', { listing: t.text(), files: t.array(t.file()) });
+export const movePhotoRequest = t.message('MovePhotoRequest', { id: t.text(), after: t.text(), index: t.int() });
+export const done = t.message('Done', { ok: t.bool() });
+export const listingsParams = t.message('ListingsParams', { listing: t.text().optional() });
+
+export const LISTINGS = ui.screenKey('listings', listingsParams);
+
 
 // --- endpoints ------------------------------------------------------------------------------------
 
@@ -211,6 +287,110 @@ export const forward = endpoint({
     await ctx.call('crm', 'UpdateLead', { id: req.id });
     return { ok: true };
   },
+});
+
+export const listings = endpoint({
+  description: 'The listings of a stage.',
+  input: listingsRequest,
+  output: listingsResponse,
+  readOnly: true,
+  handler: async () => ({ listings: [], nextPageToken: '' }),
+});
+
+export const listingStages = endpoint({
+  description: 'The stages of the listings board.',
+  input: listingStagesRequest,
+  output: stagesResponse,
+  readOnly: true,
+  handler: async () => ({ stages: [] }),
+});
+
+export const listingAgents = endpoint({
+  description: 'The agents of the office.',
+  input: listingAgentsRequest,
+  output: agentsResponse,
+  readOnly: true,
+  handler: async () => ({ agents: [] }),
+});
+
+export const listingTotals = endpoint({
+  description: 'How many listings each stage holds and their sum.',
+  input: listingTotalsRequest,
+  output: totalsResponse,
+  readOnly: true,
+  handler: async () => ({ totals: [] }),
+});
+
+export const listingHead = endpoint({
+  description: "A listing's head.",
+  input: listingRequest,
+  output: listingView,
+  readOnly: true,
+  handler: async () => ({ title: '' }),
+});
+
+export const photos = endpoint({
+  description: "A listing's photos, the cover first.",
+  input: photosRequest,
+  output: photosResponse,
+  readOnly: true,
+  handler: async () => ({ photos: [] }),
+});
+
+export const moveListing = endpoint({
+  description: 'Moves a listing to a stage and an agent.',
+  input: moveListingRequest,
+  output: done,
+  idempotency: 'optional',
+  handler: async () => ({ ok: true }),
+});
+
+export const newListing = endpoint({
+  description: 'Adds a listing to a stage.',
+  input: newListingRequest,
+  output: done,
+  idempotency: 'optional',
+  handler: async () => ({ ok: true }),
+});
+
+export const archiveListing = endpoint({
+  description: 'Archives a listing.',
+  input: archiveListingRequest,
+  output: done,
+  idempotency: 'optional',
+  handler: async () => ({ ok: true }),
+});
+
+export const addPhotos = endpoint({
+  description: 'Adds uploaded photos to a listing.',
+  input: addPhotosRequest,
+  output: done,
+  idempotency: 'optional',
+  handler: async () => ({ ok: true }),
+});
+
+export const movePhoto = endpoint({
+  description: 'Moves a photo after another.',
+  input: movePhotoRequest,
+  output: done,
+  idempotency: 'optional',
+  handler: async () => ({ ok: true }),
+});
+
+export const setCover = endpoint({
+  description: "Makes a photo the listing's cover.",
+  input: setCoverRequest,
+  output: done,
+  idempotency: 'optional',
+  handler: async () => ({ ok: true }),
+});
+
+export const deletePhoto = endpoint({
+  description: 'Deletes a photo.',
+  input: deletePhotoRequest,
+  output: done,
+  idempotency: 'optional',
+  handler: async () => ({ ok: true }),
 });
 
 // --- the screen -----------------------------------------------------------------------------------
@@ -499,6 +679,142 @@ export const sessionsScreen = ui.screen(SESSIONS, (s) => {
     .expand(wide);
 });
 
+// Listings (catalog 5): a board whose columns and lanes come from queries, a board of listed columns and fixed lanes,
+// the open listing's head and photos, and covers on a table, a list and a map.
+const l = listing.f;
+
+export const listingsScreen = ui.screen(LISTINGS, (s) => {
+  const openId = s.param(listingsParams.f.listing);
+  s.title('Listings');
+  const rows = s.query('listings', ui.call(listings, {}).rows(listingsResponse.f.listings).paged());
+  const stages = s.query('stages', ui.call(listingStages, {}).rows(stagesResponse.f.stages));
+  const agents = s.query('agents', ui.call(listingAgents, {}).rows(agentsResponse.f.agents));
+  const totals = s.query('totals', ui.call(listingTotals, {}).rows(totalsResponse.f.totals));
+  const record = s.query('listing', ui.call(listingHead, { id: openId }));
+  const shots = s.query('photos', ui.call(photos, { id: openId }).rows(photosResponse.f.photos));
+  const open = s.rowAction('open_listing', rows, (a, r) => a.setParam(openId, r.get(l.id)));
+  const moves = s.rowAction('move_listing', rows, (a, r) =>
+    a
+      .call(moveListing, {
+        id: r.get(l.id),
+        stage: ui.moved.column(l.stage),
+        agent: ui.moved.lane(l.agent),
+        before: ui.moved.before(l.id),
+        index: ui.moved.index(),
+      })
+      .onError((e) => e.toastError()),
+  );
+  const movesStage = s.rowAction('move_stage', rows, (a, r) =>
+    a.call(moveListing, { id: r.get(l.id), stage: ui.moved.column(l.stage) }),
+  );
+  const add = s.action('new_listing', (a) => a.call(newListing, { stage: ui.moved.column(), agent: ui.moved.lane() }));
+  const archive = s.rowAction('archive_listing', rows, (a, r) => a.call(archiveListing, { id: r.get(l.id) }));
+  const upload = s.action('add_photos', (a) => a.call(addPhotos, { listing: openId }));
+  const reorder = s.rowAction('move_photo', shots, (a, r) =>
+    a.call(movePhoto, { id: r.get(photo.f.id), after: ui.moved.after(), index: ui.moved.index() }),
+  );
+  const cover = s.rowAction('set_cover', shots, (a, r) => a.call(setCover, { id: r.get(photo.f.id) }));
+  const remove = s.rowAction('delete_photo', shots, (a, r) =>
+    a.confirm(ui.confirm.danger('Delete this photo?')).call(deletePhoto, { id: r.get(photo.f.id) }),
+  );
+  return ui.stack([
+    ui
+      .kanban(rows, l.id)
+      .columnsFrom(
+        l.stage,
+        ui
+          .columnsFrom(stages, stageRow.f.id, stageRow.f.name)
+          .tone(stageRow.f.tone)
+          .order(stageRow.f.position)
+          .collapsed(stageRow.f.folded)
+          .limit(stageRow.f.wip)
+          .limitMode(stageRow.f.wipMode)
+          .add(stageRow.f.open),
+      )
+      .lanesFrom(l.agent, ui.lanesFrom(agents, agentRow.f.id, agentRow.f.name))
+      .accepts(
+        (r) => ui.not(ui.columnField(stageRow.f.needsSigned).eq(ui.lit(true))).or(r.get(l.signed).eq(ui.lit(true))),
+        'Needs a signed agreement.',
+      )
+      .totals(totals, stageTotal.f.stage, stageTotal.f.count)
+      .totalsMoneyIn(stageTotal.f.price, 'USD')
+      .pageBy(listingsRequest.f.stage, 20)
+      .card((c) =>
+        c
+          .title(l.title)
+          .subtitle(l.line)
+          .money(l.price, l.currency)
+          .badge(l.labels)
+          .member(l.ownerId)
+          .cover(l.cover)
+          .coverIcon('building-2'),
+      )
+      .open(open)
+      .moves(moves)
+      .add(add)
+      .menu(() => [ui.menuItem('Archive listing', archive).danger()])
+      .empty('No listings here'),
+    ui
+      .kanban(rows, l.id)
+      .columns(l.stage, [
+        ui.column('lead', 'Lead').collapsed(),
+        ui.column('listed', 'Listed').limit(8),
+        ui.column('offer', 'Under offer').tone('attention').limit(3, 'block'),
+        ui
+          .column('sold', 'Sold')
+          .tone('ok')
+          .noAdd()
+          .accepts((r) => r.get(l.stage).eq('offer'), 'Sold only from Under offer.'),
+      ])
+      .lanes(l.agent, [ui.lane('ana', 'Ana'), ui.lane('bo', 'Bo').collapsed()])
+      .fixedLanes()
+      .card((c) => c.title(l.title).cover(l.cover).coverInitials())
+      .moves(movesStage),
+    ui
+      .stack([
+        ui.recordHeader(record.field(listingView.f.title)).cover(record.field(listingView.f.cover)).coverIcon('building-2'),
+        ui
+          .gallery(shots, photo.f.id, photo.f.file)
+          .caption(photo.f.caption)
+          .cover(photo.f.isCover)
+          .coverAction(cover)
+          .coverLabel('Set as cover')
+          .upload(upload, addPhotosRequest.f.files)
+          .uploadLabel('Add photos')
+          .reorder(reorder)
+          .actions(() => [ui.menuItem('Delete', remove).icon('trash-2').danger()])
+          .empty('No photos yet')
+          .help('The cover shows on the board, in lists and on the map.'),
+      ])
+      .visible(ui.not(openId.val().empty())),
+    ui
+      .table(rows)
+      .col(l.title, 'Listing')
+      .withCover(l.cover)
+      .coverInitials()
+      .money(l.price, 'Price', l.currency)
+      .open(open)
+      .compact((r) => r.view(r.get(l.title)).cover(l.cover).coverIcon('building-2')),
+    ui.list(rows, l.title).subtitle(l.line).cover(l.cover).coverIcon('building-2').open(open),
+    ui.viz.geo
+      .map()
+      .title('Listings')
+      .connection('maps')
+      .layer(
+        ui.layer
+          .points(rows)
+          .lat(l.lat)
+          .lon(l.lon)
+          .id(l.id)
+          .cover(l.cover)
+          .popup(l.title)
+          .popupSubtitle(l.line)
+          .popupOpen(open)
+          .popupCoverIcon('building-2'),
+      ),
+  ]);
+});
+
 export default plugin({
   id: 'atlas', // the version is package.json's
   title: 'Atlas',
@@ -531,6 +847,19 @@ export default plugin({
     session: sessionHead.ui(),
     post: post.ui(),
     forward,
+    listings: listings.ui(),
+    listingStages: listingStages.ui(),
+    listingAgents: listingAgents.ui(),
+    listingTotals: listingTotals.ui(),
+    listing: listingHead.ui(),
+    photos: photos.ui(),
+    moveListing: moveListing.ui(),
+    newListing: newListing.ui(),
+    archiveListing: archiveListing.ui(),
+    addPhotos: addPhotos.ui(),
+    movePhoto: movePhoto.ui(),
+    setCover: setCover.ui(),
+    deletePhoto: deletePhoto.ui(),
   },
-  ui: ui.define({ screens: [atlasScreen, sessionsScreen] }),
+  ui: ui.define({ screens: [atlasScreen, sessionsScreen, listingsScreen] }),
 });

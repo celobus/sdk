@@ -623,7 +623,7 @@
   "scopes": [],
   "title": "Notify",
   "ui": {
-    "catalog": 4,
+    "catalog": 5,
     "overlays": [
       {
         "id": "order_panel",

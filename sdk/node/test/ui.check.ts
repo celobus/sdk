@@ -355,3 +355,175 @@ ui.screen(ui.screenKey('sessions', sessionParams), (s) => {
     ]),
   ).fill().sidebar(280, { min: 240, max: 400 });
 });
+
+// catalog 5: a board, a gallery and covers
+const dealStage = t.enum('DealStage', ['lead', 'won']);
+const dealCard = t.message('DealCard', {
+  id: t.text(),
+  title: t.text(),
+  stage: dealStage,
+  owner: t.text(),
+  amount: t.decimal(),
+  currency: t.text(),
+  signed: t.bool(),
+  labels: t.array(t.text()),
+  cover: t.file().optional(),
+});
+const dealsReq = t.message('DealCardsRequest', { stage: dealStage, pageToken: t.text() });
+const dealsResp = t.message('DealCardsResponse', { deals: t.array(dealCard), nextPageToken: t.text() });
+const stageItem = t.message('StageItem', { id: dealStage, name: t.text(), tone: t.text(), position: t.int(), open: t.bool() });
+const stagesResp = t.message('StageItems', { stages: t.array(stageItem) });
+const ownerItem = t.message('OwnerItem', { id: t.text(), name: t.text() });
+const ownersResp = t.message('OwnerItems', { owners: t.array(ownerItem) });
+const stageSum = t.message('StageSum', { stage: dealStage, count: t.bigint(), amount: t.decimal() });
+const sumsResp = t.message('StageSums', { sums: t.array(stageSum) });
+const moveReq = t.message('MoveDealRequest', { id: t.text(), stage: dealStage, owner: t.text(), before: t.text(), index: t.int() });
+const shot = t.message('Shot', { id: t.text(), file: t.file(), caption: t.text(), isCover: t.bool(), files: t.array(t.file()) });
+const shotsResp = t.message('Shots', { shots: t.array(shot) });
+const addShotsReq = t.message('AddShotsRequest', { files: t.array(t.file()), note: t.text() });
+const listDeals = endpoint({ input: dealsReq, output: dealsResp, readOnly: true, handler: () => ({ deals: [], nextPageToken: '' }) });
+const listStages = endpoint({ input: params, output: stagesResp, readOnly: true, handler: () => ({ stages: [] }) });
+const listOwners = endpoint({ input: params, output: ownersResp, readOnly: true, handler: () => ({ owners: [] }) });
+const listSums = endpoint({ input: params, output: sumsResp, readOnly: true, handler: () => ({ sums: [] }) });
+const listShots = endpoint({ input: params, output: shotsResp, readOnly: true, handler: () => ({ shots: [] }) });
+const moveDeal = endpoint({ input: moveReq, output: orderKey, handler: () => ({ id: '' }) });
+const addShots = endpoint({ input: addShotsReq, output: orderKey, handler: () => ({ id: '' }) });
+const dealView = t.message('DealView', { title: t.text(), cover: t.file().optional() });
+const getDeal = endpoint({ input: params, output: dealView, readOnly: true, handler: () => ({ title: '' }) });
+
+ui.screen('pipeline', (s) => {
+  const deals = s.query('deals', ui.call(listDeals, {}).rows(dealsResp.f.deals).paged());
+  const stages = s.query('stages', ui.call(listStages, {}).rows(stagesResp.f.stages));
+  const owners = s.query('owners', ui.call(listOwners, {}).rows(ownersResp.f.owners));
+  const sums = s.query('sums', ui.call(listSums, {}).rows(sumsResp.f.sums));
+  const shots = s.query('shots', ui.call(listShots, {}).rows(shotsResp.f.shots));
+  const head = s.query('deal', ui.call(getDeal, {}));
+  // the drop values take their type from the field or from where they go
+  const move = s.rowAction('move', deals, (a, r) =>
+    a.call(moveDeal, {
+      id: r.get(dealCard.f.id),
+      stage: ui.moved.column(),
+      owner: ui.moved.lane(dealCard.f.owner),
+      before: ui.moved.before(),
+      index: ui.moved.index(),
+    }),
+  );
+  s.rowAction('move2', deals, (a) => a.call(moveDeal, { stage: ui.moved.column(dealCard.f.stage), before: ui.moved.after(dealCard.f.id) }));
+  // @ts-expect-error the drop's index is an int
+  s.rowAction('move3', deals, (a) => a.call(moveDeal, { before: ui.moved.index() }));
+  // @ts-expect-error a column's value of another field type
+  s.rowAction('move4', deals, (a) => a.call(moveDeal, { stage: ui.moved.column(dealCard.f.owner) }));
+  const upload = s.action('upload', (a) => a.toast('Uploaded'));
+
+  const board = ui
+    .kanban(deals, dealCard.f.id)
+    .columnsFrom(
+      dealCard.f.stage,
+      ui.columnsFrom(stages, stageItem.f.id, stageItem.f.name).tone(stageItem.f.tone).order(stageItem.f.position).add(stageItem.f.open),
+    )
+    .lanesFrom(dealCard.f.owner, ui.lanesFrom(owners, ownerItem.f.id, ownerItem.f.name))
+    .accepts((r) => ui.columnField(stageItem.f.open).eq(true).and(r.get(dealCard.f.signed).eq(true)), 'Closed stage.')
+    .accepts(ui.moved.lane().ne(''), 'Pick an owner.')
+    .totals(sums, stageSum.f.stage, stageSum.f.count)
+    .totalsSum(stageSum.f.amount)
+    .pageBy(dealsReq.f.stage, 20)
+    .card((c) =>
+      c
+        .title(dealCard.f.title)
+        .moneyIn(dealCard.f.amount, 'USD')
+        .fieldAs(dealCard.f.amount, 'number')
+        .status(dealCard.f.stage, { won: 'ok' })
+        .badge(dealCard.f.labels)
+        .member(dealCard.f.owner)
+        .cover(dealCard.f.cover)
+        .coverInitials(),
+    )
+    .moves(move)
+    .menu((r) => [ui.menuItem('Archive', move).when(r.get(dealCard.f.signed).eq(false))]);
+  // @ts-expect-error the totals' sum is a field of the totals' rows
+  board.totalsSum(dealCard.f.amount);
+  // @ts-expect-error the totals' currency is a field of the totals' rows
+  board.totalsMoney(stageSum.f.amount, dealCard.f.currency);
+  // @ts-expect-error a sum needs the totals first
+  ui.kanban(deals, dealCard.f.id).totalsSum(stageSum.f.amount);
+  // @ts-expect-error a status's tones are values of the enum
+  ui.kanban(deals, dealCard.f.id).card((c) => c.status(dealCard.f.stage, { gone: 'ok' }));
+  // @ts-expect-error a format the kit does not have
+  ui.kanban(deals, dealCard.f.id).card((c) => c.fieldAs(dealCard.f.amount, 'currency'));
+  // @ts-expect-error a card's cover is a file field
+  ui.kanban(deals, dealCard.f.id).card((c) => c.cover(dealCard.f.title));
+  // @ts-expect-error the key is a field of the board's rows
+  ui.kanban(deals, stageItem.f.id);
+
+  const listed = ui
+    .kanban(deals, dealCard.f.id)
+    .columns(dealCard.f.stage, [
+      ui.column('lead', 'Lead').collapsed().limit(5),
+      ui.column('won', 'Won').tone('ok').limit(3, 'block').noAdd().accepts((r) => r.get(dealCard.f.signed).eq(true), 'Needs a signed quote.'),
+    ])
+    .lanes(dealCard.f.owner, [ui.lane('ana', 'Ana'), ui.lane('bo', 'Bo').collapsed()])
+    .fixedLanes()
+    .card((c) => c.title(dealCard.f.title));
+  // columns of a bool or an int field, lanes of an optional field, columns from a query by an optional field
+  const flags = t.message('Flags', { id: t.text(), done: t.bool(), rank: t.int(), team: t.text().optional(), stage: dealStage.optional() });
+  const flagsResp = t.message('FlagsResponse', { flags: t.array(flags) });
+  const listFlags = endpoint({ input: params, output: flagsResp, readOnly: true, handler: () => ({ flags: [] }) });
+  const flagRows = s.query('flags', ui.call(listFlags, {}).rows(flagsResp.f.flags));
+  ui.kanban(flagRows, flags.f.id).columns(flags.f.done, [ui.column(false, 'Open'), ui.column(true, 'Done')]).lanes(flags.f.team, [ui.lane('a', 'A')]);
+  ui.kanban(flagRows, flags.f.id).columns(flags.f.rank, [ui.column(1, 'First'), ui.column(2, 'Second')]);
+  ui.kanban(flagRows, flags.f.id).columnsFrom(flags.f.stage, ui.columnsFrom(stages, stageItem.f.id, stageItem.f.name));
+  // @ts-expect-error a bool field's columns are bools
+  ui.kanban(flagRows, flags.f.id).columns(flags.f.done, [ui.column('yes', 'Yes')]);
+  // @ts-expect-error not a value of the column field's enum
+  ui.kanban(deals, dealCard.f.id).columns(dealCard.f.stage, [ui.column('gone', 'Gone')]);
+  // @ts-expect-error a lane of a string field takes strings
+  ui.kanban(deals, dealCard.f.id).lanes(dealCard.f.owner, [ui.lane(1, 'One')]);
+  // @ts-expect-error a limit mode the contract does not have
+  ui.column('lead', 'Lead').limit(3, 'hard');
+  // @ts-expect-error columns from a query whose value field has another type
+  ui.kanban(deals, dealCard.f.id).columnsFrom(dealCard.f.stage, ui.columnsFrom(owners, ownerItem.f.id, ownerItem.f.name));
+  // @ts-expect-error an order is an int field
+  ui.columnsFrom(stages, stageItem.f.id, stageItem.f.name).order(stageItem.f.name);
+  // @ts-expect-error a collapsed field is a bool
+  ui.columnsFrom(stages, stageItem.f.id, stageItem.f.name).collapsed(stageItem.f.name);
+  // @ts-expect-error a field of another query's rows
+  ui.columnsFrom(stages, stageItem.f.id, stageItem.f.name).tone(ownerItem.f.name);
+
+  const photos = ui
+    .gallery(shots, shot.f.id, shot.f.file)
+    .caption(shot.f.caption)
+    .cover(shot.f.isCover)
+    .coverAction(move)
+    .coverLabel('Make cover')
+    .upload(upload, addShotsReq.f.files)
+    .uploadLabel('Add photos')
+    .reorder(move)
+    .actions((r) => [ui.menuItem('Delete', move).danger().when(r.get(shot.f.isCover).eq(false))])
+    .empty('No photos')
+    .help('Images only');
+  // @ts-expect-error a gallery's file is a single file
+  ui.gallery(shots, shot.f.id, shot.f.files);
+  // @ts-expect-error the cover is a bool field
+  ui.gallery(shots, shot.f.id, shot.f.file).cover(shot.f.caption);
+  // @ts-expect-error a caption is a string field
+  ui.gallery(shots, shot.f.id, shot.f.file).caption(shot.f.isCover);
+  // @ts-expect-error uploads go into a file field
+  ui.gallery(shots, shot.f.id, shot.f.file).upload(upload, addShotsReq.f.note);
+
+  return ui.stack([
+    board,
+    listed,
+    ui.recordHeader(head.field(dealView.f.title)).cover(head.field(dealView.f.cover)).coverIcon('building-2'),
+    // @ts-expect-error a record's cover is a file value
+    ui.recordHeader(head.field(dealView.f.title)).cover(head.field(dealView.f.title)),
+    photos,
+    ui.table(deals).col(dealCard.f.title, 'Deal').withCover(dealCard.f.cover).coverIcon('building-2')
+      .compact((r) => r.view(r.get(dealCard.f.title)).cover(dealCard.f.cover).coverInitials()),
+    // @ts-expect-error a table's cover is a file field
+    ui.table(deals).col(dealCard.f.title, 'Deal').withCover(dealCard.f.title),
+    ui.list(deals, dealCard.f.title).cover(dealCard.f.cover).coverInitials(),
+    ui.viz.geo.map().layer(
+      ui.layer.points(deals).cover(dealCard.f.cover).popup(dealCard.f.title).popupSubtitle(dealCard.f.owner).popupOpen(move).popupCoverInitials(),
+    ),
+  ]);
+});

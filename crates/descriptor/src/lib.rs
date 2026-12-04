@@ -1468,6 +1468,8 @@ mod notes_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod ui_board_tests;
+#[cfg(test)]
 mod ui_tests;
 #[cfg(test)]
 mod view_tests;

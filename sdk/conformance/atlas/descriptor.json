@@ -144,6 +144,194 @@
         "propose"
       ],
       "timeout_ms": 30000
+    },
+    {
+      "auth": "user",
+      "description": "The listings of a stage.",
+      "idempotency": "off",
+      "input": "ListingsRequest",
+      "name": "Listings",
+      "output": "ListingsResponse",
+      "read_only": true,
+      "roles": [],
+      "scopes": [
+        "read"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "The stages of the listings board.",
+      "idempotency": "off",
+      "input": "ListingStagesRequest",
+      "name": "ListingStages",
+      "output": "StagesResponse",
+      "read_only": true,
+      "roles": [],
+      "scopes": [
+        "read"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "The agents of the office.",
+      "idempotency": "off",
+      "input": "ListingAgentsRequest",
+      "name": "ListingAgents",
+      "output": "AgentsResponse",
+      "read_only": true,
+      "roles": [],
+      "scopes": [
+        "read"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "How many listings each stage holds and their sum.",
+      "idempotency": "off",
+      "input": "ListingTotalsRequest",
+      "name": "ListingTotals",
+      "output": "TotalsResponse",
+      "read_only": true,
+      "roles": [],
+      "scopes": [
+        "read"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "A listing's head.",
+      "idempotency": "off",
+      "input": "ListingRequest",
+      "name": "Listing",
+      "output": "ListingView",
+      "read_only": true,
+      "roles": [],
+      "scopes": [
+        "read"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "A listing's photos, the cover first.",
+      "idempotency": "off",
+      "input": "PhotosRequest",
+      "name": "Photos",
+      "output": "PhotosResponse",
+      "read_only": true,
+      "roles": [],
+      "scopes": [
+        "read"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "Moves a listing to a stage and an agent.",
+      "idempotency": "optional",
+      "input": "MoveListingRequest",
+      "name": "MoveListing",
+      "output": "Done",
+      "roles": [],
+      "scopes": [
+        "write"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "Adds a listing to a stage.",
+      "idempotency": "optional",
+      "input": "NewListingRequest",
+      "name": "NewListing",
+      "output": "Done",
+      "roles": [],
+      "scopes": [
+        "write"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "Archives a listing.",
+      "idempotency": "optional",
+      "input": "ArchiveListingRequest",
+      "name": "ArchiveListing",
+      "output": "Done",
+      "roles": [],
+      "scopes": [
+        "write"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "Adds uploaded photos to a listing.",
+      "idempotency": "optional",
+      "input": "AddPhotosRequest",
+      "name": "AddPhotos",
+      "output": "Done",
+      "roles": [],
+      "scopes": [
+        "write"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "Moves a photo after another.",
+      "idempotency": "optional",
+      "input": "MovePhotoRequest",
+      "name": "MovePhoto",
+      "output": "Done",
+      "roles": [],
+      "scopes": [
+        "write"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "Makes a photo the listing's cover.",
+      "idempotency": "optional",
+      "input": "SetCoverRequest",
+      "name": "SetCover",
+      "output": "Done",
+      "roles": [],
+      "scopes": [
+        "write"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "Deletes a photo.",
+      "idempotency": "optional",
+      "input": "DeletePhotoRequest",
+      "name": "DeletePhoto",
+      "output": "Done",
+      "roles": [],
+      "scopes": [
+        "write"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
     }
   ],
   "entities": [
@@ -277,6 +465,15 @@
     }
   ],
   "enums": [
+    {
+      "name": "ListingStage",
+      "values": [
+        "lead",
+        "listed",
+        "offer",
+        "sold"
+      ]
+    },
     {
       "name": "OfferStage",
       "values": [
@@ -913,6 +1110,658 @@
       "fields": [
         {
           "description": "",
+          "name": "stage",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "enum:ListingStage"
+        },
+        {
+          "description": "",
+          "name": "page_token",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "page_size",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "int32"
+        }
+      ],
+      "kind": "message",
+      "name": "ListingsRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "listings",
+          "number": 1,
+          "optional": false,
+          "repeated": true,
+          "type": "message:Listing"
+        },
+        {
+          "description": "",
+          "name": "next_page_token",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "ListingsResponse"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "title",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "line",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "stage",
+          "number": 4,
+          "optional": false,
+          "repeated": false,
+          "type": "enum:ListingStage"
+        },
+        {
+          "description": "",
+          "name": "agent",
+          "number": 5,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "owner_id",
+          "number": 6,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "price",
+          "number": 7,
+          "optional": false,
+          "repeated": false,
+          "type": "decimal"
+        },
+        {
+          "description": "",
+          "name": "currency",
+          "number": 8,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "labels",
+          "number": 9,
+          "optional": false,
+          "repeated": true,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "signed",
+          "number": 10,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        },
+        {
+          "description": "",
+          "name": "cover",
+          "number": 11,
+          "optional": true,
+          "repeated": false,
+          "type": "file"
+        },
+        {
+          "description": "",
+          "name": "lat",
+          "number": 12,
+          "optional": false,
+          "repeated": false,
+          "type": "double"
+        },
+        {
+          "description": "",
+          "name": "lon",
+          "number": 13,
+          "optional": false,
+          "repeated": false,
+          "type": "double"
+        }
+      ],
+      "kind": "message",
+      "name": "Listing"
+    },
+    {
+      "description": "",
+      "fields": [],
+      "kind": "message",
+      "name": "ListingStagesRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "stages",
+          "number": 1,
+          "optional": false,
+          "repeated": true,
+          "type": "message:StageRow"
+        }
+      ],
+      "kind": "message",
+      "name": "StagesResponse"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "enum:ListingStage"
+        },
+        {
+          "description": "",
+          "name": "name",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "tone",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "position",
+          "number": 4,
+          "optional": false,
+          "repeated": false,
+          "type": "int32"
+        },
+        {
+          "description": "",
+          "name": "folded",
+          "number": 5,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        },
+        {
+          "description": "",
+          "name": "wip",
+          "number": 6,
+          "optional": false,
+          "repeated": false,
+          "type": "int32"
+        },
+        {
+          "description": "",
+          "name": "wip_mode",
+          "number": 7,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "open",
+          "number": 8,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        },
+        {
+          "description": "",
+          "name": "needs_signed",
+          "number": 9,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        }
+      ],
+      "kind": "message",
+      "name": "StageRow"
+    },
+    {
+      "description": "",
+      "fields": [],
+      "kind": "message",
+      "name": "ListingAgentsRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "agents",
+          "number": 1,
+          "optional": false,
+          "repeated": true,
+          "type": "message:AgentRow"
+        }
+      ],
+      "kind": "message",
+      "name": "AgentsResponse"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "name",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "AgentRow"
+    },
+    {
+      "description": "",
+      "fields": [],
+      "kind": "message",
+      "name": "ListingTotalsRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "totals",
+          "number": 1,
+          "optional": false,
+          "repeated": true,
+          "type": "message:StageTotal"
+        }
+      ],
+      "kind": "message",
+      "name": "TotalsResponse"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "stage",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "enum:ListingStage"
+        },
+        {
+          "description": "",
+          "name": "count",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "int64"
+        },
+        {
+          "description": "",
+          "name": "price",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "decimal"
+        }
+      ],
+      "kind": "message",
+      "name": "StageTotal"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "ListingRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "title",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "cover",
+          "number": 2,
+          "optional": true,
+          "repeated": false,
+          "type": "file"
+        }
+      ],
+      "kind": "message",
+      "name": "ListingView"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "PhotosRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "photos",
+          "number": 1,
+          "optional": false,
+          "repeated": true,
+          "type": "message:Photo"
+        }
+      ],
+      "kind": "message",
+      "name": "PhotosResponse"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "file",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "file"
+        },
+        {
+          "description": "",
+          "name": "caption",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "is_cover",
+          "number": 4,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        }
+      ],
+      "kind": "message",
+      "name": "Photo"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "stage",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "enum:ListingStage"
+        },
+        {
+          "description": "",
+          "name": "agent",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "before",
+          "number": 4,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "index",
+          "number": 5,
+          "optional": false,
+          "repeated": false,
+          "type": "int32"
+        }
+      ],
+      "kind": "message",
+      "name": "MoveListingRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "ok",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        }
+      ],
+      "kind": "message",
+      "name": "Done"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "stage",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "enum:ListingStage"
+        },
+        {
+          "description": "",
+          "name": "agent",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "NewListingRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "ArchiveListingRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "listing",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "files",
+          "number": 2,
+          "optional": false,
+          "repeated": true,
+          "type": "file"
+        }
+      ],
+      "kind": "message",
+      "name": "AddPhotosRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "after",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "index",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "int32"
+        }
+      ],
+      "kind": "message",
+      "name": "MovePhotoRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "SetCoverRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "DeletePhotoRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
           "name": "id",
           "number": 1,
           "optional": false,
@@ -983,7 +1832,7 @@
   ],
   "title": "Atlas",
   "ui": {
-    "catalog": 4,
+    "catalog": 5,
     "screens": [
       {
         "id": "atlas",
@@ -1963,6 +2812,617 @@
           }
         ],
         "title": "Sessions"
+      },
+      {
+        "actions": [
+          {
+            "name": "open_listing",
+            "steps": [
+              {
+                "set": {
+                  "param": "listing",
+                  "value": {
+                    "row": "id"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "move_listing",
+            "on_error": [
+              {
+                "toast": {
+                  "error": true,
+                  "tone": "danger"
+                }
+              }
+            ],
+            "steps": [
+              {
+                "call": {
+                  "args": [
+                    {
+                      "field": "id",
+                      "value": {
+                        "row": "id"
+                      }
+                    },
+                    {
+                      "field": "stage",
+                      "value": {
+                        "move": "column"
+                      }
+                    },
+                    {
+                      "field": "agent",
+                      "value": {
+                        "move": "lane"
+                      }
+                    },
+                    {
+                      "field": "before",
+                      "value": {
+                        "move": "before"
+                      }
+                    },
+                    {
+                      "field": "index",
+                      "value": {
+                        "move": "index"
+                      }
+                    }
+                  ],
+                  "endpoint": "MoveListing"
+                }
+              }
+            ]
+          },
+          {
+            "name": "move_stage",
+            "steps": [
+              {
+                "call": {
+                  "args": [
+                    {
+                      "field": "id",
+                      "value": {
+                        "row": "id"
+                      }
+                    },
+                    {
+                      "field": "stage",
+                      "value": {
+                        "move": "column"
+                      }
+                    }
+                  ],
+                  "endpoint": "MoveListing"
+                }
+              }
+            ]
+          },
+          {
+            "name": "new_listing",
+            "steps": [
+              {
+                "call": {
+                  "args": [
+                    {
+                      "field": "stage",
+                      "value": {
+                        "move": "column"
+                      }
+                    },
+                    {
+                      "field": "agent",
+                      "value": {
+                        "move": "lane"
+                      }
+                    }
+                  ],
+                  "endpoint": "NewListing"
+                }
+              }
+            ]
+          },
+          {
+            "name": "archive_listing",
+            "steps": [
+              {
+                "call": {
+                  "args": [
+                    {
+                      "field": "id",
+                      "value": {
+                        "row": "id"
+                      }
+                    }
+                  ],
+                  "endpoint": "ArchiveListing"
+                }
+              }
+            ]
+          },
+          {
+            "name": "add_photos",
+            "steps": [
+              {
+                "call": {
+                  "args": [
+                    {
+                      "field": "listing",
+                      "value": {
+                        "param": "listing"
+                      }
+                    }
+                  ],
+                  "endpoint": "AddPhotos"
+                }
+              }
+            ]
+          },
+          {
+            "name": "move_photo",
+            "steps": [
+              {
+                "call": {
+                  "args": [
+                    {
+                      "field": "id",
+                      "value": {
+                        "row": "id"
+                      }
+                    },
+                    {
+                      "field": "after",
+                      "value": {
+                        "move": "after"
+                      }
+                    },
+                    {
+                      "field": "index",
+                      "value": {
+                        "move": "index"
+                      }
+                    }
+                  ],
+                  "endpoint": "MovePhoto"
+                }
+              }
+            ]
+          },
+          {
+            "name": "set_cover",
+            "steps": [
+              {
+                "call": {
+                  "args": [
+                    {
+                      "field": "id",
+                      "value": {
+                        "row": "id"
+                      }
+                    }
+                  ],
+                  "endpoint": "SetCover"
+                }
+              }
+            ]
+          },
+          {
+            "name": "delete_photo",
+            "steps": [
+              {
+                "confirm": {
+                  "danger": true,
+                  "title": "Delete this photo?"
+                }
+              },
+              {
+                "call": {
+                  "args": [
+                    {
+                      "field": "id",
+                      "value": {
+                        "row": "id"
+                      }
+                    }
+                  ],
+                  "endpoint": "DeletePhoto"
+                }
+              }
+            ]
+          }
+        ],
+        "id": "listings",
+        "layout": {
+          "stack": {
+            "children": [
+              {
+                "kanban": {
+                  "accepts": [
+                    {
+                      "reason": "Needs a signed agreement.",
+                      "when": {
+                        "or": [
+                          {
+                            "not": {
+                              "eq": [
+                                {
+                                  "column": "needs_signed"
+                                },
+                                {
+                                  "lit": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "eq": [
+                              {
+                                "row": "signed"
+                              },
+                              {
+                                "lit": true
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ],
+                  "add": "new_listing",
+                  "card": {
+                    "badges": [
+                      {
+                        "field": "labels"
+                      }
+                    ],
+                    "cover": "cover",
+                    "cover_fallback": {
+                      "icon": "building-2"
+                    },
+                    "fields": [
+                      {
+                        "field": "price",
+                        "format": {
+                          "money": {
+                            "currency": "currency"
+                          }
+                        }
+                      }
+                    ],
+                    "member": "owner_id",
+                    "subtitle": "line",
+                    "title": "title"
+                  },
+                  "columns": {
+                    "by": "stage",
+                    "from": {
+                      "add": "open",
+                      "collapsed": "folded",
+                      "label": "name",
+                      "limit": "wip",
+                      "limit_mode": "wip_mode",
+                      "order": "position",
+                      "query": "stages",
+                      "tone": "tone",
+                      "value": "id"
+                    }
+                  },
+                  "empty": "No listings here",
+                  "key": "id",
+                  "lanes": {
+                    "by": "agent",
+                    "from": {
+                      "label": "name",
+                      "query": "agents",
+                      "value": "id"
+                    }
+                  },
+                  "menu": [
+                    {
+                      "action": "archive_listing",
+                      "danger": true,
+                      "label": "Archive listing"
+                    }
+                  ],
+                  "move": "move_listing",
+                  "open": "open_listing",
+                  "page": {
+                    "arg": "stage",
+                    "size": 20
+                  },
+                  "query": "listings",
+                  "totals": {
+                    "count": "count",
+                    "format": {
+                      "money": {
+                        "code": "USD"
+                      }
+                    },
+                    "query": "totals",
+                    "sum": "price",
+                    "value": "stage"
+                  }
+                }
+              },
+              {
+                "kanban": {
+                  "card": {
+                    "cover": "cover",
+                    "cover_fallback": {
+                      "initials": true
+                    },
+                    "title": "title"
+                  },
+                  "columns": {
+                    "by": "stage",
+                    "list": [
+                      {
+                        "collapsed": true,
+                        "label": "Lead",
+                        "value": "lead"
+                      },
+                      {
+                        "label": "Listed",
+                        "limit": {
+                          "max": 8
+                        },
+                        "value": "listed"
+                      },
+                      {
+                        "label": "Under offer",
+                        "limit": {
+                          "max": 3,
+                          "mode": "block"
+                        },
+                        "tone": "attention",
+                        "value": "offer"
+                      },
+                      {
+                        "accepts": [
+                          {
+                            "reason": "Sold only from Under offer.",
+                            "when": {
+                              "eq": [
+                                {
+                                  "row": "stage"
+                                },
+                                {
+                                  "lit": "offer"
+                                }
+                              ]
+                            }
+                          }
+                        ],
+                        "add": false,
+                        "label": "Sold",
+                        "tone": "ok",
+                        "value": "sold"
+                      }
+                    ]
+                  },
+                  "key": "id",
+                  "lanes": {
+                    "by": "agent",
+                    "fixed": true,
+                    "list": [
+                      {
+                        "label": "Ana",
+                        "value": "ana"
+                      },
+                      {
+                        "collapsed": true,
+                        "label": "Bo",
+                        "value": "bo"
+                      }
+                    ]
+                  },
+                  "move": "move_stage",
+                  "query": "listings"
+                }
+              },
+              {
+                "stack": {
+                  "children": [
+                    {
+                      "record_header": {
+                        "cover": {
+                          "data": {
+                            "field": "cover",
+                            "query": "listing"
+                          }
+                        },
+                        "cover_fallback": {
+                          "icon": "building-2"
+                        },
+                        "title": {
+                          "data": {
+                            "field": "title",
+                            "query": "listing"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "gallery": {
+                        "actions": [
+                          {
+                            "action": "delete_photo",
+                            "danger": true,
+                            "icon": "trash-2",
+                            "label": "Delete"
+                          }
+                        ],
+                        "caption": "caption",
+                        "cover": {
+                          "action": "set_cover",
+                          "field": "is_cover",
+                          "label": "Set as cover"
+                        },
+                        "empty": "No photos yet",
+                        "file": "file",
+                        "help": "The cover shows on the board, in lists and on the map.",
+                        "key": "id",
+                        "query": "photos",
+                        "reorder": "move_photo",
+                        "upload": {
+                          "action": "add_photos",
+                          "files": "files",
+                          "label": "Add photos"
+                        }
+                      }
+                    }
+                  ],
+                  "direction": "vertical",
+                  "gap": "normal"
+                },
+                "visible": {
+                  "not": {
+                    "empty": {
+                      "param": "listing"
+                    }
+                  }
+                }
+              },
+              {
+                "table": {
+                  "columns": [
+                    {
+                      "cover": "cover",
+                      "cover_fallback": {
+                        "initials": true
+                      },
+                      "field": "title",
+                      "title": "Listing"
+                    },
+                    {
+                      "align": "end",
+                      "field": "price",
+                      "format": {
+                        "money": {
+                          "currency": "currency"
+                        }
+                      },
+                      "title": "Price"
+                    }
+                  ],
+                  "compact": {
+                    "cover": "cover",
+                    "cover_fallback": {
+                      "icon": "building-2"
+                    },
+                    "title": {
+                      "row": "title"
+                    }
+                  },
+                  "open": "open_listing",
+                  "query": "listings"
+                }
+              },
+              {
+                "list": {
+                  "cover": "cover",
+                  "cover_fallback": {
+                    "icon": "building-2"
+                  },
+                  "open": "open_listing",
+                  "query": "listings",
+                  "subtitle": "line",
+                  "title": "title"
+                }
+              },
+              {
+                "viz": {
+                  "connection": "maps",
+                  "family": "geo",
+                  "kind": "map",
+                  "layers": [
+                    {
+                      "fields": {
+                        "cover": "cover",
+                        "id": "id",
+                        "lat": "lat",
+                        "lon": "lon"
+                      },
+                      "popup": {
+                        "cover_fallback": {
+                          "icon": "building-2"
+                        },
+                        "open": "open_listing",
+                        "subtitle": "line",
+                        "title": "title"
+                      },
+                      "query": "listings",
+                      "type": "points"
+                    }
+                  ],
+                  "title": "Listings"
+                }
+              }
+            ],
+            "direction": "vertical",
+            "gap": "normal"
+          }
+        },
+        "params": [
+          {
+            "name": "listing",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "queries": [
+          {
+            "endpoint": "Listings",
+            "name": "listings",
+            "paged": true,
+            "rows": "listings"
+          },
+          {
+            "endpoint": "ListingStages",
+            "name": "stages",
+            "rows": "stages"
+          },
+          {
+            "endpoint": "ListingAgents",
+            "name": "agents",
+            "rows": "agents"
+          },
+          {
+            "endpoint": "ListingTotals",
+            "name": "totals",
+            "rows": "totals"
+          },
+          {
+            "args": [
+              {
+                "field": "id",
+                "value": {
+                  "param": "listing"
+                }
+              }
+            ],
+            "endpoint": "Listing",
+            "name": "listing"
+          },
+          {
+            "args": [
+              {
+                "field": "id",
+                "value": {
+                  "param": "listing"
+                }
+              }
+            ],
+            "endpoint": "Photos",
+            "name": "photos",
+            "rows": "photos"
+          }
+        ],
+        "title": "Listings"
       }
     ]
   },

@@ -468,6 +468,14 @@ impl<R> KanbanCardB<R> {
         self
     }
 
+    /// A bool field of the card: whether the member may change it (the plugin answers it per row, e.g. the deal's
+    /// owner or a manager). Unless it is true, the card does not move (no drag, Move to) and its menu keeps only
+    /// the items whose action calls and opens nothing.
+    pub fn editable(mut self, f: Field<R, bool>) -> Self {
+        self.0.editable = Some(f.name.into());
+        self
+    }
+
     /// The card's image: a single `File` field.
     pub fn cover<T: OneFile>(mut self, f: Field<R, T>) -> Self {
         self.0.cover = Some(f.name.into());
@@ -517,6 +525,7 @@ pub fn kanban<Resp, R, K>(q: &Q<Resp, R>, key: Field<R, K>) -> KanbanB<R> {
             add: None,
             menu: vec![],
             empty: None,
+            editable: None,
         },
         _r: PhantomData,
     }
@@ -668,7 +677,12 @@ impl<R> KanbanB<R> {
         self
     }
 
-    /// What a drop runs, with the card's row and [`moved`]'s values; without it the board is read-only.
+    /// What a drop runs, with the card's row and [`moved`]'s values; without it the board is read-only. A move
+    /// that needs input (a reason, an assignee) is a move by dialog: an action that calls nothing and ends by
+    /// opening an overlay with the move values as its params
+    /// (`a.open(MOVE_LEAD, |o| o.arg(MoveParams::stage, moved::column(Lead::stage)))`). The card stays where it was
+    /// dropped while the overlay is open; a call of the overlay's action that succeeds before it closes makes the
+    /// move, and anything else (Cancel, Esc, a refusal) puts the card back.
     pub fn moves(mut self, a: &ActionRef) -> Self {
         self.k.r#move = Some(a.0.clone());
         self
@@ -693,6 +707,15 @@ impl<R> KanbanB<R> {
     /// What an empty column says.
     pub fn empty(mut self, t: impl Into<Txt>) -> Self {
         self.k.empty = Some(txt(t));
+        self
+    }
+
+    /// Whether the member may change the board: a bool value (a field of an answer, `q.field(Deal::can_edit)`;
+    /// a param; [`caller_has_role`]). Unless it is true, the board is read-only: no drag, Move to or `+`, and the
+    /// card's menu keeps only the items whose action calls and opens nothing. The endpoints still decide; this
+    /// spares a member controls they may not use. Per card: [`KanbanCardB::editable`].
+    pub fn editable(mut self, v: impl IntoVal<bool>) -> Self {
+        self.k.editable = Some(v.into_value());
         self
     }
 }
@@ -730,6 +753,7 @@ pub fn gallery<Resp, R, K, F: OneFile>(
             actions: vec![],
             empty: None,
             help: None,
+            editable: None,
         },
         _r: PhantomData,
     }
@@ -814,6 +838,14 @@ impl<R> GalleryB<R> {
     /// A line under the grid.
     pub fn help(mut self, t: impl Into<Txt>) -> Self {
         self.g.help = Some(txt(t));
+        self
+    }
+
+    /// Whether the member may change the images: a bool value (a field of an answer, a param,
+    /// [`caller_has_role`]). Unless it is true, the gallery is read-only: no upload, reorder or Set as cover, and
+    /// only the actions that call and open nothing; the viewer and Download stay.
+    pub fn editable(mut self, v: impl IntoVal<bool>) -> Self {
+        self.g.editable = Some(v.into_value());
         self
     }
 }

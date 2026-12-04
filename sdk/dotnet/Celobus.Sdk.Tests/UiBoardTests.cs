@@ -23,6 +23,8 @@ public sealed record BoardDeal(
 [Message] public sealed record BoardPhotosRequest(IReadOnlyList<File> Files);
 [Message] public sealed record BoardRecord(string Title, File? Cover);
 
+[Message] public sealed record BoardWhyParams(string Id, DealStage Stage);
+
 public sealed class BoardMove : Endpoint<BoardMoveRequest, BoardRecord>
 {
     public override void Configure(EndpointOptions e) => e.Ui();
@@ -63,6 +65,34 @@ public class UiBoardTests
             [{"call":{"endpoint":"BoardMove","args":[{"field":"stage","value":{"move":"column"}},
               {"field":"owner","value":{"move":"lane"}},{"field":"index","value":{"move":"index"}}]}}]
             """, J(chain.ToAction("move"))["steps"]);
+    }
+
+    [Fact]
+    public void EditableRolesAndAMoveByDialog()
+    {
+        var manager = new Role("manager");
+        var board = U.Kanban(Deals, d => d.Id)
+            .Columns(d => d.Stage, U.Column(DealStage.Lead, "Lead"),
+                U.Column(DealStage.Won, "Won").Accepts((Row<BoardDeal> _) => U.CallerHasRole(manager).Eq(true), "Managers only."))
+            .Card(c => c.Title(d => d.Title).Editable(d => d.Signed))
+            .Menu(_ => [U.MenuItem("Archive", Archive).When(U.CallerHasRole(manager, Role.WorkspaceAdmin).Eq(true))])
+            .Editable(U.CallerHasRole(Role.WorkspaceAdmin));
+        var k = J(board)["kanban"]!;
+        Same("\"signed\"", k["card"]!["editable"]);
+        Same("""{"role":["workspace.admin"]}""", k["editable"]);
+        Same("""{"eq":[{"role":["manager","workspace.admin"]},{"lit":true}]}""", k["menu"]![0]!["visible"]);
+        Same("""{"role":["manager"]}""", k["columns"]!["list"]![1]!["accepts"]![0]!["when"]!["eq"]![0]);
+        Same("""{"role":["manager"]}""",
+            J(U.Gallery(Photos, p => p.Id, p => p.File).Editable(U.CallerHasRole(manager)))["gallery"]!["editable"]);
+        Same("""{"data":{"query":"stage","field":"needs_quote"}}""",
+            J(U.Kanban(Deals, d => d.Id).Editable(new Q<BoardStage, BoardStage>("stage").Field(s => s.NeedsQuote)))["kanban"]!["editable"]);
+        var why = new OverlayKey<BoardWhyParams>("why");
+        var chain = new Chain().Open(why, o => o.Arg(p => p.Id, U.RowValue((BoardDeal d) => d.Id))
+            .Arg(p => p.Stage, Moved.Column<DealStage>()));
+        Same("""
+            [{"open":{"overlay":"why","args":[{"field":"id","value":{"row":"id"}},
+              {"field":"stage","value":{"move":"column"}}]}}]
+            """, J(chain.ToAction("move_why"))["steps"]);
     }
 
     [Fact]

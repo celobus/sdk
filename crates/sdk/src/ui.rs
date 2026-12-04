@@ -157,6 +157,17 @@ pub fn caller_name() -> Val<String> {
     Val::raw(Value::Caller(doc::CallerField::DisplayName))
 }
 
+/// Whether the member looking at the screen holds one of these roles: the plugin's own or the base roles
+/// (`Role::WORKSPACE_ADMIN`), held as an endpoint's roles are (a higher base role implies the lower ones; roles the
+/// plugin gives by default to members or admins count). A bool: `.visible(caller_has_role([MANAGER]).eq(true))`,
+/// a board's `.editable(caller_has_role([MANAGER, Role::WORKSPACE_ADMIN]))`. Presentation only: the endpoints
+/// still decide who may call them.
+pub fn caller_has_role(roles: impl IntoIterator<Item = crate::identity::Role>) -> Val<bool> {
+    Val::raw(Value::Role(
+        roles.into_iter().map(|r| r.name().to_string()).collect(),
+    ))
+}
+
 /// In `on_error`: the failing call's code and message.
 pub fn error_code() -> Val<String> {
     Val::raw(Value::Error(doc::ErrorField::Code))

@@ -19,9 +19,9 @@ use serde_json::Value as Json;
 /// options of `split`, `list`, `icon_button`, `agent_run` and state, the steps `draft`, `reply_to`, `scroll_to`,
 /// `copy`, `merge`, the query options `older`, `debounce_ms`, `join`, and the formats `elapsed`, `countdown`,
 /// `span`; it deprecated `chat`; revision 4 time travel in a `viz`, `time`, and maps, the family `geo`; revision 5
-/// the board `kanban`, the `gallery`, the values `{move: …}` and `{column: …}`, and covers: `cover` and
-/// `cover_fallback` on a record header, a table's first column, a list, a row view and a card, the map `points` role
-/// `cover` and its `popup`).
+/// the board `kanban`, the `gallery`, the values `{move: …}`, `{column: …}` and `{role: […]}`, `editable` on a
+/// board, its card and a gallery, moves by dialog, and covers: `cover` and `cover_fallback` on a record header, a
+/// table's first column, a list, a row view and a card, the map `points` role `cover` and its `popup`).
 pub const CATALOG: u32 = 5;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -109,6 +109,11 @@ pub enum Value {
     Move(MoveField),
     /// A field of the target column's row, in a board's rules when its columns come from a query (catalog 5).
     Column(String),
+    /// Whether the member looking at the screen holds one of these roles (catalog 5): a bool. A role of the plugin
+    /// by its bare name (`manager`), or a base role (`workspace.admin`); held as an endpoint's `roles` are, by the
+    /// member's effective roles (a higher base role implies the lower ones, roles given by default to members or
+    /// admins count). Presentation only: the endpoints still decide.
+    Role(Vec<String>),
 }
 
 /// What a drop says (catalog 5).
@@ -3486,7 +3491,9 @@ pub struct Kanban {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open: Option<String>,
     /// What a drop runs: `{row}` the card, `{move: column | lane | before | after | index}` where it landed. Without
-    /// it the board is read-only.
+    /// it the board is read-only. A move by dialog: an action that calls nothing and ends by opening an overlay with
+    /// the move values as its args; the card stays where it was dropped while the overlay is open, and goes back
+    /// unless a call made in the overlay succeeds before it closes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub r#move: Option<String>,
     /// A `+` in each column (and lane) runs this: `{move: column | lane}` is where the new card goes.
@@ -3498,6 +3505,11 @@ pub struct Kanban {
     /// What an empty column says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub empty: Option<Text>,
+    /// Whether the member may change the board (a bool value: a field of an answer, a param, a state, a role):
+    /// unless it is true, the board is read-only (no drag, Move to, `+`, nor menu items whose action calls or opens
+    /// something). Absent: editable (catalog 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editable: Option<Value>,
 }
 
 /// A grouping of a board's cards: the field `by` and its values, listed (`list`) or read from a query (`from`):
@@ -3649,6 +3661,10 @@ pub struct KanbanCard {
     pub cover: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover_fallback: Option<CoverFallback>,
+    /// A bool row field: whether the member may change this card. Unless it is true, the card does not move (no
+    /// drag, Move to) and its menu keeps only the items whose action calls and opens nothing (catalog 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editable: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -3699,6 +3715,11 @@ pub struct Gallery {
     /// A line under the grid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub help: Option<Text>,
+    /// Whether the member may change the images (a bool value, as a board's `editable`): unless it is true, the
+    /// gallery is read-only (no upload, reorder, Set as cover, nor actions that call or open something); the viewer
+    /// and Download stay. Absent: editable (catalog 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editable: Option<Value>,
 }
 
 /// The cover: a bool row field marking it, and the action the client's Set as cover control runs.

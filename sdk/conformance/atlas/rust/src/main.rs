@@ -9,10 +9,11 @@
 //! need `propose` and whose commission reads only with `sensitive`, which the assistant does not hold; an endpoint
 //! that writes to the dependency `crm`, which refuses the assistant's runs (`crm:write` is not among its scopes). A
 //! listings screen of catalog revision 5: a board with columns and lanes from queries (every column part, a rule
-//! reading the target column, totals, per-column pages, a card with a cover, open, move, add and a menu), a board
-//! with listed columns and fixed lanes (a tone, a collapsed column, a warning and a blocking limit, a column without
-//! add and with its own rule), a record header with a cover, a gallery with every slot, and covers on a table, its
-//! compact row, a list and a map's popup. Its
+//! reading the target column, totals, per-column pages, a card with a cover, open, move, add and a menu; editable
+//! for the members holding `manager` or `workspace.admin`, each card as its row says, its menu item for managers), a
+//! board with listed columns and fixed lanes (a tone, a collapsed column, a warning and a blocking limit, a column
+//! without add and with its own rule) whose move opens a dialog, a record header with a cover, a gallery with every
+//! slot, editable as the record says, and covers on a table, its compact row, a list and a map's popup. Its
 //! `--describe` must equal `../descriptor.json`, as the TypeScript and C# versions' must
 //! (`scripts/sdk-conformance.sh`).
 
@@ -246,6 +247,7 @@ pub struct Listing {
     pub cover: Option<File>,
     pub lat: f64,
     pub lon: f64,
+    pub can_edit: bool,
 }
 
 #[derive(Message, Clone, Debug, Default)]
@@ -312,6 +314,7 @@ pub struct MoveListingRequest {
     pub agent: String,
     pub before: String,
     pub index: i32,
+    pub note: String,
 }
 
 #[derive(Message, Clone, Debug, Default)]
@@ -358,6 +361,7 @@ pub struct DeletePhotoRequest {
 pub struct ListingView {
     pub title: String,
     pub cover: Option<File>,
+    pub can_edit: bool,
 }
 
 // A listing's photo: its file, caption and whether it is the cover.
@@ -398,6 +402,15 @@ pub struct ListingsParams {
 }
 
 pub const LISTINGS: ScreenKey<ListingsParams> = ScreenKey::new("listings");
+
+// What a move by dialog passes to its dialog: the card and the column it was dropped in.
+#[derive(Message, Clone, Debug, Default)]
+pub struct WhyMoveParams {
+    pub id: String,
+    pub stage: ListingStage,
+}
+
+pub const WHY_MOVE: OverlayKey<WhyMoveParams> = OverlayKey::new("why_move");
 
 async fn quarters(_: Ctx, _: QuartersRequest) -> Result<QuartersResponse> {
     Ok(QuartersResponse::default())
@@ -862,8 +875,33 @@ fn atlas_screen() -> Screen {
     })
 }
 
-// Listings (catalog 5): a board whose columns and lanes come from queries, a board of listed columns and fixed lanes,
-// the open listing's head and photos, and covers on a table, a list and a map.
+// The dialog of a move by dialog: a note, then the move (a refusal keeps it open, Cancel puts the card back).
+fn why_move() -> Overlay {
+    Overlay::dialog(WHY_MOVE, |o| {
+        let id = o.param(WhyMoveParams::id);
+        let stage = o.param(WhyMoveParams::stage);
+        o.title("Why does it move?");
+        o.form(
+            move_listing,
+            |f| {
+                f.textarea(MoveListingRequest::note, "Note");
+                f.cancel("Cancel");
+            },
+            "Move",
+            |a, _| {
+                a.call_form(move_listing, |c| {
+                    c.arg(MoveListingRequest::id, id.val())
+                        .arg(MoveListingRequest::stage, stage.val())
+                })
+                .close()
+            },
+        )
+    })
+}
+
+// Listings (catalog 5): a board whose columns and lanes come from queries (editable as the member's roles and each
+// card say), a board of listed columns and fixed lanes whose move opens a dialog, the open listing's head and photos
+// (editable as the record says), and covers on a table, a list and a map.
 fn listings_screen() -> Screen {
     Screen::build(LISTINGS, |s| {
         let open_id = s.param(ListingsParams::listing);
@@ -909,12 +947,14 @@ fn listings_screen() -> Screen {
             })
             .on_error(|e| e.toast_error())
         });
+        // a move by dialog: the dialog asks for a note and makes the move
         let moves_stage = s.row_action("move_stage", &rows, |a, r| {
-            a.call(move_listing, |c| {
-                c.arg(MoveListingRequest::id, r.get(Listing::id))
-                    .arg(MoveListingRequest::stage, moved::column(Listing::stage))
+            a.open(WHY_MOVE, |o| {
+                o.arg(WhyMoveParams::id, r.get(Listing::id))
+                    .arg(WhyMoveParams::stage, moved::column(Listing::stage))
             })
         });
+        s.overlay(why_move());
         let add = s.action("new_listing", |a| {
             a.call(new_listing, |c| {
                 c.arg(NewListingRequest::stage, moved::column(Listing::stage))
@@ -981,12 +1021,18 @@ fn listings_screen() -> Screen {
                         .member(Listing::owner_id)
                         .cover(Listing::cover)
                         .cover_icon("building-2")
+                        .editable(Listing::can_edit)
                 })
                 .open(&open)
                 .moves(&moves)
                 .add(&add)
-                .menu(|_| [menu_item("Archive listing", &archive).danger()])
+                .menu(|_| {
+                    [menu_item("Archive listing", &archive)
+                        .danger()
+                        .when(caller_has_role([MANAGER]).eq(true))]
+                })
                 .empty("No listings here")
+                .editable(caller_has_role([MANAGER, Role::WORKSPACE_ADMIN]))
                 .into(),
             kanban(&rows, Listing::id)
                 .columns(
@@ -1034,6 +1080,7 @@ fn listings_screen() -> Screen {
                     .actions(|_| [menu_item("Delete", &delete).icon("trash-2").danger()])
                     .empty("No photos yet")
                     .help("The cover shows on the board, in lists and on the map.")
+                    .editable(record.field(ListingView::can_edit))
                     .into(),
             ])
             .visible(not(open_id.val().empty())),

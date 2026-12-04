@@ -1369,6 +1369,7 @@ impl<'a> Check<'a> {
             // a drop value is read only where every use gives it (a board's move, not also a button)
             let reads_move = a.steps.iter().chain(&a.on_error).any(|s| match s {
                 Step::Call(c) => c.args.iter().any(|x| matches!(x.value, Value::Move(_))),
+                Step::Open(t) => t.args.iter().any(|x| matches!(x.value, Value::Move(_))),
                 _ => false,
             });
             if reads_move && !ctx.moves.is_empty() && ctxs.iter().any(|c| c.moves.is_empty()) {
@@ -2873,14 +2874,60 @@ impl<'a> Check<'a> {
         }
     }
 
-    /// Whether an action's calls pass this drop value in an argument.
+    /// Whether an action's calls (or the overlay it opens, a move by dialog) pass this drop value in an argument.
     fn reads_move(&self, action: &str, m: MoveField, sc: &Scope<'a>) -> bool {
         sc.actions.get(action).is_some_and(|a| {
             a.steps.iter().any(|s| match s {
                 Step::Call(c) => c.args.iter().any(|x| x.value == Value::Move(m)),
+                Step::Open(t) => t.args.iter().any(|x| x.value == Value::Move(m)),
                 _ => false,
             })
         })
+    }
+
+    /// A move by dialog (a board's `move` that opens an overlay before any call) calls nothing and ends with the
+    /// `open`: the overlay's own action makes the move, and the card waits for it.
+    fn move_dialog(&mut self, action: &str, p: &str, sc: &Scope<'a>) {
+        let Some(a) = sc.actions.get(action) else {
+            return;
+        };
+        let Some(open) = a.steps.iter().position(|s| matches!(s, Step::Open(_))) else {
+            return;
+        };
+        if a.steps[..open].iter().any(|s| matches!(s, Step::Call(_))) {
+            return; // a move that calls, then opens something: an ordinary move
+        }
+        if open + 1 != a.steps.len() {
+            self.errors.push(
+                Error::new(
+                    "E_UI_MOVE_DIALOG",
+                    p,
+                    format!(
+                        "the move action {action} opens an overlay and goes on after it; a move by dialog ends with \
+                         the open"
+                    ),
+                )
+                .help(
+                    "let the overlay's action make the move (its call, then close), or call first and open after",
+                ),
+            );
+        }
+    }
+
+    /// An option that holds a bool value (`editable`): its value's references, and its type.
+    fn bool_value(&mut self, v: &Value, p: &str, sc: &Scope<'a>, ctx: &Ctx) {
+        let got = self.value(v, p, sc, ctx);
+        let bad = match v {
+            Value::Lit(l) => (!l.is_boolean()).then(|| l.to_string()),
+            _ => got.filter(|t| t != "bool"),
+        };
+        if let Some(t) = bad {
+            self.err(
+                "E_UI_ARG_TYPE",
+                p,
+                format!("editable is {t}; it holds a bool (true: the member may change it)"),
+            );
+        }
     }
 
     /// A board: its query and key, its columns and lanes, its rules, totals, paging, card and actions.
@@ -3040,6 +3087,7 @@ impl<'a> Check<'a> {
                 ..card.clone()
             };
             self.use_action(a, &format!("{p}.move"), sc, &mc);
+            self.move_dialog(a, &format!("{p}.move"), sc);
             if sc.actions.contains_key(a.as_str()) {
                 if !self.reads_move(a, MoveField::Column, sc) {
                     self.errors.push(
@@ -3087,6 +3135,9 @@ impl<'a> Check<'a> {
         }
         if let Some(t) = &k.empty {
             self.text_val(t, &format!("{p}.empty"), sc, ctx);
+        }
+        if let Some(v) = &k.editable {
+            self.bool_value(v, &format!("{p}.editable"), sc, ctx);
         }
     }
 
@@ -3299,6 +3350,22 @@ impl<'a> Check<'a> {
             self.row_path(msg, &rc.joins, &b.field, &format!("{p}.badges[{i}]"));
         }
         self.cover(msg, c.cover.as_deref(), c.cover_fallback.as_ref(), p);
+        if let Some(f) = &c.editable {
+            let fp = format!("{p}.editable");
+            if let Some(x) = self.row_field(msg, f, &fp)
+                && (x.repeated || x.ty != "bool")
+            {
+                self.err(
+                    "E_UI_ARG_TYPE",
+                    &fp,
+                    format!(
+                        "{msg}.{f} is {}{}; editable is a bool field (true: the member may change the card)",
+                        if x.repeated { "a list of " } else { "" },
+                        x.ty
+                    ),
+                );
+            }
+        }
     }
 
     /// A gallery: its query, key, file, caption, cover, uploads, reorder and actions.
@@ -3424,6 +3491,9 @@ impl<'a> Check<'a> {
             if let Some(t) = t {
                 self.text_val(t, &format!("{p}.{k}"), sc, ctx);
             }
+        }
+        if let Some(v) = &g.editable {
+            self.bool_value(v, &format!("{p}.editable"), sc, ctx);
         }
     }
 
@@ -5584,6 +5654,46 @@ impl<'a> Check<'a> {
                 None
             }
             Value::Caller(_) => Some("string".into()),
+            Value::Role(roles) => {
+                const HELP: &str = "a role of this plugin by its name, or workspace.owner, workspace.admin, \
+                                    workspace.member, each once";
+                if roles.is_empty() {
+                    self.errors.push(
+                        Error::new("E_UI_ROLE", p, "role names no role: nobody would hold it")
+                            .help(HELP),
+                    );
+                }
+                if roles.len() > celobus_manifest::MAX_ROLE_REFS {
+                    self.errors.push(
+                        Error::new(
+                            "E_UI_ROLE",
+                            p,
+                            format!(
+                                "{} roles; a list holds at most {}",
+                                roles.len(),
+                                celobus_manifest::MAX_ROLE_REFS
+                            ),
+                        )
+                        .help(HELP),
+                    );
+                }
+                let d = self.d;
+                for (j, r) in roles.iter().enumerate() {
+                    if let Some(why) = celobus_manifest::role_ref_error(roles, j, |x| {
+                        d.roles.iter().any(|dr| dr.name == x)
+                    }) {
+                        self.errors.push(
+                            Error::new(
+                                "E_UI_ROLE",
+                                format!("{p}.role[{j}]"),
+                                format!("role {r:?} {why}"),
+                            )
+                            .help(HELP),
+                        );
+                    }
+                }
+                Some("bool".into())
+            }
             Value::Move(m) => match ctx.moves.iter().find(|(x, _)| x == m) {
                 Some((_, ty)) => ty.clone(),
                 None => {

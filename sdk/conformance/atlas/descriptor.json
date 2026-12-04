@@ -1265,6 +1265,14 @@
           "optional": false,
           "repeated": false,
           "type": "double"
+        },
+        {
+          "description": "",
+          "name": "can_edit",
+          "number": 14,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
         }
       ],
       "kind": "message",
@@ -1499,6 +1507,14 @@
           "optional": true,
           "repeated": false,
           "type": "file"
+        },
+        {
+          "description": "",
+          "name": "can_edit",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
         }
       ],
       "kind": "message",
@@ -1615,6 +1631,14 @@
           "optional": false,
           "repeated": false,
           "type": "int32"
+        },
+        {
+          "description": "",
+          "name": "note",
+          "number": 6,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
         }
       ],
       "kind": "message",
@@ -2882,7 +2906,7 @@
             "name": "move_stage",
             "steps": [
               {
-                "call": {
+                "open": {
                   "args": [
                     {
                       "field": "id",
@@ -2897,7 +2921,7 @@
                       }
                     }
                   ],
-                  "endpoint": "MoveListing"
+                  "overlay": "why_move"
                 }
               }
             ]
@@ -3083,6 +3107,7 @@
                     "cover_fallback": {
                       "icon": "building-2"
                     },
+                    "editable": "can_edit",
                     "fields": [
                       {
                         "field": "price",
@@ -3111,6 +3136,12 @@
                       "value": "id"
                     }
                   },
+                  "editable": {
+                    "role": [
+                      "manager",
+                      "workspace.admin"
+                    ]
+                  },
                   "empty": "No listings here",
                   "key": "id",
                   "lanes": {
@@ -3125,7 +3156,19 @@
                     {
                       "action": "archive_listing",
                       "danger": true,
-                      "label": "Archive listing"
+                      "label": "Archive listing",
+                      "visible": {
+                        "eq": [
+                          {
+                            "role": [
+                              "manager"
+                            ]
+                          },
+                          {
+                            "lit": true
+                          }
+                        ]
+                      }
                     }
                   ],
                   "move": "move_listing",
@@ -3262,6 +3305,12 @@
                           "field": "is_cover",
                           "label": "Set as cover"
                         },
+                        "editable": {
+                          "data": {
+                            "field": "can_edit",
+                            "query": "listing"
+                          }
+                        },
                         "empty": "No photos yet",
                         "file": "file",
                         "help": "The cover shows on the board, in lists and on the map.",
@@ -3367,6 +3416,75 @@
             "gap": "normal"
           }
         },
+        "overlays": [
+          {
+            "actions": [
+              {
+                "name": "submit_1",
+                "steps": [
+                  {
+                    "call": {
+                      "args": [
+                        {
+                          "field": "id",
+                          "value": {
+                            "param": "id"
+                          }
+                        },
+                        {
+                          "field": "stage",
+                          "value": {
+                            "param": "stage"
+                          }
+                        }
+                      ],
+                      "endpoint": "MoveListing",
+                      "form": true
+                    }
+                  },
+                  {
+                    "close": {}
+                  }
+                ]
+              }
+            ],
+            "id": "why_move",
+            "kind": "dialog",
+            "layout": {
+              "form": {
+                "cancel_label": "Cancel",
+                "endpoint": "MoveListing",
+                "sections": [
+                  {
+                    "inputs": [
+                      {
+                        "control": "textarea",
+                        "label": "Note",
+                        "name": "note"
+                      }
+                    ]
+                  }
+                ],
+                "submit": "submit_1",
+                "submit_label": "Move"
+              }
+            },
+            "params": [
+              {
+                "name": "id",
+                "required": true,
+                "type": "string"
+              },
+              {
+                "name": "stage",
+                "required": true,
+                "type": "enum:ListingStage"
+              }
+            ],
+            "size": "medium",
+            "title": "Why does it move?"
+          }
+        ],
         "params": [
           {
             "name": "listing",

@@ -9,10 +9,12 @@
 // `propose` and whose commission reads only with `sensitive`, which the assistant does not hold; an endpoint that
 // writes to the dependency `crm`, which refuses the assistant's runs (`crm:write` is not among its scopes). A listings
 // screen of catalog revision 5: a board with columns and lanes from queries (every column part, a rule reading the
-// target column, totals, per-column pages, a card with a cover, open, move, add and a menu), a board with listed
+// target column, totals, per-column pages, a card with a cover, open, move, add and a menu; editable for the members
+// holding `manager` or `workspace.admin`, each card as its row says, its menu item for managers), a board with listed
 // columns and fixed lanes (a tone, a collapsed column, a warning and a blocking limit, a column without add and with
-// its own rule), a record header with a cover, a gallery with every slot, and covers on a table, its compact row, a
-// list and a map's popup. `--describe` must print sdk/conformance/atlas/descriptor.json.
+// its own rule) whose move opens a dialog, a record header with a cover, a gallery with every slot, editable as the
+// record says, and covers on a table, its compact row, a list and a map's popup. `--describe` must print
+// sdk/conformance/atlas/descriptor.json.
 import { Decimal, endpoint, entity, plugin, role, t, ui, workspace } from '@celobus/sdk';
 import * as platform from '@celobus/sdk/platform';
 
@@ -152,6 +154,7 @@ export const listing = t.message('Listing', {
   cover: t.file().optional(),
   lat: t.double(),
   lon: t.double(),
+  canEdit: t.bool(),
 });
 export const listingsRequest = t.message('ListingsRequest', { stage: listingStage, pageToken: t.text(), pageSize: t.int() });
 export const listingsResponse = t.message('ListingsResponse', { listings: t.array(listing), nextPageToken: t.text() });
@@ -184,6 +187,7 @@ export const moveListingRequest = t.message('MoveListingRequest', {
   agent: t.text(),
   before: t.text(),
   index: t.int(),
+  note: t.text(),
 });
 export const newListingRequest = t.message('NewListingRequest', { stage: listingStage, agent: t.text() });
 export const listingStagesRequest = t.message('ListingStagesRequest', {});
@@ -194,7 +198,7 @@ export const photosRequest = t.message('PhotosRequest', { id: t.text() });
 export const archiveListingRequest = t.message('ArchiveListingRequest', { id: t.text() });
 export const setCoverRequest = t.message('SetCoverRequest', { id: t.text() });
 export const deletePhotoRequest = t.message('DeletePhotoRequest', { id: t.text() });
-export const listingView = t.message('ListingView', { title: t.text(), cover: t.file().optional() });
+export const listingView = t.message('ListingView', { title: t.text(), cover: t.file().optional(), canEdit: t.bool() });
 
 // A listing's photo: its file, caption and whether it is the cover.
 export const photo = t.message('Photo', { id: t.text(), file: t.file(), caption: t.text(), isCover: t.bool() });
@@ -205,6 +209,10 @@ export const done = t.message('Done', { ok: t.bool() });
 export const listingsParams = t.message('ListingsParams', { listing: t.text().optional() });
 
 export const LISTINGS = ui.screenKey('listings', listingsParams);
+
+// What a move by dialog passes to its dialog: the card and the column it was dropped in.
+export const whyMoveParams = t.message('WhyMoveParams', { id: t.text(), stage: listingStage });
+export const WHY_MOVE = ui.overlayKey('why_move', whyMoveParams);
 
 
 // --- endpoints ------------------------------------------------------------------------------------
@@ -326,7 +334,7 @@ export const listingHead = endpoint({
   input: listingRequest,
   output: listingView,
   readOnly: true,
-  handler: async () => ({ title: '' }),
+  handler: async () => ({ title: '', canEdit: false }),
 });
 
 export const photos = endpoint({
@@ -679,8 +687,25 @@ export const sessionsScreen = ui.screen(SESSIONS, (s) => {
     .expand(wide);
 });
 
-// Listings (catalog 5): a board whose columns and lanes come from queries, a board of listed columns and fixed lanes,
-// the open listing's head and photos, and covers on a table, a list and a map.
+// The dialog of a move by dialog: a note, then the move (a refusal keeps it open, Cancel puts the card back).
+const whyMove = ui.dialog(WHY_MOVE, (o) => {
+  const id = o.param(whyMoveParams.f.id);
+  const stage = o.param(whyMoveParams.f.stage);
+  o.title('Why does it move?');
+  return o.form(
+    moveListing,
+    (f) => {
+      f.textarea(moveListingRequest.f.note, 'Note');
+      f.cancel('Cancel');
+    },
+    'Move',
+    (a) => a.callForm(moveListing, { id, stage }).close(),
+  );
+});
+
+// Listings (catalog 5): a board whose columns and lanes come from queries (editable as the member's roles and each
+// card say), a board of listed columns and fixed lanes whose move opens a dialog, the open listing's head and photos
+// (editable as the record says), and covers on a table, a list and a map.
 const l = listing.f;
 
 export const listingsScreen = ui.screen(LISTINGS, (s) => {
@@ -704,9 +729,11 @@ export const listingsScreen = ui.screen(LISTINGS, (s) => {
       })
       .onError((e) => e.toastError()),
   );
+  // a move by dialog: the dialog asks for a note and makes the move
   const movesStage = s.rowAction('move_stage', rows, (a, r) =>
-    a.call(moveListing, { id: r.get(l.id), stage: ui.moved.column(l.stage) }),
+    a.open(WHY_MOVE, { id: r.get(l.id), stage: ui.moved.column(l.stage) }),
   );
+  s.overlay(whyMove);
   const add = s.action('new_listing', (a) => a.call(newListing, { stage: ui.moved.column(), agent: ui.moved.lane() }));
   const archive = s.rowAction('archive_listing', rows, (a, r) => a.call(archiveListing, { id: r.get(l.id) }));
   const upload = s.action('add_photos', (a) => a.call(addPhotos, { listing: openId }));
@@ -747,13 +774,15 @@ export const listingsScreen = ui.screen(LISTINGS, (s) => {
           .badge(l.labels)
           .member(l.ownerId)
           .cover(l.cover)
-          .coverIcon('building-2'),
+          .coverIcon('building-2')
+          .editable(l.canEdit),
       )
       .open(open)
       .moves(moves)
       .add(add)
-      .menu(() => [ui.menuItem('Archive listing', archive).danger()])
-      .empty('No listings here'),
+      .menu(() => [ui.menuItem('Archive listing', archive).danger().when(ui.callerHasRole([manager]).eq(true))])
+      .empty('No listings here')
+      .editable(ui.callerHasRole([manager, 'workspace.admin'])),
     ui
       .kanban(rows, l.id)
       .columns(l.stage, [
@@ -784,7 +813,8 @@ export const listingsScreen = ui.screen(LISTINGS, (s) => {
           .reorder(reorder)
           .actions(() => [ui.menuItem('Delete', remove).icon('trash-2').danger()])
           .empty('No photos yet')
-          .help('The cover shows on the board, in lists and on the map.'),
+          .help('The cover shows on the board, in lists and on the map.')
+          .editable(record.field(listingView.f.canEdit)),
       ])
       .visible(ui.not(openId.val().empty())),
     ui

@@ -202,3 +202,150 @@ fn a_board_a_gallery_and_covers_describe_and_validate() {
     let l = &screen["layout"]["stack"]["children"][2]["list"];
     assert_eq!(l["cover_fallback"]["initials"], true);
 }
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct Card {
+    pub id: String,
+    pub title: String,
+    pub stage: Stage,
+    pub can_edit: bool,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct CardsRequest {}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct CardsResponse {
+    pub cards: Vec<Card>,
+    pub can_edit: bool,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct MoveCardRequest {
+    pub id: String,
+    pub stage: Stage,
+    pub reason: String,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct WhyParams {
+    pub id: String,
+    pub stage: Stage,
+}
+
+async fn cards(_: Ctx, _: CardsRequest) -> Result<CardsResponse> {
+    Ok(CardsResponse::default())
+}
+
+async fn move_card(_: Ctx, _: MoveCardRequest) -> Result<Done> {
+    Ok(Done::default())
+}
+
+const BOARD: ScreenKey<Params> = ScreenKey::new("board");
+const WHY: OverlayKey<WhyParams> = OverlayKey::new("why");
+const MANAGER: Role = Role::new("manager");
+
+#[test]
+fn editable_roles_and_a_move_by_dialog_describe_and_validate() {
+    let why = Overlay::dialog(WHY, |o| {
+        let id = o.param(WhyParams::id);
+        let stage = o.param(WhyParams::stage);
+        o.title("Why does it move?");
+        o.form(
+            move_card,
+            |f| {
+                f.textarea(MoveCardRequest::reason, "Reason");
+                f.cancel("Cancel");
+            },
+            "Move",
+            |a, _| {
+                a.call_form(move_card, |c| {
+                    c.arg(MoveCardRequest::id, id.val())
+                        .arg(MoveCardRequest::stage, stage.val())
+                })
+                .close()
+            },
+        )
+    });
+    let screen = Screen::build(BOARD, |s| {
+        let rows = s.query("cards", Query::call(cards).rows(CardsResponse::cards));
+        let all = s.query("all", Query::call(cards));
+        let by_dialog = s.row_action("move_why", &rows, |a, r| {
+            a.open(WHY, |o| {
+                o.arg(WhyParams::id, r.get(Card::id))
+                    .arg(WhyParams::stage, moved::column(Card::stage))
+            })
+        });
+        let pics = s.query("photos", Query::call(photos).rows(PhotosResponse::photos));
+        let archive = s.row_action("archive", &rows, |a, r| a.toast(r.get(Card::title)));
+        s.overlay(why);
+        stack([
+            kanban(&rows, Card::id)
+                .columns(
+                    Card::stage,
+                    [
+                        column(Stage::Lead, "Lead"),
+                        column(Stage::Won, "Won").accepts(
+                            |_: Row<Card>| caller_has_role([MANAGER]).eq(true),
+                            "Managers only.",
+                        ),
+                    ],
+                )
+                .card(|c| c.title(Card::title).editable(Card::can_edit))
+                .moves(&by_dialog)
+                .menu(|_| {
+                    [menu_item("Archive", &archive)
+                        .when(caller_has_role([MANAGER, Role::WORKSPACE_ADMIN]).eq(true))]
+                })
+                .editable(all.field(CardsResponse::can_edit))
+                .into(),
+            gallery(&pics, Photo::id, Photo::file)
+                .editable(caller_has_role([MANAGER]))
+                .into(),
+        ])
+    });
+    let json = Plugin::new("boards", "1.0.0")
+        .role(MANAGER)
+        .endpoint(Endpoint::new(cards).ui().read_only())
+        .endpoint(Endpoint::new(photos).ui().read_only())
+        .endpoint(
+            Endpoint::new(move_card)
+                .ui()
+                .idempotency(Idempotency::Optional),
+        )
+        .ui(Ui::new().screen(screen))
+        .describe_json()
+        .expect("describes");
+    let d = celobus_descriptor::parse(json.as_bytes()).expect("parses");
+    let errors = celobus_descriptor::validate(&d);
+    assert!(errors.is_empty(), "{errors:#?}\n{json}");
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let screen = &v["ui"]["screens"][0];
+    let k = &screen["layout"]["stack"]["children"][0]["kanban"];
+    assert_eq!(k["card"]["editable"], "can_edit");
+    assert_eq!(
+        k["editable"],
+        serde_json::json!({ "data": { "query": "all", "field": "can_edit" } })
+    );
+    assert_eq!(
+        k["menu"][0]["visible"],
+        serde_json::json!({ "eq": [{ "role": ["manager", "workspace.admin"] }, { "lit": true }] })
+    );
+    assert_eq!(
+        k["columns"]["list"][1]["accepts"][0]["when"]["eq"][0],
+        serde_json::json!({ "role": ["manager"] })
+    );
+    let g = &screen["layout"]["stack"]["children"][1]["gallery"];
+    assert_eq!(g["editable"], serde_json::json!({ "role": ["manager"] }));
+    let mv = screen["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["name"] == "move_why")
+        .unwrap();
+    assert_eq!(mv["steps"][0]["open"]["overlay"], "why");
+    assert_eq!(
+        mv["steps"][0]["open"]["args"][1]["value"],
+        serde_json::json!({ "move": "column" })
+    );
+}

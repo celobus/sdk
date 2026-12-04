@@ -2026,6 +2026,17 @@ public static partial class Ui
     /// <summary>The display name of the member looking at the screen.</summary>
     public static Val<string> CallerName() => new("caller", "display_name");
 
+    /// <summary>
+    /// Whether the member looking at the screen holds one of these roles: the plugin's own or the base roles
+    /// (<c>Role.WorkspaceAdmin</c>), held as an endpoint's roles are (a higher base role implies the lower ones; roles
+    /// the plugin gives by default to members or admins count). A bool:
+    /// <c>.Visible(Ui.CallerHasRole(Roles.Manager).Eq(true))</c>, a board's
+    /// <c>.Editable(Ui.CallerHasRole(Roles.Manager, Role.WorkspaceAdmin))</c>. Presentation only: the endpoints still
+    /// decide who may call them.
+    /// </summary>
+    public static Val<bool> CallerHasRole(params Role[] roles) =>
+        new("role", new JsonArray(roles.Select(r => (JsonNode?)JsonValue.Create(r.Name)).ToArray()));
+
     /// <summary>In <c>OnError</c>: the failing call's error code.</summary>
     public static Val<string> ErrorCode() => new("error", "code");
 

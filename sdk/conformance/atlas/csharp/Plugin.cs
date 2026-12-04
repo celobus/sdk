@@ -9,10 +9,12 @@
 // `propose` and whose commission reads only with `sensitive`, which the assistant does not hold; an endpoint that
 // writes to the dependency `crm`, which refuses the assistant's runs (`crm:write` is not among its scopes). A listings
 // screen of catalog revision 5: a board with columns and lanes from queries (every column part, a rule reading the
-// target column, totals, per-column pages, a card with a cover, open, move, add and a menu), a board with listed
+// target column, totals, per-column pages, a card with a cover, open, move, add and a menu; editable for the members
+// holding `manager` or `workspace.admin`, each card as its row says, its menu item for managers), a board with listed
 // columns and fixed lanes (a tone, a collapsed column, a warning and a blocking limit, a column without add and with
-// its own rule), a record header with a cover, a gallery with every slot, and covers on a table, its compact row, a
-// list and a map's popup. Its `--describe` must equal ../descriptor.json.
+// its own rule) whose move opens a dialog, a record header with a cover, a gallery with every slot, editable as the
+// record says, and covers on a table, its compact row, a list and a map's popup. Its `--describe` must equal
+// ../descriptor.json.
 using System.Text.Json.Nodes;
 using Celobus.Sdk;
 using Celobus.Sdk.Ui;
@@ -77,7 +79,8 @@ public sealed partial record Offer(Id<Offer> Id, Id<Platform.User> OwnerId, stri
 
 // A listing on the board: its stage and agent (the board's columns and lanes), a price, labels, a cover.
 [Message] public sealed record Listing(string Id, string Title, string Line, ListingStage Stage, string Agent, string OwnerId,
-    decimal Price, string Currency, IReadOnlyList<string> Labels, bool Signed, File? Cover, double Lat, double Lon);
+    decimal Price, string Currency, IReadOnlyList<string> Labels, bool Signed, File? Cover, double Lat, double Lon,
+    bool CanEdit);
 [Message] public sealed record ListingsRequest(ListingStage Stage, string PageToken, int PageSize);
 [Message] public sealed record ListingsResponse(IReadOnlyList<Listing> Listings, string NextPageToken);
 
@@ -94,7 +97,8 @@ public sealed partial record Offer(Id<Offer> Id, Id<Platform.User> OwnerId, stri
 [Message] public sealed record StageTotal(ListingStage Stage, long Count, decimal Price);
 [Message] public sealed record TotalsResponse(IReadOnlyList<StageTotal> Totals);
 
-[Message] public sealed record MoveListingRequest(string Id, ListingStage Stage, string Agent, string Before, int Index);
+[Message] public sealed record MoveListingRequest(string Id, ListingStage Stage, string Agent, string Before, int Index,
+    string Note);
 [Message] public sealed record NewListingRequest(ListingStage Stage, string Agent);
 [Message] public sealed record ListingStagesRequest;
 [Message] public sealed record ListingAgentsRequest;
@@ -104,7 +108,7 @@ public sealed partial record Offer(Id<Offer> Id, Id<Platform.User> OwnerId, stri
 [Message] public sealed record ArchiveListingRequest(string Id);
 [Message] public sealed record SetCoverRequest(string Id);
 [Message] public sealed record DeletePhotoRequest(string Id);
-[Message] public sealed record ListingView(string Title, File? Cover);
+[Message] public sealed record ListingView(string Title, File? Cover, bool CanEdit);
 
 // A listing's photo: its file, caption and whether it is the cover.
 [Message] public sealed record Photo(string Id, File File, string Caption, bool IsCover);
@@ -113,6 +117,9 @@ public sealed partial record Offer(Id<Offer> Id, Id<Platform.User> OwnerId, stri
 [Message] public sealed record MovePhotoRequest(string Id, string After, int Index);
 [Message] public sealed record Done(bool Ok);
 [Message] public sealed record ListingsParams(string? Listing);
+
+// What a move by dialog passes to its dialog: the card and the column it was dropped in.
+[Message] public sealed record WhyMoveParams(string Id, ListingStage Stage);
 
 [Message] public sealed record AtlasParams(string? Quarter, int? Window, string? Then, string? Area, string? District, int? Upto);
 
@@ -167,7 +174,7 @@ public sealed class ListingTotals : Endpoint<ListingTotalsRequest, TotalsRespons
 public sealed class ListingHead : Endpoint<ListingRequest, ListingView>
 {
     public override void Configure(EndpointOptions e) => e.Describe("A listing's head.").Ui().ReadOnly();
-    public override Task<ListingView> Handle(Ctx ctx, ListingRequest req) => Task.FromResult(new ListingView("", null));
+    public override Task<ListingView> Handle(Ctx ctx, ListingRequest req) => Task.FromResult(new ListingView("", null, false));
 }
 
 public sealed class Photos : Endpoint<PhotosRequest, PhotosResponse>
@@ -278,6 +285,7 @@ public static class AtlasPlugin
     public static readonly ScreenKey<AtlasParams> Key = new("atlas");
     public static readonly ScreenKey<SessionsParams> SessionsKey = new("sessions");
     public static readonly ScreenKey<ListingsParams> ListingsKey = new("listings");
+    public static readonly OverlayKey<WhyMoveParams> WhyMoveKey = new("why_move");
 
     public static Plugin Define() => Plugin.Create("atlas")
         .Title("Atlas")
@@ -465,8 +473,25 @@ public static class AtlasPlugin
                     .Control(TimeControl.Ruler).Grain(TimeGrain.Year)));
     });
 
-    // Listings (catalog 5): a board whose columns and lanes come from queries, a board of listed columns and fixed
-    // lanes, the open listing's head and photos, and covers on a table, a list and a map.
+    // The dialog of a move by dialog: a note, then the move (a refusal keeps it open, Cancel puts the card back).
+    private static Overlay WhyMove() => Overlay.Dialog(WhyMoveKey, o =>
+    {
+        var id = o.Param(p => p.Id);
+        var stage = o.Param(p => p.Stage);
+        o.Title("Why does it move?");
+        return o.Form(MoveListing.Ref,
+            f =>
+            {
+                f.Textarea(r => r.Note, "Note");
+                f.Cancel("Cancel");
+            },
+            "Move",
+            (a, _) => a.CallForm(MoveListing.Ref, c => c.Arg(r => r.Id, id).Arg(r => r.Stage, stage)).Close());
+    });
+
+    // Listings (catalog 5): a board whose columns and lanes come from queries (editable as the member's roles and each
+    // card say), a board of listed columns and fixed lanes whose move opens a dialog, the open listing's head and
+    // photos (editable as the record says), and covers on a table, a list and a map.
     private static Screen ListingsScreen() => Screen.Build(ListingsKey, s =>
     {
         var openId = s.Param(p => p.Listing);
@@ -486,8 +511,10 @@ public static class AtlasPlugin
                 .Arg(x => x.Before, Moved.Before<string>())
                 .Arg(x => x.Index, Moved.Index()))
             .OnError(e => e.ToastError()));
+        // a move by dialog: the dialog asks for a note and makes the move
         var movesStage = s.RowAction("move_stage", rows, (a, r) => a
-            .Call(MoveListing.Ref, c => c.Arg(x => x.Id, r.Get(l => l.Id)).Arg(x => x.Stage, Moved.Column<ListingStage>())));
+            .Open(WhyMoveKey, o => o.Arg(x => x.Id, r.Get(l => l.Id)).Arg(x => x.Stage, Moved.Column<ListingStage>())));
+        s.Overlay(WhyMove());
         var add = s.Action("new_listing", a => a
             .Call(NewListing.Ref, c => c.Arg(x => x.Stage, Moved.Column<ListingStage>()).Arg(x => x.Agent, Moved.Lane<string>())));
         var archive = s.RowAction("archive_listing", rows, (a, r) => a
@@ -524,12 +551,14 @@ public static class AtlasPlugin
                     .Badge(l => l.Labels)
                     .Member(l => l.OwnerId)
                     .Cover(l => l.Cover)
-                    .CoverIcon("building-2"))
+                    .CoverIcon("building-2")
+                    .Editable(l => l.CanEdit))
                 .Open(open)
                 .Moves(moves)
                 .Add(add)
-                .Menu(_ => [Ui.MenuItem("Archive listing", archive).Danger()])
-                .Empty("No listings here"),
+                .Menu(_ => [Ui.MenuItem("Archive listing", archive).Danger().When(Ui.CallerHasRole(Roles.Manager).Eq(true))])
+                .Empty("No listings here")
+                .Editable(Ui.CallerHasRole(Roles.Manager, Role.WorkspaceAdmin)),
             Ui.Kanban(rows, l => l.Id)
                 .Columns(l => l.Stage,
                     Ui.Column(ListingStage.Lead, "Lead").Collapsed(),
@@ -555,7 +584,8 @@ public static class AtlasPlugin
                         .Reorder(reorder)
                         .Actions(_ => [Ui.MenuItem("Delete", delete).Icon("trash-2").Danger()])
                         .Empty("No photos yet")
-                        .Help("The cover shows on the board, in lists and on the map."))
+                        .Help("The cover shows on the board, in lists and on the map.")
+                        .Editable(record.Field(v => v.CanEdit)))
                 .Visible(!openId.Empty()),
             Ui.Table(rows)
                 .Col(l => l.Title, "Listing")

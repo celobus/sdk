@@ -1595,6 +1595,11 @@ export function resolve(options: PluginOptions, version: string | undefined): Re
       if (name === undefined) err("E_FIELD_TYPE", path, "the ref's entity is not in plugin({ entities })");
       return `${id}.${name ?? ""}`;
     },
+    role: (r, path) => {
+      const name = roleName(r);
+      if (name === undefined) err("E_UI_ROLE", path, "the role is not in plugin({ roles })", "declare it in plugin({ roles }) or use workspace.owner|admin|member");
+      return name ?? "";
+    },
   };
   if (options.ui !== undefined) {
     if (options.ui instanceof UiDoc) {

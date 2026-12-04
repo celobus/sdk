@@ -419,6 +419,17 @@ public sealed class KanbanCard<TRow> : IUiJson
         return this;
     }
 
+    /// <summary>
+    /// A bool field of the card: whether the member may change it (the plugin answers it per row, e.g. the deal's
+    /// owner or a manager). Unless it is true, the card does not move (no drag, Move to) and its menu keeps only the
+    /// items whose action calls and opens nothing.
+    /// </summary>
+    public KanbanCard<TRow> Editable(Expression<Func<TRow, bool>> field)
+    {
+        _o["editable"] = FieldPath.Of(field);
+        return this;
+    }
+
     JsonNode IUiJson.ToJson(UiWriter w) => _o.ToJson(w);
 }
 
@@ -552,7 +563,14 @@ public sealed class KanbanNode<TRow> : Node
         return this;
     }
 
-    /// <summary>What a drop runs, with the card's row and <see cref="Moved"/>'s values; without it the board is read-only.</summary>
+    /// <summary>
+    /// What a drop runs, with the card's row and <see cref="Moved"/>'s values; without it the board is read-only. A move
+    /// that needs input (a reason, an assignee) is a move by dialog: an action that calls nothing and ends by opening an
+    /// overlay with the move values as its params (<c>a.Open(MoveLead, o =&gt; o.Arg(p =&gt; p.Stage,
+    /// Moved.Column&lt;Stage&gt;()))</c>). The card stays where it was dropped while the overlay is open; a call of the
+    /// overlay's action that succeeds before it closes makes the move, and anything else (Cancel, Esc, a refusal) puts
+    /// the card back.
+    /// </summary>
     public KanbanNode<TRow> Moves(ActionRef action)
     {
         Body["move"] = action.Name;
@@ -577,6 +595,18 @@ public sealed class KanbanNode<TRow> : Node
     public KanbanNode<TRow> Empty(Txt text)
     {
         Body["empty"] = text;
+        return this;
+    }
+
+    /// <summary>
+    /// Whether the member may change the board: a bool value (a field of an answer, <c>q.Field(d =&gt; d.CanEdit)</c>;
+    /// a param; <c>Ui.CallerHasRole(..)</c>). Unless it is true, the board is read-only: no drag, Move to or <c>+</c>,
+    /// and the card's menu keeps only the items whose action calls and opens nothing. The endpoints still decide; this
+    /// spares a member controls they may not use. Per card: <c>.Card(c =&gt; c.Editable(..))</c>.
+    /// </summary>
+    public KanbanNode<TRow> Editable(Val<bool> editable)
+    {
+        Body["editable"] = editable;
         return this;
     }
 }
@@ -671,6 +701,17 @@ public sealed class GalleryNode<TRow> : Node
     public GalleryNode<TRow> Help(Txt text)
     {
         Body["help"] = text;
+        return this;
+    }
+
+    /// <summary>
+    /// Whether the member may change the images: a bool value (a field of an answer, a param,
+    /// <c>Ui.CallerHasRole(..)</c>). Unless it is true, the gallery is read-only: no upload, reorder or Set as cover,
+    /// and only the actions that call and open nothing; the viewer and Download stay.
+    /// </summary>
+    public GalleryNode<TRow> Editable(Val<bool> editable)
+    {
+        Body["editable"] = editable;
         return this;
     }
 }

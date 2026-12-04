@@ -17,13 +17,15 @@ fn rep(name: &str, n: u32, ty: &str) -> Value {
 fn broker(ui: Value) -> Value {
     json!({
       "schema": 1, "id": "broker", "version": "1.0.0",
+      "roles": [{ "name": "manager" }],
       "enums": [{ "name": "Stage", "values": ["lead", "proposal", "won", "lost"] }],
       "messages": [
         { "name": "Empty" },
         { "name": "Deal", "fields": [f("id", 1, "uuid"), f("title", 2, "string"), f("stage", 3, "enum:Stage"),
                                       f("owner", 4, "string"), f("amount", 5, "decimal"), f("currency", 6, "string"),
                                       f("cover", 7, "file"), f("signed", 8, "bool"), rep("labels", 9, "string"),
-                                      rep("photos", 10, "file"), f("price", 11, "double")] },
+                                      rep("photos", 10, "file"), f("price", 11, "double"),
+                                      f("can_edit", 12, "bool")] },
         { "name": "ListDealsRequest", "fields": [f("stage", 1, "enum:Stage"), f("page_token", 2, "string"),
                                                   f("page_size", 3, "int32"), f("owner", 4, "string")] },
         { "name": "ListDealsReply", "fields": [rep("deals", 1, "message:Deal"), f("next_page_token", 2, "string")] },
@@ -46,7 +48,8 @@ fn broker(ui: Value) -> Value {
         { "name": "MovePhotoRequest", "fields": [f("id", 1, "uuid"), f("after", 2, "uuid"), f("index", 3, "int32")] },
         { "name": "Property", "fields": [f("id", 1, "uuid"), f("name", 2, "string"), f("cover", 3, "file"),
                                           f("lat", 4, "double"), f("lon", 5, "double"), f("line", 6, "string")] },
-        { "name": "PropertiesReply", "fields": [rep("properties", 1, "message:Property"), f("headline", 2, "file")] }
+        { "name": "PropertiesReply", "fields": [rep("properties", 1, "message:Property"), f("headline", 2, "file"),
+                                                 f("can_edit", 3, "bool")] }
       ],
       "endpoints": [
         { "name": "ListDeals", "input": "ListDealsRequest", "output": "ListDealsReply", "read_only": true, "ui": true },
@@ -474,4 +477,131 @@ fn covers_and_a_maps_popup_are_checked_and_need_catalog_5() {
         n["viz"]["layers"][0]["fields"] = json!({ "lat": "lat", "lon": "lon" });
     });
     assert!(has(&e, "E_UI_SHAPE", ".layers[0].popup"), "{e:?}");
+}
+
+#[test]
+fn editable_is_a_bool_of_the_board_the_card_and_the_gallery() {
+    let editable = json!({ "data": { "query": "properties", "field": "can_edit" } });
+    let mut b = board();
+    b["kanban"]["editable"] = editable.clone();
+    b["kanban"]["card"]["editable"] = json!("can_edit");
+    let mut g = gallery();
+    g["gallery"]["editable"] = json!({ "role": ["manager", "workspace.admin"] });
+    let layout = json!({ "stack": { "children": [b.clone(), g] } });
+    assert_eq!(errors(layout.clone()), vec![]);
+    let d: Descriptor = serde_json::from_value(broker(screen(layout.clone()))).unwrap();
+    assert_eq!(
+        serde_json::to_value(&d).unwrap()["ui"]["screens"][0]["layout"]["stack"]["children"],
+        layout["stack"]["children"]
+    );
+    // not a bool: a field, a literal, a card's field, a value of another type
+    let e = changed(b.clone(), |n| {
+        n["kanban"]["editable"] = json!({ "data": { "query": "properties", "field": "headline" } });
+        n["kanban"]["card"]["editable"] = json!("title");
+    });
+    assert!(has(&e, "E_UI_ARG_TYPE", ".kanban.editable"), "{e:?}");
+    assert!(has(&e, "E_UI_ARG_TYPE", ".card.editable"), "{e:?}");
+    let e = changed(gallery(), |n| {
+        n["gallery"]["editable"] = json!({ "lit": "yes" })
+    });
+    assert!(has(&e, "E_UI_ARG_TYPE", ".gallery.editable"), "{e:?}");
+    let e = changed(b.clone(), |n| {
+        n["kanban"]["card"]["editable"] = json!("nope")
+    });
+    assert!(has(&e, "E_UI_FIELD_UNKNOWN", ".card.editable"), "{e:?}");
+    // the board's editable is the board's: no row there
+    let e = changed(b, |n| {
+        n["kanban"]["editable"] = json!({ "row": "can_edit" })
+    });
+    assert!(
+        e.iter().any(|(_, p)| p.ends_with(".kanban.editable")),
+        "{e:?}"
+    );
+}
+
+#[test]
+fn a_role_value_names_the_plugins_roles_or_base_roles() {
+    let holds = |roles: Value| json!({ "eq": [{ "role": roles }, { "lit": true }] });
+    // in a menu item's condition and a board's rule
+    let ok = changed(board(), |n| {
+        n["kanban"]["menu"][0]["visible"] = holds(json!(["manager"]));
+        n["kanban"]["accepts"][0]["when"] = holds(json!(["workspace.admin", "manager"]));
+    });
+    assert_eq!(ok, vec![]);
+    let e = changed(board(), |n| {
+        n["kanban"]["menu"][0]["visible"] = holds(json!(["owner"]));
+        n["kanban"]["accepts"][0]["when"] = holds(json!(["workspace.boss", "manager", "manager"]));
+    });
+    assert!(has(&e, "E_UI_ROLE", ".menu[0].role[0]"), "{e:?}");
+    assert!(has(&e, "E_UI_ROLE", ".when.role[0]"), "{e:?}");
+    assert!(has(&e, "E_UI_ROLE", ".when.role[2]"), "{e:?}");
+    let e = changed(board(), |n| n["kanban"]["editable"] = json!({ "role": [] }));
+    assert!(has(&e, "E_UI_ROLE", ".kanban.editable"), "{e:?}");
+    // a role is a bool: it holds where true does
+    let c: crate::ui::Cond = serde_json::from_value(holds(json!(["manager"]))).unwrap();
+    let held = |v: &crate::ui::Value| match v {
+        crate::ui::Value::Role(r) => Some(json!(r.iter().any(|x| x == "manager"))),
+        crate::ui::Value::Lit(l) => Some(l.clone()),
+        _ => None,
+    };
+    assert!(crate::ui::holds(&c, &held));
+}
+
+#[test]
+fn a_move_by_dialog_opens_an_overlay_with_the_move_and_ends_there() {
+    let mut ui = screen(json!({ "stack": { "children": [listed()] } }));
+    let s = &mut ui["screens"][0];
+    s["actions"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|a| a["name"] != "move_stage");
+    s["actions"].as_array_mut().unwrap().push(json!({ "name": "move_why", "steps": [
+        { "open": { "overlay": "why", "args": [
+            { "field": "id", "value": { "row": "id" } }, { "field": "stage", "value": { "move": "column" } }] } }] }));
+    s["layout"]["stack"]["children"][0]["kanban"]["move"] = json!("move_why");
+    s["overlays"] = json!([{ "id": "why", "kind": "dialog", "title": "Why?",
+        "params": [{ "name": "id", "type": "uuid" }, { "name": "stage", "type": "enum:Stage" }],
+        "actions": [{ "name": "save", "steps": [
+            { "call": { "endpoint": "MoveDeal", "args": [
+                { "field": "id", "value": { "param": "id" } }, { "field": "stage", "value": { "param": "stage" } }] } },
+            { "close": {} }] }],
+        "layout": { "button": { "label": "Move", "action": "save" } } }]);
+    assert_eq!(errors_of(ui.clone()), vec![]);
+    // the move value must reach the overlay
+    let mut no_column = ui.clone();
+    no_column["screens"][0]["actions"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap()["steps"][0]["open"]["args"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    let e = errors_of(no_column);
+    assert!(has(&e, "E_UI_MOVE_CONTEXT", ".kanban.move"), "{e:?}");
+    // a move by dialog ends with the open
+    let mut after = ui.clone();
+    after["screens"][0]["actions"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap()["steps"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "toast": { "text": "Moved" } }));
+    let e = errors_of(after);
+    assert!(has(&e, "E_UI_MOVE_DIALOG", ".kanban.move"), "{e:?}");
+    // a move that calls, then opens something, is an ordinary move
+    let mut ordinary = ui;
+    let steps = ordinary["screens"][0]["actions"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap()["steps"]
+        .as_array_mut()
+        .unwrap();
+    steps.insert(0, json!({ "call": { "endpoint": "MoveDeal", "args": [
+        { "field": "id", "value": { "row": "id" } }, { "field": "stage", "value": { "move": "column" } }] } }));
+    steps.push(json!({ "toast": { "text": "Moved" } }));
+    assert_eq!(errors_of(ordinary), vec![]);
 }

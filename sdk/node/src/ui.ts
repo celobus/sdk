@@ -44,6 +44,8 @@ export interface UiResolver {
   endpoint(def: EndpointDef<any, any>, path: string): string;
   /** `<plugin>.<entity>` of one of the plugin's entities. */
   entity(def: EntityDef<any>, path: string): string;
+  /** A role's name in a role list: a role of the plugin by its bare name, or a base role (`workspace.admin`). */
+  role(r: RoleLike, path: string): string;
 }
 
 /** @internal A part of the document known only when the plugin resolves. */
@@ -5895,6 +5897,16 @@ export class KanbanCardB<R> extends Built {
     return this;
   }
 
+  /**
+   * A bool field of the card: whether the member may change it (the plugin answers it per row, e.g. the deal's owner
+   * or a manager). Unless it is true, the card does not move (no drag, Move to) and its menu keeps only the items
+   * whose action calls and opens nothing.
+   */
+  editable(f: FieldRef<R, boolean | undefined>): this {
+    this.c.editable = f.name;
+    return this;
+  }
+
   /** @internal */
   json(): unknown {
     return { ...this.c, fields: some(this.fieldList), badges: some(this.badgeList) };
@@ -6008,7 +6020,13 @@ export class KanbanB<R, T = never> extends Node {
     return this;
   }
 
-  /** What a drop runs, with the card's row and `ui.moved`'s values; without it the board is read-only. */
+  /**
+   * What a drop runs, with the card's row and `ui.moved`'s values; without it the board is read-only. A move that needs
+   * input (a reason, an assignee) is a move by dialog: an action that calls nothing and ends by opening an overlay with
+   * the move values as its params (`a.open(moveLead, { stage: ui.moved.column() })`). The card stays where it was
+   * dropped while the overlay is open; a call of the overlay's action that succeeds before it closes makes the move,
+   * and anything else (Cancel, Esc, a refusal) puts the card back.
+   */
   moves(action: ActionRef): this {
     this.body.move = action.name;
     return this;
@@ -6029,6 +6047,17 @@ export class KanbanB<R, T = never> extends Node {
   /** What an empty column says. */
   empty(t: Txt): this {
     this.body.empty = txt(t);
+    return this;
+  }
+
+  /**
+   * Whether the member may change the board: a bool value (a field of an answer, `q.field(deal.f.canEdit)`; a param;
+   * `ui.callerHasRole(..)`). Unless it is true, the board is read-only: no drag, Move to or `+`, and the card's menu
+   * keeps only the items whose action calls and opens nothing. The endpoints still decide; this spares a member
+   * controls they may not use. Per card: `.card((c) => c.editable(..))`.
+   */
+  editable(v: ValueLike<boolean>): this {
+    this.body.editable = value(v);
     return this;
   }
 }
@@ -6117,6 +6146,16 @@ export class GalleryB<R> extends Node {
     this.body.help = txt(t);
     return this;
   }
+
+  /**
+   * Whether the member may change the images: a bool value (a field of an answer, a param, `ui.callerHasRole(..)`).
+   * Unless it is true, the gallery is read-only: no upload, reorder or Set as cover, and only the actions that call
+   * and open nothing; the viewer and Download stay.
+   */
+  editable(v: ValueLike<boolean>): this {
+    this.body.editable = value(v);
+    return this;
+  }
 }
 
 /**
@@ -6143,6 +6182,15 @@ export const ui = {
   callerId: (): Val<string> => new Val<string>({ caller: "user_id" }),
   /** The display name of the member looking at the screen. */
   callerName: (): Val<string> => new Val<string>({ caller: "display_name" }),
+  /**
+   * Whether the member looking at the screen holds one of these roles: the plugin's own (`manager`, a `role(..)` of
+   * `plugin({ roles })`) or the base roles (`'workspace.admin'`), held as an endpoint's roles are (a higher base role
+   * implies the lower ones; roles the plugin gives by default to members or admins count). A bool:
+   * `.visible(ui.callerHasRole([manager]).eq(true))`, a board's `.editable(ui.callerHasRole([manager,
+   * 'workspace.admin']))`. Presentation only: the endpoints still decide who may call them.
+   */
+  callerHasRole: (roles: readonly RoleLike[]): Val<boolean> =>
+    new Val<boolean>({ role: roles.map((r) => new Deferred((res, path) => res.role(r, path))) }),
   /** In `onError`: what failed. */
   errorCode: (): Val<string> => new Val<string>({ error: "code" }),
   /** In `onError`: the failing call's message. */

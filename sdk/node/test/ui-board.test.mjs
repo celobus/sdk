@@ -1,7 +1,7 @@
 // UI catalog 5: the board (`ui.kanban`), the gallery (`ui.gallery`) and covers on the places a record is drawn.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { endpoint, plugin, t, ui } from "../dist/index.js";
+import { endpoint, plugin, role, t, ui } from "../dist/index.js";
 
 const stage = t.enum("Stage", ["lead", "won"]);
 const deal = t.message("Deal", {
@@ -315,4 +315,86 @@ test("a part that needs another first says so", () => {
   assert.equal(board.body.lanes, undefined);
   const table = ui.table(q).col(d.title, "Deal").coverIcon("image");
   assert.equal(table.body.columns[0].cover_fallback, undefined);
+});
+
+test("editable, a caller's roles and a move by dialog describe as the contract writes it", () => {
+  const manager = role({ title: "Manager" });
+  const card = t.message("Card", { id: t.text(), title: t.text(), stage, canEdit: t.bool() });
+  const cardsResponse = t.message("CardsResponse", { cards: t.array(card), canEdit: t.bool() });
+  const moveCard = t.message("MoveCard", { id: t.text(), stage, reason: t.text() });
+  const cards = endpoint({ input: empty, output: cardsResponse, readOnly: true, handler: async () => ({ cards: [], canEdit: false }) });
+  const moved = endpoint({ input: moveCard, output: done, idempotency: "optional", handler: async () => ({ ok: true }) });
+  const whyParams = t.message("WhyParams", { id: t.text(), stage });
+  const WHY = ui.overlayKey("why", whyParams);
+  const p = plugin({
+    id: "leads",
+    version: "1.0.0",
+    roles: { manager },
+    endpoints: { cards: cards.ui(), moved: moved.ui(), photos: photos.ui() },
+    ui: ui.define({
+      screens: [
+        ui.screen("board", (s) => {
+          const rows = s.query("cards", ui.call(cards, {}).rows(cardsResponse.f.cards));
+          const all = s.query("all", ui.call(cards, {}));
+          const shots = s.query("photos", ui.call(photos, {}).rows(photosResponse.f.photos));
+          const byDialog = s.rowAction("move_why", rows, (a, r) => a.open(WHY, { id: r.get(card.f.id), stage: ui.moved.column(card.f.stage) }));
+          const archive = s.rowAction("archive", rows, (a) => a.toast("Archived"));
+          s.overlay(
+            ui.dialog(WHY, (o) => {
+              const id = o.param(whyParams.f.id);
+              const st = o.param(whyParams.f.stage);
+              o.title("Why does it move?");
+              return o.form(
+                moved,
+                (f) => {
+                  f.textarea(moveCard.f.reason, "Reason");
+                  f.cancel("Cancel");
+                },
+                "Move",
+                (a) => a.callForm(moved, { id, stage: st }).close(),
+              );
+            }),
+          );
+          return ui.stack([
+            ui
+              .kanban(rows, card.f.id)
+              .columns(card.f.stage, [ui.column("lead", "Lead"), ui.column("won", "Won").accepts(() => ui.callerHasRole([manager]).eq(true), "Managers only.")])
+              .card((c) => c.title(card.f.title).editable(card.f.canEdit))
+              .moves(byDialog)
+              .menu(() => [ui.menuItem("Archive", archive).when(ui.callerHasRole([manager, "workspace.admin"]).eq(true))])
+              .editable(all.field(cardsResponse.f.canEdit)),
+            ui.gallery(shots, photo.f.id, photo.f.file).editable(ui.callerHasRole([manager])),
+          ]);
+        }),
+      ],
+    }),
+  });
+  assert.deepEqual(p.check(), []);
+  const screen = p.describe().ui.screens[0];
+  const [k, g] = screen.layout.stack.children;
+  assert.equal(k.kanban.card.editable, "can_edit");
+  assert.deepEqual(k.kanban.editable, { data: { query: "all", field: "can_edit" } });
+  assert.deepEqual(k.kanban.menu[0].visible, { eq: [{ role: ["manager", "workspace.admin"] }, { lit: true }] });
+  assert.deepEqual(k.kanban.columns.list[1].accepts[0].when.eq[0], { role: ["manager"] });
+  assert.deepEqual(g.gallery.editable, { role: ["manager"] });
+  const mv = screen.actions.find((a) => a.name === "move_why");
+  assert.deepEqual(mv.steps, [{ open: { overlay: "why", args: [{ field: "id", value: { row: "id" } }, { field: "stage", value: { move: "column" } }] } }]);
+});
+
+test("a role a plugin does not declare is refused", () => {
+  const stray = role({});
+  const p = plugin({
+    id: "leads",
+    version: "1.0.0",
+    endpoints: { photos: photos.ui() },
+    ui: ui.define({
+      screens: [
+        ui.screen("board", (s) => {
+          const shots = s.query("photos", ui.call(photos, {}).rows(photosResponse.f.photos));
+          return ui.gallery(shots, photo.f.id, photo.f.file).editable(ui.callerHasRole([stray]));
+        }),
+      ],
+    }),
+  });
+  assert.ok(p.check().some((e) => e.code === "E_UI_ROLE"), JSON.stringify(p.check()));
 });

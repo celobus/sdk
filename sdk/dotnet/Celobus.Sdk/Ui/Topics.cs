@@ -12,6 +12,7 @@ namespace Celobus.Sdk.Ui;
 /// </summary>
 public sealed class Topic<TKey>(string name) where TKey : class
 {
+    /// <summary>The topic's name, unique in the plugin.</summary>
     public string Name { get; } = name;
 
     /// <summary>The declaration (roles, scopes, the authorizing endpoint).</summary>
@@ -32,10 +33,13 @@ public sealed class Topic<TKey>(string name) where TKey : class
     public Invalidation<TKey> By<TRes, T>(Expression<Func<TKey, T>> key, Expression<Func<TRes, T>> from) =>
         new Invalidation<TKey>(Name).And(key, from);
 
+    /// <summary>The topic declared with no roles, scopes or authorizing endpoint (<c>.Topic(Orders)</c>).</summary>
     public static implicit operator TopicDecl(Topic<TKey> t) => t.Decl();
 
+    /// <summary>An invalidation of every key of the topic (<c>.Invalidates(Orders)</c>).</summary>
     public static implicit operator Invalidation(Topic<TKey> t) => new(t.Name);
 
+    /// <summary>Following every key of the topic (<c>.Follow(Orders)</c>).</summary>
     public static implicit operator FollowKey(Topic<TKey> t) => new(t.Name, []);
 }
 
@@ -56,6 +60,7 @@ public sealed class TopicDecl
         KeyType = keyType;
     }
 
+    /// <summary>Any of these roles may follow it.</summary>
     public TopicDecl Roles(params Role[] roles)
     {
         _roles.Clear();
@@ -63,6 +68,7 @@ public sealed class TopicDecl
         return this;
     }
 
+    /// <summary>The caller's token must carry all of these scopes to follow it.</summary>
     public TopicDecl Scopes(params Scope[] scopes)
     {
         _scopes.Clear();
@@ -84,6 +90,7 @@ public sealed class TopicDecl
         return this;
     }
 
+    /// <summary>Display text: what changes the topic announces.</summary>
     public TopicDecl Describe(string description)
     {
         _description = description;
@@ -184,12 +191,14 @@ public sealed class Args<TMsg>
 /// <summary>A screen's id and its params message: <c>public static readonly ScreenKey&lt;OrderParams&gt; Order = new("order");</c>.</summary>
 public sealed class ScreenKey<TParams>(string id) where TParams : class
 {
+    /// <summary>The screen's id, unique in the plugin; its link carries it.</summary>
     public string Id { get; } = id;
 }
 
 /// <summary>An overlay's id and its params message.</summary>
 public sealed class OverlayKey<TParams>(string id) where TParams : class
 {
+    /// <summary>The overlay's id: what an <c>Open</c> step and a command name.</summary>
     public string Id { get; } = id;
 }
 

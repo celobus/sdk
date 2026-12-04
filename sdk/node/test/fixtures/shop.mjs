@@ -827,6 +827,7 @@ export default plugin({
       ]),
     ],
     landing: ORDERS_SCREEN,
+    priority: 10,
     commands: [
       ui.command.navigate('find', 'Find an order', ORDERS_SCREEN).icon('search'),
       ui.command.navigate('week', 'Sales: last 7 days', REPORT_SCREEN, { range: '7' }).icon('bar-chart'),

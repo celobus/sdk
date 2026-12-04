@@ -292,6 +292,7 @@ public sealed class Segment
 
     private Segment() { }
 
+    /// <summary>A plain text.</summary>
     public static Segment Text(Txt text) => new() { Obj = { ["text"] = text } };
 
     /// <summary>The amber dot of something at work.</summary>
@@ -446,6 +447,7 @@ public sealed class StreamNode<TRes, TRow> : Node
     /// <summary>The jump button's text when nothing new came (<c>Assistant is working</c>).</summary>
     public StreamNode<TRes, TRow> JumpWorking(Txt text) => Put("jump_working", text);
 
+    /// <summary>The line shown when there are no rows, no head and no tail rows.</summary>
     public StreamNode<TRes, TRow> Empty(Txt text) => Put("empty", text);
 
     /// <summary>A muted line above the first item on a phone.</summary>
@@ -511,8 +513,13 @@ public sealed class PostTemplate<TRow>
         return o;
     }
 
+    /// <summary>A row field: the author's name, a button that opens the identity card (required).</summary>
     public PostTemplate<TRow> Author<T>(Expression<Func<TRow, T>> field) => Put("author", P(field));
 
+    /// <summary>
+    /// A row field: the item's time after the name (required); a moment <c>{at:ms}</c> is drawn in the viewer's time
+    /// zone.
+    /// </summary>
     public PostTemplate<TRow> Time<T>(Expression<Func<TRow, T>> field) => Put("time", P(field));
 
     /// <summary>The picture's URL (else the author's initials).</summary>
@@ -807,6 +814,7 @@ public sealed class PostEntry
 
     internal PostEntry() { }
 
+    /// <summary>An icon before the label, by its name.</summary>
     public PostEntry Icon(string icon)
     {
         Obj["icon"] = icon;
@@ -827,6 +835,7 @@ public sealed class PostEntry
         return this;
     }
 
+    /// <summary>A destructive entry (delete).</summary>
     public PostEntry Danger()
     {
         Obj["danger"] = true;
@@ -852,8 +861,10 @@ public static class Builtin
     /// <summary>Reply to the author (needs a composer with <c>.Reply()</c>).</summary>
     public static PostEntry Reply() => Of("reply");
 
+    /// <summary>Copy the item's text, mentions as <c>@Name</c>.</summary>
     public static PostEntry CopyText() => Of("copy_text");
 
+    /// <summary>Copy the link to the item (the screen's link with <c>#&lt;key&gt;</c>).</summary>
     public static PostEntry CopyLink() => Of("copy_link");
 
     /// <summary>Play or pause the recording (needs <c>Audio</c>).</summary>
@@ -868,6 +879,7 @@ public static class Builtin
     /// <summary>The <c>…</c> button that opens the menu (the hover rail only).</summary>
     public static PostEntry More() => Of("more");
 
+    /// <summary>A line between the entries of a menu or a sheet.</summary>
     public static PostEntry Separator() => Of("separator");
 }
 
@@ -891,17 +903,20 @@ public sealed class IdentityCard<TF>
         return this;
     }
 
+    /// <summary>A row field: the picture's URL (else the name's initials).</summary>
     public IdentityCard<TF> Avatar<T>(Expression<Func<TF, T>> field) => Put("avatar", FieldPath.Of(field));
 
     /// <summary>A bool field: the row is an agent.</summary>
     public IdentityCard<TF> Agent(Expression<Func<TF, bool>> field) => Put("agent", FieldPath.Of(field));
 
+    /// <summary>The agent tile: the row fields of the glyph and the engine.</summary>
     public IdentityCard<TF> Tile<TA, TB>(Expression<Func<TF, TA>> icon, Expression<Func<TF, TB>> engine)
     {
         Obj["icon"] = FieldPath.Of(icon);
         return Put("engine", FieldPath.Of(engine));
     }
 
+    /// <summary>A row field: a second, muted line about the row (a role, an email).</summary>
     public IdentityCard<TF> Detail<T>(Expression<Func<TF, T>> field) => Put("detail", FieldPath.Of(field));
 
     /// <summary>The card's button: <paramref name="action"/> reads <c>Form.To()</c>.</summary>
@@ -942,8 +957,10 @@ public sealed class ProcessBuilder<TW>
     /// <summary><c>starting</c>, <c>working</c>, <c>done</c>, <c>stopped</c>, <c>failed</c>, <c>timed_out</c>, <c>gone</c>; no block while empty.</summary>
     public ProcessBuilder<TW> State<T>(Expression<Func<TW, T>> field) => Put("state", P(field));
 
+    /// <summary>A field: the block's label (<c>Working</c>, <c>Completed</c>).</summary>
     public ProcessBuilder<TW> Label<T>(Expression<Func<TW, T>> field) => Put("label", P(field));
 
+    /// <summary>A field: the muted text after the label (<c>1m 52s · 9 steps</c>); a note while it starts.</summary>
     public ProcessBuilder<TW> Meta<T>(Expression<Func<TW, T>> field) => Put("meta", P(field));
 
     /// <summary>The moment (ms) the live block counts from.</summary>
@@ -1010,6 +1027,7 @@ public sealed class StripNode<TRow> : Node
     /// <summary>Above the items (<c>2 live runs</c>); none while empty.</summary>
     public StripNode<TRow> Label(Txt label) => Put("label", label);
 
+    /// <summary>The item's agent tile: the item fields of the glyph and the engine.</summary>
     public StripNode<TRow> Tile<TA, TB>(Expression<Func<TRow, TA>> icon, Expression<Func<TRow, TB>> engine) =>
         Put("tile", new UiObj { ["icon"] = FieldPath.Of(icon), ["engine"] = FieldPath.Of(engine) });
 
@@ -1029,6 +1047,7 @@ public sealed class StripNode<TRow> : Node
     /// <summary>The moment (ms) a waiting item counts down to.</summary>
     public StripNode<TRow> Until<T>(Expression<Func<TRow, T>> field) => Put("until", FieldPath.Of(field));
 
+    /// <summary>An item field: the line under the title.</summary>
     public StripNode<TRow> SubLine<T>(Expression<Func<TRow, T>> field) => Put("sub", FieldPath.Of(field));
 
     /// <summary>After a waiting item's sub line, with <c>{left}</c> the countdown (<c>ends in {left}</c>).</summary>
@@ -1041,12 +1060,14 @@ public sealed class StripNode<TRow> : Node
     public StripNode<TRow> Jump<T>(Expression<Func<TRow, T>> field, Txt label, Txt labelWaiting) =>
         Put("jump", new UiObj { ["field"] = FieldPath.Of(field), ["label"] = label, ["label_waiting"] = labelWaiting });
 
+    /// <summary>A button on every item (at most 4), run with the item.</summary>
     public StripNode<TRow> Button(StripButton button)
     {
         _buttons.Add(button.Obj.Clone());
         return this;
     }
 
+    /// <summary>The strip's accessible name.</summary>
     public StripNode<TRow> AriaLabel(Txt label) => Put("aria_label", label);
 }
 
@@ -1061,6 +1082,7 @@ public sealed class StripButton
         Obj["action"] = action.Name;
     }
 
+    /// <summary>An icon before the label, by its name.</summary>
     public StripButton Icon(string icon)
     {
         Obj["icon"] = icon;
@@ -1081,6 +1103,7 @@ public sealed class StripButton
         return this;
     }
 
+    /// <summary>Shown only while the condition holds (read in the item).</summary>
     public StripButton Visible(Cond when)
     {
         Obj["visible"] = when;
@@ -1093,8 +1116,11 @@ public sealed class StripButton
 /// <summary>A tool of a composer's box.</summary>
 public enum ComposerTool
 {
+    /// <summary>The <c>+</c> button of the box.</summary>
     Add,
+    /// <summary>The emoji button (not in a compact box).</summary>
     Emoji,
+    /// <summary>The button that attaches files (needs <c>.Attach(..)</c>).</summary>
     Attach,
 }
 
@@ -1126,6 +1152,7 @@ public sealed class ComposerNode : Node
     /// <summary>The <c>Id</c> of the stream it belongs to (jumps to its end on send; <c>Draft</c> and <c>ReplyTo</c> from its items).</summary>
     public ComposerNode For(string streamId) => Put("for", streamId);
 
+    /// <summary>The text shown in the empty box (<c>Message</c> when not set).</summary>
     public ComposerNode Placeholder(Txt placeholder) => Put("placeholder", placeholder);
 
     /// <summary>Owns ⌥ Space and the steps of rows outside a stream; one per frame.</summary>
@@ -1134,6 +1161,7 @@ public sealed class ComposerNode : Node
     /// <summary>The panel's box.</summary>
     public ComposerNode Compact() => Put("compact", true);
 
+    /// <summary>The tools of the box (none when not set).</summary>
     public ComposerNode Tools(params ComposerTool[] tools)
     {
         _tools.Clear();
@@ -1214,6 +1242,7 @@ public sealed class ComposerNode : Node
     /// <summary>While the condition holds and the box is empty, Send is a labelled Stop running the action (and Esc runs it).</summary>
     public ComposerNode Stop(ActionRef action, Cond when) => Put("stop", new UiObj { ["action"] = action.Name, ["when"] = when });
 
+    /// <summary>The Stop button's label (<c>Stop</c> when not set). Call it after <c>Stop</c>.</summary>
     public ComposerNode StopLabel(Txt label)
     {
         if (Body["stop"] is UiObj s) s["label"] = label;
@@ -1255,17 +1284,20 @@ public sealed class MentionsDirectory<TF>
         return this;
     }
 
+    /// <summary>A row field: the picture's URL (else the name's initials).</summary>
     public MentionsDirectory<TF> Avatar<T>(Expression<Func<TF, T>> field) => Put("avatar", FieldPath.Of(field));
 
     /// <summary>A bool field: the row is an agent.</summary>
     public MentionsDirectory<TF> Agent(Expression<Func<TF, bool>> field) => Put("agent", FieldPath.Of(field));
 
+    /// <summary>The agent tile: the row fields of the glyph and the engine.</summary>
     public MentionsDirectory<TF> Tile<TA, TB>(Expression<Func<TF, TA>> icon, Expression<Func<TF, TB>> engine)
     {
         Obj["icon"] = FieldPath.Of(icon);
         return Put("engine", FieldPath.Of(engine));
     }
 
+    /// <summary>A row field: a second, muted line about the row (a role, an email).</summary>
     public MentionsDirectory<TF> Detail<T>(Expression<Func<TF, T>> field) => Put("detail", FieldPath.Of(field));
 
     /// <summary>The rows are grouped by this field on a desktop.</summary>
@@ -1307,6 +1339,7 @@ public sealed class RecipientsDirectory<TF>
         return Put("engine", FieldPath.Of(engine));
     }
 
+    /// <summary>A row field: the picture's URL (else the label's initials).</summary>
     public RecipientsDirectory<TF> Avatar<T>(Expression<Func<TF, T>> field) => Put("avatar", FieldPath.Of(field));
 
     /// <summary>

@@ -33,6 +33,11 @@ pub struct Ui {
     /// screen of the navigation's first entry that has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub landing: Option<String>,
+    /// Where the plugin stands in the sidebar: larger is higher, absent is 0, negative is allowed (from
+    /// -[`MAX_PRIORITY`](crate::ui_check::MAX_PRIORITY) to `MAX_PRIORITY`, `E_UI_PRIORITY`). Plugins of one priority
+    /// keep their order by plugin id; all of a plugin's groups move together, in their declared order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<i64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub home: Vec<Widget>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

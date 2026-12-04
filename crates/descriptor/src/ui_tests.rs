@@ -1294,6 +1294,33 @@ fn the_landing_is_a_screen_that_opens_without_arguments() {
     assert_eq!(errors(ui), vec![]);
 }
 
+#[test]
+fn the_priority_is_within_its_range_and_written_only_when_set() {
+    let with = |priority: Value| {
+        let mut ui = good_ui();
+        ui["priority"] = priority;
+        errors(ui)
+    };
+    let too_far = || vec![("E_UI_PRIORITY".into(), "ui.priority".into())];
+    assert_eq!(with(json!(10)), vec![]);
+    assert_eq!(with(json!(-5)), vec![]);
+    assert_eq!(with(json!(0)), vec![]);
+    assert_eq!(with(json!(1_000_000)), vec![]);
+    assert_eq!(with(json!(-1_000_000)), vec![]);
+    assert_eq!(with(json!(1_000_001)), too_far());
+    assert_eq!(with(json!(-1_000_001)), too_far());
+    assert_eq!(with(json!(i64::MAX)), too_far());
+    // absent stays absent: a document without it serializes as before (its hash does not change)
+    let ui: ui::Ui = serde_json::from_value(good_ui()).unwrap();
+    assert_eq!(ui.priority, None);
+    assert!(serde_json::to_value(&ui).unwrap().get("priority").is_none());
+    let mut set = good_ui();
+    set["priority"] = json!(-3);
+    let ui: ui::Ui = serde_json::from_value(set).unwrap();
+    assert_eq!(ui.priority, Some(-3));
+    assert_eq!(serde_json::to_value(&ui).unwrap()["priority"], json!(-3));
+}
+
 // ---------------------------------------------------------------------------------------------- catalog 3
 
 /// A messenger's messages, its live runs and its people: the data of the catalog 3 primitives.

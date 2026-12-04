@@ -16,25 +16,35 @@ namespace Celobus.Sdk.Ui;
 /// <summary>A tone: a meaning (never a color) of a status, a toast, a notice, a row.</summary>
 public enum Tone
 {
+    /// <summary>Nothing to note (a draft, an archived record).</summary>
     Neutral,
+    /// <summary>Done or fine (paid, delivered).</summary>
     Ok,
+    /// <summary>Needs a look (unpaid, waiting, due soon).</summary>
     Attention,
+    /// <summary>Failed or at risk (refunded, overdue, cancelled).</summary>
     Danger,
 }
 
 /// <summary>An overlay's size.</summary>
 public enum Size
 {
+    /// <summary>A narrow overlay (a short question).</summary>
     Small,
+    /// <summary>The usual overlay (the default).</summary>
     Medium,
+    /// <summary>A wide overlay (a side panel with a long record); a dialog keeps the usual width.</summary>
     Large,
 }
 
 /// <summary>The gap between the children of a stack or a row.</summary>
 public enum Gap
 {
+    /// <summary>Less space than usual.</summary>
     Tight,
+    /// <summary>The usual space (the default).</summary>
     Normal,
+    /// <summary>More space than usual.</summary>
     Loose,
 }
 
@@ -273,6 +283,10 @@ public sealed class Txt : IUiJson
         _args = args ?? new(StringComparer.Ordinal);
     }
 
+    /// <summary>
+    /// A literal text, drawn as it is and never translated; a text to translate is a
+    /// <see cref="Ui.Text(string, string)"/>.
+    /// </summary>
     public static implicit operator Txt(string text) => new(text, null, null, null);
 
     internal static Txt Catalog(string key, string en) => new(null, key, en, null);
@@ -379,14 +393,22 @@ public class Val<T> : IUiJson, IVal<T>
 
     private Cond Pair(string op, Val<T>? other) => new(UiJson.One(op, new JsonArray(Json(this), Json(other))));
 
+    /// <summary>
+    /// Holds when the two values are equal: numbers by value, anything else as text, case-insensitively; an absent
+    /// value equals its type's default (<c>""</c>, 0, false).
+    /// </summary>
     public Cond Eq(Val<T> other) => Pair("eq", other);
 
+    /// <summary>Holds when the two values differ (the opposite of <c>Eq</c>).</summary>
     public Cond Ne(Val<T> other) => Pair("ne", other);
 
+    /// <summary>Holds when this value is greater than <paramref name="other"/>; false when either is absent.</summary>
     public Cond Gt(Val<T> other) => Pair("gt", other);
 
+    /// <summary>Holds when this value is less than <paramref name="other"/>; false when either is absent.</summary>
     public Cond Lt(Val<T> other) => Pair("lt", other);
 
+    /// <summary>Holds when the value is absent, <c>""</c> or an empty list.</summary>
     public Cond Empty() => new(UiJson.One("empty", Json(this)));
 
     /// <summary>The value is one of these.</summary>
@@ -400,12 +422,14 @@ public class Val<T> : IUiJson, IVal<T>
 /// <summary>A param of a screen or overlay, whatever its type (the params a state's <c>reset</c> names).</summary>
 public interface IParamRef
 {
+    /// <summary>The param's name: its field in the params message.</summary>
     string Name { get; }
 }
 
 /// <summary>A param of a screen or overlay (a filter, a record id): its value, and the filter inputs that set it.</summary>
 public sealed class ParamRef<T> : Val<T>, IParamRef
 {
+    /// <summary>The param's name: its field in the params message.</summary>
     public string Name { get; }
 
     internal ParamRef(string name) : base("param", name) { Name = name; }
@@ -431,8 +455,10 @@ public sealed class ParamRef<T> : Val<T>, IParamRef
         return i;
     }
 
+    /// <summary>A search box in a filter bar: what the member types goes into the param.</summary>
     public Input Search(Txt label) => Control("search", label);
 
+    /// <summary>A date picker in a filter bar that sets the param.</summary>
     public Input Date(Txt label) => Control("date", label);
 }
 
@@ -449,6 +475,7 @@ public static class ParamRefExtensions
 /// <summary>A state value of a screen or overlay (<c>s.State("view", "list")</c>).</summary>
 public sealed class StateRef<T> : Val<T>
 {
+    /// <summary>The state's name on its screen or overlay.</summary>
     public string Name { get; }
 
     internal StateRef(string name) : base("state", name) { Name = name; }
@@ -463,14 +490,19 @@ public sealed class Cond : IUiJson
 
     JsonNode IUiJson.ToJson(UiWriter w) => Node.DeepClone();
 
+    /// <summary>Holds when both conditions hold.</summary>
     public Cond And(Cond other) => new(UiJson.One("and", new JsonArray(Node.DeepClone(), other.Node.DeepClone())));
 
+    /// <summary>Holds when either condition holds.</summary>
     public Cond Or(Cond other) => new(UiJson.One("or", new JsonArray(Node.DeepClone(), other.Node.DeepClone())));
 
+    /// <summary>Both conditions hold (<c>a.And(b)</c>).</summary>
     public static Cond operator &(Cond a, Cond b) => a.And(b);
 
+    /// <summary>Either condition holds (<c>a.Or(b)</c>).</summary>
     public static Cond operator |(Cond a, Cond b) => a.Or(b);
 
+    /// <summary>The condition does not hold (<c>Ui.Not(c)</c>).</summary>
     public static Cond operator !(Cond c) => Ui.Not(c);
 }
 
@@ -479,6 +511,7 @@ public sealed class Row<TRow>
 {
     internal Row() { }
 
+    /// <summary>A field of the current row: <c>r.Get(o =&gt; o.Total)</c>.</summary>
     public Val<T> Get<T>(Expression<Func<TRow, T>> field) => new("row", FieldPath.Of(field));
 
     /// <summary>The row as a list item (<c>r.View(r.Get(o =&gt; o.Customer)).Subtitle(..)</c>): a table's compact view, a search result.</summary>
@@ -490,12 +523,14 @@ public sealed class FormVals<TReq>
 {
     internal FormVals() { }
 
+    /// <summary>A field of the enclosing form as the member fills it in.</summary>
     public Val<T> Get<T>(Expression<Func<TReq, T>> field) => new("form", FieldPath.Of(field));
 }
 
 /// <summary>A declared action (a chain of steps) that buttons, menu items and row opens run.</summary>
 public sealed class ActionRef
 {
+    /// <summary>The action's name on its screen or overlay.</summary>
     public string Name { get; }
 
     internal ActionRef(string name) { Name = name; }

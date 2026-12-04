@@ -2138,6 +2138,7 @@
         "title": "Assign"
       }
     ],
+    "priority": 10,
     "queries": [
       {
         "endpoint": "CountOpen",

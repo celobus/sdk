@@ -47,6 +47,7 @@ pub struct Field<M, T> {
 }
 
 impl<M, T> Field<M, T> {
+    /// A field handle by its name in the descriptor; `#[derive(Message)]` makes them (`Order::total`).
     pub const fn new(name: &'static str) -> Self {
         Self {
             name,
@@ -54,6 +55,7 @@ impl<M, T> Field<M, T> {
         }
     }
 
+    /// The field's name in the descriptor (snake_case).
     pub fn name(&self) -> &'static str {
         self.name
     }
@@ -95,26 +97,33 @@ impl<T> Val<T> {
         self.v.clone()
     }
 
+    /// Holds when the two values are equal: numbers by value, anything else as text, case-insensitively; an absent
+    /// value equals its type's default (`""`, 0, false).
     pub fn eq(&self, other: impl IntoVal<T>) -> Cond {
         Cond(doc::Cond::Eq(self.value(), other.into_value()))
     }
 
+    /// Holds when the two values differ (the opposite of `eq`).
     pub fn ne(&self, other: impl IntoVal<T>) -> Cond {
         Cond(doc::Cond::Ne(self.value(), other.into_value()))
     }
 
+    /// Holds when this value is greater than `other`; false when either is absent.
     pub fn gt(&self, other: impl IntoVal<T>) -> Cond {
         Cond(doc::Cond::Gt(self.value(), other.into_value()))
     }
 
+    /// Holds when this value is less than `other`; false when either is absent.
     pub fn lt(&self, other: impl IntoVal<T>) -> Cond {
         Cond(doc::Cond::Lt(self.value(), other.into_value()))
     }
 
+    /// Holds when the value is absent, `""` or an empty list.
     pub fn empty(&self) -> Cond {
         Cond(doc::Cond::Empty(self.value()))
     }
 
+    /// Holds when the value is one of these.
     pub fn is_in(&self, set: impl IntoIterator<Item = T>) -> Cond
     where
         T: FieldValue,
@@ -141,6 +150,7 @@ pub fn caller_id() -> Val<String> {
     Val::raw(Value::Caller(doc::CallerField::UserId))
 }
 
+/// The display name of the member looking at the screen.
 pub fn caller_name() -> Val<String> {
     Val::raw(Value::Caller(doc::CallerField::DisplayName))
 }
@@ -150,12 +160,14 @@ pub fn error_code() -> Val<String> {
     Val::raw(Value::Error(doc::ErrorField::Code))
 }
 
+/// In `on_error`: the failing call's message.
 pub fn error_message() -> Val<String> {
     Val::raw(Value::Error(doc::ErrorField::Message))
 }
 
 /// What may fill a slot of type `T`: a `Val<T>`, a `Val` of the inner type of an `Option<T>`, or a literal.
 pub trait IntoVal<T> {
+    /// The value as the document writes it.
     fn into_value(self) -> Value;
 }
 
@@ -220,6 +232,7 @@ impl<E: crate::message::Enum> IntoVal<Option<E>> for E {
 pub trait LitFor<T> {
     /// The type without its `Option`.
     type Plain;
+    /// The literal as JSON.
     fn lit_json(self) -> Json;
 }
 
@@ -256,15 +269,18 @@ impl LitFor<Option<String>> for &str {
 pub struct Cond(pub doc::Cond);
 
 impl Cond {
+    /// Holds when both conditions hold.
     pub fn and(self, other: Cond) -> Cond {
         Cond(doc::Cond::And(vec![self.0, other.0]))
     }
 
+    /// Holds when either condition holds.
     pub fn or(self, other: Cond) -> Cond {
         Cond(doc::Cond::Or(vec![self.0, other.0]))
     }
 }
 
+/// Holds when the condition does not hold.
 pub fn not(c: Cond) -> Cond {
     Cond(doc::Cond::Not(Box::new(c.0)))
 }
@@ -436,6 +452,7 @@ impl<K> Clone for Topic<K> {
 impl<K> Copy for Topic<K> {}
 
 impl<K: Message> Topic<K> {
+    /// A topic by its name, unique in the plugin: `Topic::new("orders")`.
     pub const fn new(name: &'static str) -> Self {
         Self {
             name,
@@ -443,6 +460,7 @@ impl<K: Message> Topic<K> {
         }
     }
 
+    /// The topic's name, unique in the plugin.
     pub fn name(&self) -> &'static str {
         self.name
     }
@@ -461,6 +479,7 @@ impl<K: Message> Topic<K> {
         }
     }
 
+    /// Any of these roles may follow it.
     pub fn roles(&self, roles: impl IntoIterator<Item = crate::identity::Role>) -> TopicDecl {
         self.decl().roles(roles)
     }
@@ -537,11 +556,13 @@ pub struct TopicDecl {
 }
 
 impl TopicDecl {
+    /// Any of these roles may follow it.
     pub fn roles(mut self, roles: impl IntoIterator<Item = crate::identity::Role>) -> Self {
         self.roles = roles.into_iter().map(|r| r.name().to_string()).collect();
         self
     }
 
+    /// The caller's token must carry all of these scopes to follow it.
     pub fn scopes(mut self, scopes: impl IntoIterator<Item = crate::identity::Scope>) -> Self {
         self.scopes = scopes.into_iter().map(|s| s.name().to_string()).collect();
         self
@@ -563,6 +584,7 @@ impl TopicDecl {
         self
     }
 
+    /// Display text: what changes the topic announces.
     pub fn describe(mut self, d: impl Into<String>) -> Self {
         self.description = d.into();
         self
@@ -622,6 +644,7 @@ impl<M> Args<M> {
         }
     }
 
+    /// Sets a field to a value (a literal converts).
     pub fn arg<T>(&mut self, f: Field<M, T>, v: impl IntoVal<T>) -> &mut Self {
         self.args.push(Arg {
             field: f.name.into(),
@@ -645,6 +668,7 @@ pub struct QueryDef<Req, Resp, Row> {
     _p: PhantomData<fn() -> (Req, Resp, Row)>,
 }
 
+/// Starts a query definition: `Query::call(list_orders).arg(..).rows(..).paged().follow(ORDERS)`.
 pub struct Query;
 
 impl Query {
@@ -676,6 +700,7 @@ impl Query {
 }
 
 impl<Req, Resp, Row> QueryDef<Req, Resp, Row> {
+    /// Sets a request field to a value (a literal converts).
     pub fn arg<T>(mut self, f: Field<Req, T>, v: impl IntoVal<T>) -> Self {
         self.q.args.push(Arg {
             field: f.name.into(),
@@ -780,6 +805,7 @@ impl<Resp, Row> Q<Resp, Row> {
         })
     }
 
+    /// The query's name on its screen, overlay or the document.
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -795,6 +821,7 @@ impl<R> Row<R> {
         Self { _r: PhantomData }
     }
 
+    /// A field of the current row: `r.get(Order::total)`.
     pub fn get<T>(&self, f: Field<R, T>) -> Val<T> {
         Val::raw(Value::Row(f.name.into()))
     }
@@ -812,6 +839,7 @@ pub struct FormVals<Req> {
 }
 
 impl<Req> FormVals<Req> {
+    /// A field of the enclosing form as the member fills it in.
     pub fn get<T>(&self, f: Field<Req, T>) -> Val<T> {
         Val::raw(Value::Form(f.name.into()))
     }
@@ -834,6 +862,7 @@ impl<P> Clone for ScreenKey<P> {
 impl<P> Copy for ScreenKey<P> {}
 
 impl<P> ScreenKey<P> {
+    /// A screen's key by its id, unique in the plugin: `ScreenKey::new("orders")`.
     pub const fn new(id: &'static str) -> Self {
         Self {
             id,
@@ -841,6 +870,7 @@ impl<P> ScreenKey<P> {
         }
     }
 
+    /// The screen's id, unique in the plugin; its link carries it.
     pub fn id(&self) -> &'static str {
         self.id
     }
@@ -861,6 +891,7 @@ impl<P> Clone for OverlayKey<P> {
 impl<P> Copy for OverlayKey<P> {}
 
 impl<P> OverlayKey<P> {
+    /// An overlay's key by its id: `OverlayKey::new("order")`.
     pub const fn new(id: &'static str) -> Self {
         Self {
             id,
@@ -868,6 +899,7 @@ impl<P> OverlayKey<P> {
         }
     }
 
+    /// The overlay's id: what an `open` step and a command name.
     pub fn id(&self) -> &'static str {
         self.id
     }
@@ -888,6 +920,7 @@ impl<T> Clone for ParamRef<T> {
 impl<T> Copy for ParamRef<T> {}
 
 impl<T> ParamRef<T> {
+    /// The param's value, for conditions, arguments and texts.
     pub fn val(&self) -> Val<T> {
         Val::raw(Value::Param(self.name.into()))
     }
@@ -928,6 +961,7 @@ impl<T> ParamRef<T> {
         i
     }
 
+    /// A search box in a filter bar: what the member types goes into the param.
     pub fn search(&self, label: impl Into<Txt>) -> InputB {
         self.input(Control::Search, label)
     }
@@ -944,6 +978,7 @@ impl<T> ParamRef<T> {
         self.input(Control::MultiSelect, label)
     }
 
+    /// A date picker in a filter bar that sets the param.
     pub fn date(&self, label: impl Into<Txt>) -> InputB {
         self.input(Control::Date, label)
     }
@@ -972,6 +1007,7 @@ impl<T> IntoVal<Option<T>> for ParamRef<T> {
 
 /// Options a select gets by itself: an enum's values (and an `Option` of it).
 pub trait SelectOptions {
+    /// The options, one per value, with its label.
     fn options() -> Vec<doc::Opt>;
 }
 
@@ -1019,6 +1055,7 @@ impl<T> Clone for StateRef<T> {
 }
 
 impl<T> StateRef<T> {
+    /// The state's value, for conditions, arguments and texts.
     pub fn val(&self) -> Val<T> {
         Val::raw(Value::State(self.name.clone()))
     }
@@ -1098,11 +1135,13 @@ impl<P: Message> S<P> {
         }
     }
 
+    /// The title of the screen or overlay: its head and the breadcrumb (the id in words when not set).
     pub fn title(&mut self, t: impl Into<Txt>) -> &mut Self {
         self.scope.title = Some(txt(t));
         self
     }
 
+    /// A line under the title.
     pub fn subtitle(&mut self, t: impl Into<Txt>) -> &mut Self {
         self.scope.subtitle = Some(txt(t));
         self
@@ -1164,6 +1203,7 @@ impl<P: Message> S<P> {
         r
     }
 
+    /// A named query of this screen or overlay.
     pub fn query<Req, Resp, Row>(
         &mut self,
         name: &str,
@@ -1278,6 +1318,8 @@ impl<P: Message> S<P> {
 pub struct Screen(pub(crate) doc::Screen);
 
 impl Screen {
+    /// Builds the screen `key`: the closure declares its state, queries and actions on the builder and returns the
+    /// layout.
     pub fn build<P: Message>(key: ScreenKey<P>, f: impl FnOnce(&mut S<P>) -> N) -> Screen {
         let mut s = S::<P>::new();
         let layout = f(&mut s).0;
@@ -1327,14 +1369,17 @@ impl Overlay {
         })
     }
 
+    /// A dialog over the page (a form, a question); a full-screen form on a phone.
     pub fn dialog<P: Message>(key: OverlayKey<P>, f: impl FnOnce(&mut S<P>) -> N) -> Overlay {
         Self::build(key, OverlayKind::Dialog, f)
     }
 
+    /// A panel at the side of the page (a record beside its list); a sheet on a phone.
     pub fn side_panel<P: Message>(key: OverlayKey<P>, f: impl FnOnce(&mut S<P>) -> N) -> Overlay {
         Self::build(key, OverlayKind::SidePanel, f)
     }
 
+    /// A sheet that rises from the bottom of the page (a short form, a choice).
     pub fn sheet<P: Message>(key: OverlayKey<P>, f: impl FnOnce(&mut S<P>) -> N) -> Overlay {
         Self::build(key, OverlayKind::Sheet, f)
     }
@@ -1352,6 +1397,7 @@ pub struct Chain {
 pub struct Confirm(doc::Confirm);
 
 impl Confirm {
+    /// A confirmation with this question (`Archive it?`), a confirm and a cancel button.
     pub fn new(title: impl Into<Txt>) -> Self {
         Confirm(doc::Confirm {
             cancel_label: None,
@@ -1365,17 +1411,20 @@ impl Confirm {
         })
     }
 
+    /// A confirmation of a destructive step: its confirm button is a danger one.
     pub fn danger(title: impl Into<Txt>) -> Self {
         let mut c = Self::new(title);
         c.0.danger = true;
         c
     }
 
+    /// A line under the question: what will happen.
     pub fn text(mut self, t: impl Into<Txt>) -> Self {
         self.0.text = Some(txt(t));
         self
     }
 
+    /// The confirm button's label (`Cancel order`).
     pub fn confirm_label(mut self, t: impl Into<Txt>) -> Self {
         self.0.confirm_label = Some(txt(t));
         self
@@ -1396,6 +1445,7 @@ impl Chain {
         }
     }
 
+    /// Asks the member first; cancelling stops the chain.
     pub fn confirm(&mut self, c: Confirm) -> &mut Self {
         self.steps.push(Step::Confirm(c.0));
         self
@@ -1452,6 +1502,7 @@ impl Chain {
         self
     }
 
+    /// A short message that the steps before it succeeded (`Order cancelled`).
     pub fn toast(&mut self, t: impl Into<Txt>) -> &mut Self {
         self.steps.push(Step::Toast(doc::Toast {
             description: None,
@@ -1463,6 +1514,7 @@ impl Chain {
         self
     }
 
+    /// The same with a tone: `Tone::Danger` draws it as an error.
     pub fn toast_tone(&mut self, t: impl Into<Txt>, tone: Tone) -> &mut Self {
         self.steps.push(Step::Toast(doc::Toast {
             description: None,
@@ -1486,6 +1538,7 @@ impl Chain {
         self
     }
 
+    /// Opens an overlay with its params (literals, params, state, row fields).
     pub fn open<P>(
         &mut self,
         o: OverlayKey<P>,
@@ -1501,11 +1554,13 @@ impl Chain {
         self
     }
 
+    /// Closes the overlay the chain runs in.
     pub fn close(&mut self) -> &mut Self {
         self.steps.push(Step::Close {});
         self
     }
 
+    /// Goes to a screen of the plugin with its params.
     pub fn navigate<P>(
         &mut self,
         s: ScreenKey<P>,
@@ -1521,11 +1576,13 @@ impl Chain {
         self
     }
 
+    /// Goes back to the previous page, as the browser's Back does.
     pub fn back(&mut self) -> &mut Self {
         self.steps.push(Step::Back {});
         self
     }
 
+    /// Sets a state to a value; what reads it is drawn again.
     pub fn set<T>(&mut self, state: &StateRef<T>, v: impl IntoVal<T>) -> &mut Self {
         self.steps.push(Step::Set(doc::Set {
             state: Some(state.name.clone()),
@@ -1535,6 +1592,7 @@ impl Chain {
         self
     }
 
+    /// Sets a param of the screen, so it is in the link; the queries that read it are read again. `none()` clears it.
     pub fn set_param<T>(&mut self, p: ParamRef<T>, v: impl IntoVal<T>) -> &mut Self {
         self.steps.push(Step::Set(doc::Set {
             state: None,
@@ -1552,6 +1610,7 @@ impl Chain {
         self
     }
 
+    /// Opens an `https://` URL in a new tab; any other URL is ignored.
     pub fn open_url(&mut self, url: impl IntoVal<String>) -> &mut Self {
         self.steps.push(Step::OpenUrl {
             value: url.into_value(),
@@ -1587,16 +1646,20 @@ impl N {
         N(Node::from(k))
     }
 
+    /// Shown only when the condition holds (presentation, never access control).
     pub fn visible(mut self, c: Cond) -> Self {
         self.0.visible = Some(c.0);
         self
     }
 
+    /// Enabled only while the condition holds: otherwise a button or an icon button is drawn disabled and a click does
+    /// nothing (presentation, never access control).
     pub fn enabled(mut self, c: Cond) -> Self {
         self.0.enabled = Some(c.0);
         self
     }
 
+    /// What an older client draws instead (display primitives only).
     pub fn fallback(mut self, n: N) -> Self {
         self.0.fallback = Some(Box::new(n.0));
         self
@@ -1617,6 +1680,7 @@ fn nodes(children: impl IntoIterator<Item = N>) -> Vec<Node> {
     children.into_iter().map(|n| n.0).collect()
 }
 
+/// Children one under another, the usual gap between them (`.gap(..)`).
 pub fn stack(children: impl IntoIterator<Item = N>) -> N {
     N::of(Kind::Stack(doc::Stack {
         justify: None,
@@ -1653,6 +1717,7 @@ impl N {
         self
     }
 
+    /// A line under the section's title.
     pub fn description(mut self, t: impl Into<Txt>) -> Self {
         if let Kind::Section(s) = &mut self.0.kind {
             s.description = Some(txt(t));
@@ -1668,6 +1733,7 @@ impl N {
         self
     }
 
+    /// Nodes at the section's foot (a button, a total).
     pub fn footer(mut self, a: impl IntoIterator<Item = N>) -> Self {
         if let Kind::Section(s) = &mut self.0.kind {
             s.footer = nodes(a);
@@ -1684,6 +1750,7 @@ pub fn columns(children: impl IntoIterator<Item = N>) -> N {
     }))
 }
 
+/// A titled section of a page with its children.
 pub fn section(title: impl Into<Txt>, children: impl IntoIterator<Item = N>) -> N {
     N::of(Kind::Section(doc::Section {
         title: Some(txt(title)),
@@ -1694,6 +1761,7 @@ pub fn section(title: impl Into<Txt>, children: impl IntoIterator<Item = N>) -> 
     }))
 }
 
+/// A card around its children; [`titled_card`] gives it a title line.
 pub fn card(children: impl IntoIterator<Item = N>) -> N {
     N::of(Kind::Card(doc::Card {
         trailing: None,
@@ -1703,10 +1771,13 @@ pub fn card(children: impl IntoIterator<Item = N>) -> N {
     }))
 }
 
+/// A thin line between the nodes before and after it.
 pub fn divider() -> N {
     N::of(Kind::Divider {})
 }
 
+/// A list and the detail of its selection, side by side (stacked on a phone); `.fill()` makes it an app-like screen
+/// (catalog 3).
 pub fn split(list: N, detail: N) -> N {
     N::of(Kind::Split(doc::Split {
         list: Box::new(list.0),
@@ -1729,6 +1800,7 @@ pub fn tab(id: &str, title: impl Into<Txt>, children: impl IntoIterator<Item = N
     })
 }
 
+/// One tab of [`tabs`] (`tab(id, title, children)`).
 pub struct TabB(pub doc::Tab);
 
 impl TabB {
@@ -1747,6 +1819,7 @@ pub fn tabs(tabs: impl IntoIterator<Item = TabB>) -> TabsB {
     })
 }
 
+/// Tabs ([`tabs`]); `.bind_param(..)` or `.bind_state(..)` says where the selected tab lives.
 pub struct TabsB(pub doc::Tabs);
 
 impl TabsB {
@@ -1772,7 +1845,9 @@ impl From<TabsB> for N {
 /// What a [`segmented`] writes: a state (`&view`) or a param (`range`, `&range`); `Value` is the type its options
 /// are of.
 pub trait SegmentedBind {
+    /// The type of the options' values.
     type Value;
+    /// Where the switch writes its value.
     fn segmented_bind(&self) -> doc::Bind;
 }
 
@@ -1820,6 +1895,8 @@ where
     }))
 }
 
+/// A link to a screen of the plugin, with its params (a literal, a param, a state, a row field): `link("All orders",
+/// ORDERS, |a| a.arg(OrdersParams::status, Status::Paid))`.
 pub fn link<P>(
     text: impl Into<Txt>,
     screen: ScreenKey<P>,
@@ -1878,6 +1955,8 @@ pub struct TableB<R> {
     _r: PhantomData<fn() -> R>,
 }
 
+/// A table over a query's rows; add columns with `.col(..)`, `.money(..)` and the like. Over a `.paged()` query it
+/// draws Previous and Next by itself, and `Showing 1–10 of 1,248` when `.count(..)` is bound to the total.
 pub fn table<Resp, R>(q: &Q<Resp, R>) -> TableB<R> {
     TableB {
         t: doc::Table {
@@ -1912,10 +1991,12 @@ impl<R> TableB<R> {
         self
     }
 
+    /// A column of a row field, as text.
     pub fn col<T>(self, f: Field<R, T>, title: impl Into<Txt>) -> Self {
         self.column(f, title, None)
     }
 
+    /// A column in a fixed-width font (an order number, a code).
     pub fn mono<T>(self, f: Field<R, T>, title: impl Into<Txt>) -> Self {
         self.column(f, title, Some(Format::Mono {}))
     }
@@ -1925,12 +2006,14 @@ impl<R> TableB<R> {
         self.column(f, title, Some(Format::File {}))
     }
 
+    /// A number column, aligned to the end.
     pub fn number<T>(self, f: Field<R, T>, title: impl Into<Txt>) -> Self {
         let mut s = self.column(f, title, Some(Format::Number { decimals: None }));
         s.t.columns.last_mut().unwrap().align = Some(doc::Align::End);
         s
     }
 
+    /// A decimal amount in the currency of another field of the row.
     pub fn money<T>(
         self,
         f: Field<R, T>,
@@ -1949,6 +2032,7 @@ impl<R> TableB<R> {
         s
     }
 
+    /// A decimal amount in this ISO 4217 currency.
     pub fn money_in<T>(self, f: Field<R, T>, title: impl Into<Txt>, code: &str) -> Self {
         let mut s = self.column(
             f,
@@ -1962,30 +2046,37 @@ impl<R> TableB<R> {
         s
     }
 
+    /// A date column (`Nov 4, 2026`).
     pub fn date<T>(self, f: Field<R, T>, title: impl Into<Txt>) -> Self {
         self.column(f, title, Some(Format::Date {}))
     }
 
+    /// A date and time column, in the workspace's time zone.
     pub fn datetime<T>(self, f: Field<R, T>, title: impl Into<Txt>) -> Self {
         self.column(f, title, Some(Format::Datetime {}))
     }
 
+    /// A moment as its age (`3 min ago`); a date once it is a week old.
     pub fn relative<T>(self, f: Field<R, T>, title: impl Into<Txt>) -> Self {
         self.column(f, title, Some(Format::Relative { short: false }))
     }
 
+    /// A member id column, drawn as the member's face and name.
     pub fn member<T>(self, f: Field<R, T>, title: impl Into<Txt>) -> Self {
         self.column(f, title, Some(Format::Member {}))
     }
 
+    /// A column of a member id or a name, drawn as a face (initials when there is no picture) and the name.
     pub fn avatar<T>(self, f: Field<R, T>, title: impl Into<Txt>) -> Self {
         self.column(f, title, Some(Format::Avatar {}))
     }
 
+    /// A column of a list of texts, drawn as tags.
     pub fn tags<T>(self, f: Field<R, T>, title: impl Into<Txt>) -> Self {
         self.column(f, title, Some(Format::Tags {}))
     }
 
+    /// A fraction column as a percentage: 0.25 is `25%`.
     pub fn percent<T>(self, f: Field<R, T>, title: impl Into<Txt>) -> Self {
         self.column(f, title, Some(Format::Percent { decimals: None }))
     }
@@ -2016,11 +2107,13 @@ impl<R> TableB<R> {
         self
     }
 
+    /// Buttons, search and filters above the table.
     pub fn toolbar(mut self, nodes_: impl IntoIterator<Item = N>) -> Self {
         self.t.toolbar = nodes(nodes_);
         self
     }
 
+    /// The text shown when the query has no rows.
     pub fn empty(mut self, t: impl Into<Txt>) -> Self {
         self.t.empty = Some(txt(t));
         self
@@ -2057,6 +2150,8 @@ pub struct ListB<R> {
     _r: PhantomData<fn() -> R>,
 }
 
+/// A list over a query's rows, `title` the title of each row. Over a `.paged()` query it reads the next page as the
+/// member scrolls to the end.
 pub fn list<Resp, R, T>(q: &Q<Resp, R>, title: Field<R, T>) -> ListB<R> {
     ListB {
         l: doc::List {
@@ -2087,16 +2182,19 @@ pub fn list<Resp, R, T>(q: &Q<Resp, R>, title: Field<R, T>) -> ListB<R> {
 }
 
 impl<R> ListB<R> {
+    /// A row field: the line under the title.
     pub fn subtitle<T>(mut self, f: Field<R, T>) -> Self {
         self.l.subtitle = Some(f.name.into());
         self
     }
 
+    /// A row field: a value at the end of the row (an amount, a time).
     pub fn meta<T>(mut self, f: Field<R, T>) -> Self {
         self.l.meta = Some(f.name.into());
         self
     }
 
+    /// A time as the row's meta, shown relative (`3 min ago`).
     pub fn meta_relative<T>(mut self, f: Field<R, T>) -> Self {
         self.l.meta = Some(f.name.into());
         self.l.meta_format = Some(Format::Relative { short: false });
@@ -2110,16 +2208,19 @@ impl<R> ListB<R> {
         self
     }
 
+    /// A row field: a picture URL at the start of the row, else the initials of the row's title.
     pub fn avatar<T>(mut self, f: Field<R, T>) -> Self {
         self.l.avatar = Some(f.name.into());
         self
     }
 
+    /// The same icon at the start of every row, by its name.
     pub fn icon(mut self, icon: &str) -> Self {
         self.l.icon = Some(icon.into());
         self
     }
 
+    /// An enum row field drawn as a status at the end of the row, with a tone per value.
     pub fn status<E: crate::message::Enum>(
         mut self,
         f: Field<R, E>,
@@ -2135,6 +2236,7 @@ impl<R> ListB<R> {
         self
     }
 
+    /// The action run when a row is opened (clicked), with the row.
     pub fn open(mut self, a: &ActionRef) -> Self {
         self.l.open = Some(a.0.clone());
         self
@@ -2146,6 +2248,7 @@ impl<R> ListB<R> {
         self
     }
 
+    /// The text shown when the query has no rows.
     pub fn empty(mut self, t: impl Into<Txt>) -> Self {
         self.l.empty = Some(txt(t));
         self
@@ -2179,7 +2282,9 @@ pub fn item<T>(label: impl Into<Txt>, v: Val<T>) -> doc::FieldItem {
 
 /// Formats for a field item, a metric or a text.
 pub trait Formatted: Sized {
+    /// Sets the format (the methods below do).
     fn set_format(&mut self, f: Format);
+    /// A decimal amount in this ISO 4217 currency.
     fn money_in(mut self, code: &str) -> Self {
         self.set_format(Format::Money {
             currency: None,
@@ -2187,30 +2292,37 @@ pub trait Formatted: Sized {
         });
         self
     }
+    /// A number in the workspace's format (`1,248.5`; at most two decimals).
     fn number(mut self) -> Self {
         self.set_format(Format::Number { decimals: None });
         self
     }
+    /// A fraction as a percentage: 0.25 is `25%`.
     fn percent(mut self) -> Self {
         self.set_format(Format::Percent { decimals: None });
         self
     }
+    /// A date (`Nov 4, 2026`): a moment shows its day in the workspace's time zone.
     fn date(mut self) -> Self {
         self.set_format(Format::Date {});
         self
     }
+    /// A date and a time, in the workspace's time zone.
     fn datetime(mut self) -> Self {
         self.set_format(Format::Datetime {});
         self
     }
+    /// A moment as its age (`3 min ago`); a date once it is a week old.
     fn relative(mut self) -> Self {
         self.set_format(Format::Relative { short: false });
         self
     }
+    /// A member id, drawn as the member's name.
     fn member(mut self) -> Self {
         self.set_format(Format::Member {});
         self
     }
+    /// An enum value as a status, with a tone per value name.
     fn status(mut self, tones: impl IntoIterator<Item = (&'static str, Tone)>) -> Self {
         self.set_format(Format::Status {
             tones: tones.into_iter().map(|(k, t)| (k.to_string(), t)).collect(),
@@ -2237,6 +2349,7 @@ impl Formatted for N {
     }
 }
 
+/// A metric: a title over one value (a query's field); it takes a format (`.money_in("USD")`).
 pub fn metric<T>(title: impl Into<Txt>, v: Val<T>) -> N {
     N::of(Kind::Metric(doc::Metric {
         caption_tone: None,
@@ -2258,6 +2371,7 @@ impl N {
         self
     }
 
+    /// A line under the value of a metric (`vs. last month`), a meter or a progress (`12 of 20 used`).
     pub fn caption(mut self, t: impl Into<Txt>) -> Self {
         match &mut self.0.kind {
             Kind::Metric(m) => m.caption = Some(txt(t)),
@@ -2301,23 +2415,29 @@ fn chart<Resp, R, X>(kind: ChartKind, q: &Q<Resp, R>, x: Field<R, X>) -> ChartB<
     }
 }
 
+/// A bar chart over a query's rows, `x` along the axis; kept for compatibility: new screens use `viz::bar::column()`.
 pub fn bar_chart<Resp, R, X>(q: &Q<Resp, R>, x: Field<R, X>) -> ChartB<R> {
     chart(ChartKind::Bar, q, x)
 }
 
+/// A line chart over a query's rows, `x` along the axis; kept for compatibility: new screens use `viz::line::line()`.
 pub fn line_chart<Resp, R, X>(q: &Q<Resp, R>, x: Field<R, X>) -> ChartB<R> {
     chart(ChartKind::Line, q, x)
 }
 
+/// An area chart over a query's rows, `x` along the axis; kept for compatibility: new screens use `viz`.
 pub fn area_chart<Resp, R, X>(q: &Q<Resp, R>, x: Field<R, X>) -> ChartB<R> {
     chart(ChartKind::Area, q, x)
 }
 
+/// A pie chart over a query's rows, `x` naming the slices; kept for compatibility: new screens use
+/// `viz::part::donut()`.
 pub fn pie_chart<Resp, R, X>(q: &Q<Resp, R>, x: Field<R, X>) -> ChartB<R> {
     chart(ChartKind::Pie, q, x)
 }
 
 impl<R> ChartB<R> {
+    /// One more series: a number field of the rows, with its name in the legend.
     pub fn series<T>(mut self, f: Field<R, T>, label: impl Into<Txt>) -> Self {
         self.c.series.push(doc::Series {
             field: f.name.into(),
@@ -2326,11 +2446,13 @@ impl<R> ChartB<R> {
         self
     }
 
+    /// The chart's title.
     pub fn title(mut self, t: impl Into<Txt>) -> Self {
         self.c.title = Some(txt(t));
         self
     }
 
+    /// The values are amounts in this ISO 4217 currency.
     pub fn money_in(mut self, code: &str) -> Self {
         self.c.format = Some(Format::Money {
             currency: None,
@@ -2754,18 +2876,22 @@ impl<R> MapLayerB<R> {
         self
     }
 
+    /// A number field: the place's latitude.
     pub fn lat<T>(self, f: Field<R, T>) -> Self {
         self.field("lat", f)
     }
 
+    /// A number field: the place's longitude.
     pub fn lon<T>(self, f: Field<R, T>) -> Self {
         self.field("lon", f)
     }
 
+    /// A number field: the place's value (a dot's size, a hexagon's sum, a region's fill).
     pub fn value<T>(self, f: Field<R, T>) -> Self {
         self.field("value", f)
     }
 
+    /// The place's name; without `.id(..)` it is what a pick writes and what pairs the place across two periods.
     pub fn name<T>(self, f: Field<R, T>) -> Self {
         self.field("name", f)
     }
@@ -2775,10 +2901,12 @@ impl<R> MapLayerB<R> {
         self.field("id", f)
     }
 
+    /// The place's group: dots and regions are coloured by it (the option `groups` names them).
     pub fn group<T>(self, f: Field<R, T>) -> Self {
         self.field("group", f)
     }
 
+    /// The place's stage: dots are coloured in the order of the option `stages`.
     pub fn stage<T>(self, f: Field<R, T>) -> Self {
         self.field("stage", f)
     }
@@ -2848,6 +2976,7 @@ impl<R> MapLayerB<R> {
 /// What a `viz` option may be bound to with [`VizB::value`]: a [`Val`] of any type (`q.field(Summary::revenue)`),
 /// a state, a param or a literal.
 pub trait VizValue {
+    /// The value as the document writes it.
     fn viz_value(self) -> Value;
 }
 
@@ -2888,6 +3017,7 @@ viz_lit!(&str, String, bool, i32, i64, u32, u64, f64, Json);
 /// different types (`((Day::online, "Online"), (Day::orders, "Orders"))`), or an array or a `Vec` of pairs of one
 /// type.
 pub trait VizSeries<R> {
+    /// The series as the document writes them.
     fn series(self) -> Vec<doc::Series>;
 }
 
@@ -2895,6 +3025,7 @@ pub trait VizSeries<R> {
 /// different types (`(("name", Product::title), ("value", Product::revenue))`), or an array or a `Vec` of pairs of
 /// one type.
 pub trait VizRows<R> {
+    /// The keys with the names of their fields.
     fn map(self) -> BTreeMap<String, String>;
 }
 
@@ -2968,6 +3099,7 @@ viz_tuples! {
 }
 
 impl VizB {
+    /// The title in the card's head.
     pub fn title(mut self, t: impl Into<Txt>) -> Self {
         self.v.title = Some(txt(t));
         self
@@ -3256,17 +3388,20 @@ pub fn timeline<Resp, R, A, B>(
     }
 }
 
+/// A timeline over a query's rows ([`timeline`]).
 pub struct TimelineB<R> {
     t: doc::Timeline,
     _r: PhantomData<fn() -> R>,
 }
 
 impl<R> TimelineB<R> {
+    /// A row field: who did it, before the text.
     pub fn actor<T>(mut self, f: Field<R, T>) -> Self {
         self.t.actor = Some(f.name.into());
         self
     }
 
+    /// An enum row field that tones the row's dot, with a tone per value.
     pub fn tone<E: crate::message::Enum>(
         mut self,
         f: Field<R, E>,
@@ -3289,6 +3424,7 @@ impl<R> From<TimelineB<R>> for N {
     }
 }
 
+/// An enum value as a status, with a tone per value.
 pub fn status<E: crate::message::Enum>(v: Val<E>, tones: impl IntoIterator<Item = (E, Tone)>) -> N {
     N::of(Kind::Status(doc::StatusNode {
         value: v.v,
@@ -3299,18 +3435,22 @@ pub fn status<E: crate::message::Enum>(v: Val<E>, tones: impl IntoIterator<Item 
     }))
 }
 
+/// A small chip with a text.
 pub fn tag(t: impl Into<Txt>) -> N {
     N::of(Kind::Tag(doc::Tag { text: txt(t) }))
 }
 
+/// A member id (drawn with the member's name and picture) or a name.
 pub fn avatar<T>(v: Val<T>) -> N {
     N::of(Kind::Avatar(doc::Avatar { value: v.v }))
 }
 
+/// A list of member ids (at most five shown).
 pub fn avatar_stack<T>(v: Val<T>) -> N {
     N::of(Kind::AvatarStack(doc::AvatarStack { value: v.v, max: 5 }))
 }
 
+/// A bar filled to `v` of `max`.
 pub fn meter<A, B>(v: Val<A>, max: Val<B>) -> N {
     N::of(Kind::Meter(doc::Meter {
         value: v.v,
@@ -3319,6 +3459,7 @@ pub fn meter<A, B>(v: Val<A>, max: Val<B>) -> N {
     }))
 }
 
+/// A fraction 0..1, drawn as a bar.
 pub fn progress<T>(v: Val<T>) -> N {
     N::of(Kind::Progress(doc::Progress {
         value: v.v,
@@ -3334,22 +3475,27 @@ fn text_node(t: impl Into<Txt>, style: TextStyle) -> N {
     }))
 }
 
+/// Body text.
 pub fn text(t: impl Into<Txt>) -> N {
     text_node(t, TextStyle::Body)
 }
 
+/// A heading over a group of nodes.
 pub fn heading(t: impl Into<Txt>) -> N {
     text_node(t, TextStyle::Heading)
 }
 
+/// A small, muted text.
 pub fn caption(t: impl Into<Txt>) -> N {
     text_node(t, TextStyle::Caption)
 }
 
+/// A text in a fixed-width font (a code, an id).
 pub fn mono(t: impl Into<Txt>) -> N {
     text_node(t, TextStyle::Mono)
 }
 
+/// A labelled value with a button that copies it to the clipboard.
 pub fn copy_field<T>(label: impl Into<Txt>, v: Val<T>) -> N {
     N::of(Kind::CopyField(doc::CopyField {
         value: v.v,
@@ -3357,6 +3503,7 @@ pub fn copy_field<T>(label: impl Into<Txt>, v: Val<T>) -> N {
     }))
 }
 
+/// An empty state: a title and a text where there is nothing to show yet.
 pub fn empty(title: impl Into<Txt>, text: impl Into<Txt>) -> N {
     N::of(Kind::Empty(doc::Empty {
         title: txt(title),
@@ -3366,6 +3513,7 @@ pub fn empty(title: impl Into<Txt>, text: impl Into<Txt>) -> N {
     }))
 }
 
+/// A notice: a text with a tone.
 pub fn notice(tone: doc::NoticeTone, text: impl Into<Txt>) -> N {
     N::of(Kind::Notice(doc::Notice {
         tone,
@@ -3393,18 +3541,22 @@ impl N {
         self
     }
 
+    /// The main action of its place, drawn with the most emphasis.
     pub fn primary(self) -> Self {
         self.emphasis(Emphasis::Primary)
     }
 
+    /// The least emphasis: a quiet button without a frame.
     pub fn ghost(self) -> Self {
         self.emphasis(Emphasis::Ghost)
     }
 
+    /// A destructive action (delete, cancel an order).
     pub fn danger(self) -> Self {
         self.emphasis(Emphasis::Danger)
     }
 
+    /// An icon before the label, by its name.
     pub fn icon(mut self, icon: &str) -> Self {
         match &mut self.0.kind {
             Kind::Button(b) => b.icon = Some(icon.into()),
@@ -3434,6 +3586,7 @@ impl N {
     }
 }
 
+/// An icon button that runs a declared action; `label` is its accessible name.
 pub fn icon_button(icon: &str, label: impl Into<Txt>, action: &ActionRef) -> N {
     N::of(Kind::IconButton(doc::IconButton {
         icon: icon.into(),
@@ -3458,6 +3611,7 @@ pub fn menu_item(label: impl Into<Txt>, action: &ActionRef) -> doc::MenuItem {
     }
 }
 
+/// A menu of items behind a `…` button.
 pub fn menu(items: impl IntoIterator<Item = doc::MenuItem>) -> N {
     N::of(Kind::Menu(doc::Menu {
         label: None,
@@ -3468,8 +3622,11 @@ pub fn menu(items: impl IntoIterator<Item = doc::MenuItem>) -> N {
 
 /// Options of a menu item.
 pub trait MenuItemExt {
+    /// A destructive item (delete, cancel an order).
     fn danger(self) -> Self;
+    /// An icon before the label, by its name.
     fn icon(self, icon: &str) -> Self;
+    /// Shown only when the condition holds.
     fn when(self, c: Cond) -> Self;
 }
 
@@ -3488,6 +3645,7 @@ impl MenuItemExt for doc::MenuItem {
     }
 }
 
+/// Inputs that set the screen's params (`status.select("Status")`).
 pub fn filter_bar(inputs: impl IntoIterator<Item = InputB>) -> N {
     N::of(Kind::FilterBar(doc::FilterBar {
         inputs: inputs.into_iter().map(|i| i.0).collect(),
@@ -3498,26 +3656,31 @@ pub fn filter_bar(inputs: impl IntoIterator<Item = InputB>) -> N {
 pub struct InputB(pub doc::Input);
 
 impl InputB {
+    /// The form is not sent while the input is empty: the member is asked to fill it in.
     pub fn required(mut self) -> Self {
         self.0.required = true;
         self
     }
 
+    /// A help line under the input.
     pub fn help(mut self, t: impl Into<Txt>) -> Self {
         self.0.help = Some(txt(t));
         self
     }
 
+    /// The text shown in the empty input.
     pub fn placeholder(mut self, t: impl Into<Txt>) -> Self {
         self.0.placeholder = Some(txt(t));
         self
     }
 
+    /// The input's first value (a literal, a param, a query's field), which the member may change.
     pub fn initial<T>(mut self, v: Val<T>) -> Self {
         self.0.initial = Some(v.v);
         self
     }
 
+    /// A literal option of a select.
     pub fn option(mut self, value: impl Into<Json>, label: impl Into<Txt>) -> Self {
         self.0.options.push(doc::Opt {
             value: value.into(),
@@ -3611,6 +3774,7 @@ impl<Req> FormB<Req> {
         self
     }
 
+    /// The cancel button's label.
     pub fn cancel(&mut self, label: impl Into<Txt>) -> &mut Self {
         self.cancel = Some(txt(label));
         self
@@ -3622,34 +3786,42 @@ impl<Req> FormB<Req> {
         self
     }
 
+    /// A one-line text input.
     pub fn text<T>(&mut self, f: Field<Req, T>, label: impl Into<Txt>) -> InputRef<'_> {
         self.input(f, Control::Text, label)
     }
 
+    /// A text input of several lines.
     pub fn textarea<T>(&mut self, f: Field<Req, T>, label: impl Into<Txt>) -> InputRef<'_> {
         self.input(f, Control::Textarea, label)
     }
 
+    /// A number input.
     pub fn number<T>(&mut self, f: Field<Req, T>, label: impl Into<Txt>) -> InputRef<'_> {
         self.input(f, Control::Number, label)
     }
 
+    /// An amount input.
     pub fn money<T>(&mut self, f: Field<Req, T>, label: impl Into<Txt>) -> InputRef<'_> {
         self.input(f, Control::Money, label)
     }
 
+    /// A date picker.
     pub fn date<T>(&mut self, f: Field<Req, T>, label: impl Into<Txt>) -> InputRef<'_> {
         self.input(f, Control::Date, label)
     }
 
+    /// A checkbox for a bool field.
     pub fn checkbox(&mut self, f: Field<Req, bool>, label: impl Into<Txt>) -> InputRef<'_> {
         self.input(f, Control::Checkbox, label)
     }
 
+    /// A switch for a bool field.
     pub fn switch(&mut self, f: Field<Req, bool>, label: impl Into<Txt>) -> InputRef<'_> {
         self.input(f, Control::Switch, label)
     }
 
+    /// A picker of a workspace member: the field gets the member's id.
     pub fn member<T>(&mut self, f: Field<Req, T>, label: impl Into<Txt>) -> InputRef<'_> {
         self.input(f, Control::Member, label)
     }
@@ -3722,21 +3894,25 @@ impl<Req> FormB<Req> {
 pub struct InputRef<'a>(&'a mut doc::Input);
 
 impl InputRef<'_> {
+    /// The form is not sent while the input is empty: the member is asked to fill it in.
     pub fn required(self) -> Self {
         self.0.required = true;
         self
     }
 
+    /// A help line under the input.
     pub fn help(self, t: impl Into<Txt>) -> Self {
         self.0.help = Some(txt(t));
         self
     }
 
+    /// The text shown in the empty input.
     pub fn placeholder(self, t: impl Into<Txt>) -> Self {
         self.0.placeholder = Some(txt(t));
         self
     }
 
+    /// The input's first value (a literal, a param, a query's field), which the member may change.
     pub fn initial<T>(self, v: Val<T>) -> Self {
         self.0.initial = Some(v.v);
         self
@@ -3755,6 +3931,7 @@ pub struct Ui {
 pub struct Nav(doc::NavGroup, Vec<doc::Query>);
 
 impl Nav {
+    /// A sidebar group with this title; a group of one entry is drawn as a single item.
     pub fn group(title: impl Into<Txt>) -> Self {
         Nav(
             doc::NavGroup {
@@ -3766,11 +3943,13 @@ impl Nav {
         )
     }
 
+    /// The group's icon, by its name.
     pub fn icon(mut self, icon: &str) -> Self {
         self.0.icon = Some(icon.into());
         self
     }
 
+    /// One more entry of the group, in order.
     pub fn entry(mut self, e: Entry) -> Self {
         self.0.entries.push(e.0);
         self.1.extend(e.1);
@@ -3782,6 +3961,7 @@ impl Nav {
 pub struct Entry(doc::NavEntry, Vec<doc::Query>);
 
 impl Entry {
+    /// An entry with this title that opens `screen` with these params.
     pub fn to<P>(
         screen: ScreenKey<P>,
         title: impl Into<Txt>,
@@ -3881,6 +4061,7 @@ impl Entry {
         self
     }
 
+    /// The entry's icon, by its name.
     pub fn icon(mut self, icon: &str) -> Self {
         self.0.icon = Some(icon.into());
         self
@@ -3910,6 +4091,7 @@ impl Entry {
 pub struct Command(doc::Command);
 
 impl Command {
+    /// A command that navigates to a screen without params (`navigate_with` sets them).
     pub fn navigate<P>(id: &str, title: impl Into<Txt>, screen: ScreenKey<P>) -> Self {
         Command(doc::Command {
             id: id.into(),
@@ -3968,6 +4150,7 @@ impl Command {
         c
     }
 
+    /// The command's icon in the palette, by its name.
     pub fn icon(mut self, icon: &str) -> Self {
         self.0.icon = Some(icon.into());
         self
@@ -3981,6 +4164,7 @@ pub struct W<'a> {
 }
 
 impl W<'_> {
+    /// A query of the widget, by a name unique in it: `w.query("open", Query::call(count_open))`.
     pub fn query<Req, Resp, Row>(
         &mut self,
         name: &str,
@@ -4001,6 +4185,7 @@ impl W<'_> {
 }
 
 impl Ui {
+    /// An empty UI; add its parts with the methods below.
     pub fn new() -> Self {
         Self::default()
     }
@@ -4016,6 +4201,7 @@ impl Ui {
         self
     }
 
+    /// A screen of the plugin ([`Screen::build`]).
     pub fn screen(mut self, s: Screen) -> Self {
         self.doc.screens.push(s.0);
         self
@@ -4028,12 +4214,21 @@ impl Ui {
         self
     }
 
+    /// Where the plugin stands in the sidebar: larger is higher (absent is 0, negative is allowed; -1000000 to
+    /// 1000000, `E_UI_PRIORITY`). Plugins of one priority keep their order by plugin id; all of this plugin's groups
+    /// move together, in the order they are declared. The workspace's Home stays first.
+    pub fn priority(mut self, priority: i32) -> Self {
+        self.doc.priority = Some(priority.into());
+        self
+    }
+
     /// An overlay opened from anywhere (a command, a nav "add" row).
     pub fn overlay(mut self, o: Overlay) -> Self {
         self.doc.overlays.push(o.0);
         self
     }
 
+    /// A command of the palette ([`Command::navigate`], [`Command::open`]).
     pub fn command(mut self, c: Command) -> Self {
         self.doc.commands.push(c.0);
         self
@@ -4216,6 +4411,7 @@ impl<R> TableB<R> {
 /// A row as a list item: `row_view(r.get(Order::customer)).subtitle(..).meta(..)`.
 pub struct RowViewB<R>(doc::RowView, PhantomData<fn() -> R>);
 
+/// A row as a list item with this title (a table's `compact`, a search result's `item`).
 pub fn row_view<R>(title: impl Into<Txt>) -> RowViewB<R> {
     RowViewB(
         doc::RowView {
@@ -4232,11 +4428,13 @@ pub fn row_view<R>(title: impl Into<Txt>) -> RowViewB<R> {
 }
 
 impl<R> RowViewB<R> {
+    /// The line under the title.
     pub fn subtitle(mut self, t: impl Into<Txt>) -> Self {
         self.0.subtitle = Some(txt(t));
         self
     }
 
+    /// A value at the end of the item (an amount, a time).
     pub fn meta<T>(mut self, v: Val<T>) -> Self {
         self.0.meta = Some(v.v);
         self
@@ -4251,16 +4449,19 @@ impl<R> RowViewB<R> {
         self
     }
 
+    /// A row field: a picture URL, else initials of the title.
     pub fn avatar<T>(mut self, f: Field<R, T>) -> Self {
         self.0.avatar = Some(f.name.into());
         self
     }
 
+    /// An icon at the start of the item, by its name.
     pub fn icon(mut self, icon: &str) -> Self {
         self.0.icon = Some(icon.into());
         self
     }
 
+    /// An enum field drawn as a status at the end of the item, with a tone per value.
     pub fn status<E: crate::message::Enum>(
         mut self,
         f: Field<R, E>,
@@ -4320,6 +4521,7 @@ impl<R> TimelineB<R> {
     }
 }
 
+/// Options of a field item ([`item`]): a link to a screen, a chip.
 pub trait FieldItemExt {
     /// The value links to a screen (a chip with an arrow).
     fn link<P>(self, screen: ScreenKey<P>, args: impl FnOnce(&mut Args<P>) -> &mut Args<P>)
@@ -4535,6 +4737,7 @@ impl InputRef<'_> {
 }
 
 impl Confirm {
+    /// The cancel button's label (`Keep order`).
     pub fn cancel_label(mut self, t: impl Into<Txt>) -> Self {
         self.0.cancel_label = Some(txt(t));
         self
@@ -4580,6 +4783,7 @@ impl Entry {
 /// The head of a record: `record_header(t(..)).short(..).subtitle(..).tags([..]).actions([..])`.
 pub struct RecordHeaderB(doc::RecordHeader);
 
+/// The head of a record: title, tags, a subtitle, actions, a menu.
 pub fn record_header(title: impl Into<Txt>) -> RecordHeaderB {
     RecordHeaderB(doc::RecordHeader {
         title: txt(title),
@@ -4596,11 +4800,13 @@ pub fn record_header(title: impl Into<Txt>) -> RecordHeaderB {
 }
 
 impl RecordHeaderB {
+    /// The top bar's title on a phone (`#1048`).
     pub fn short(mut self, t: impl Into<Txt>) -> Self {
         self.0.short = Some(txt(t));
         self
     }
 
+    /// The line under the title.
     pub fn subtitle(mut self, t: impl Into<Txt>) -> Self {
         self.0.subtitle = Some(txt(t));
         self
@@ -4613,16 +4819,19 @@ impl RecordHeaderB {
         self
     }
 
+    /// Status chips next to the title.
     pub fn tags(mut self, t: impl IntoIterator<Item = N>) -> Self {
         self.0.tags = nodes(t);
         self
     }
 
+    /// Buttons under the title.
     pub fn actions(mut self, a: impl IntoIterator<Item = N>) -> Self {
         self.0.actions = nodes(a);
         self
     }
 
+    /// More actions (`…`).
     pub fn menu(mut self, items: impl IntoIterator<Item = doc::MenuItem>) -> Self {
         self.0.menu = Some(doc::Menu {
             label: Some(Text::Plain("More actions".into())),
@@ -4632,11 +4841,13 @@ impl RecordHeaderB {
         self
     }
 
+    /// The action of the panel's expand button.
     pub fn expand(mut self, a: &ActionRef) -> Self {
         self.0.expand = Some(a.0.clone());
         self
     }
 
+    /// The action of the panel's close button.
     pub fn close(mut self, a: &ActionRef) -> Self {
         self.0.close = Some(a.0.clone());
         self
@@ -4652,6 +4863,8 @@ impl From<RecordHeaderB> for N {
 /// An agent's run on a record: `agent_run(&run, Run::agent, Run::status, tones, Run::steps, Step::text, Step::state)`.
 pub struct AgentRunB(doc::AgentRun);
 
+/// An agent's run on a record, from a query of one run: the agent's name, its status with a tone per value, the
+/// repeated steps and each step's text and state (`done`, `running`, `pending`).
 pub fn agent_run<Resp, R, A, E: crate::message::Enum, S, B, C>(
     q: &Q<Resp, R>,
     title: Field<Resp, A>,
@@ -4687,6 +4900,7 @@ pub fn agent_run<Resp, R, A, E: crate::message::Enum, S, B, C>(
 }
 
 impl AgentRunB {
+    /// The line under the agent's name.
     pub fn subtitle<Resp, T>(mut self, f: Field<Resp, T>) -> Self {
         self.0.subtitle = Some(f.name.into());
         self
@@ -4801,6 +5015,8 @@ pub fn conversation<Resp, R, A, T, W>(
     }
 }
 
+/// A conversation ([`conversation`]): its messages oldest first, each with its author, a receipt and a card; a message
+/// box under them.
 pub struct ConversationB<R> {
     c: doc::Conversation,
     _r: PhantomData<fn() -> R>,
@@ -4934,6 +5150,7 @@ impl<R> ConversationB<R> {
         self
     }
 
+    /// The text shown when there are no messages.
     pub fn empty(mut self, t: impl Into<Txt>) -> Self {
         self.c.empty = Some(txt(t));
         self
@@ -4963,6 +5180,8 @@ pub fn chat<Resp, R>(channel: &Q<Resp, R>, send: &ActionRef) -> ChatB {
     })
 }
 
+/// A messenger screen ([`chat`]), deprecated in catalog 3: a `split(..).fill()` of a `header`, a `stream` of posts, a
+/// `strip` and a `composer` replace it.
 pub struct ChatB(doc::Chat);
 
 impl ChatB {
@@ -5068,6 +5287,8 @@ impl From<ChatB> for N {
 pub struct Search<R>(doc::SearchSource, PhantomData<fn() -> R>);
 
 impl Search<()> {
+    /// Records the command palette finds: a read `ui` endpoint called with the typed text in `text`, its results in
+    /// `rows`.
     pub fn by<Req: Message, Resp: Message, F, Fut, T, R>(
         title: impl Into<Txt>,
         _handler: F,
@@ -5098,11 +5319,13 @@ impl Search<()> {
 }
 
 impl<R> Search<R> {
+    /// A result as a list item (`|r| row_view(r.get(Order::number)).subtitle(..)`).
     pub fn item(mut self, f: impl FnOnce(Row<R>) -> RowViewB<R>) -> Self {
         self.0.item = f(Row { _r: PhantomData }).0;
         self
     }
 
+    /// Where a result leads: a screen with args from the result.
     pub fn open<P>(
         mut self,
         screen: ScreenKey<P>,

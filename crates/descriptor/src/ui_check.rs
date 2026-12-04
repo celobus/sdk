@@ -20,6 +20,8 @@ pub const MAX_NODES: usize = 2_000;
 /// gzipped on the way). A localized plugin's catalogs hold its screens' texts and those its code builds (`ctx.text`),
 /// so a large plugin in several languages reaches a few MiB; 16 MiB leaves it room.
 pub const MAX_DOCUMENT: usize = 16 << 20;
+/// The largest sidebar priority, either way (`ui.priority` is -`MAX_PRIORITY` to `MAX_PRIORITY`).
+pub const MAX_PRIORITY: i64 = 1_000_000;
 /// One locale's catalog, keys and templates: as large as the document, so the document's limit is the one that binds;
 /// it names the locale when one catalog alone is too large.
 pub const MAX_TEXTS: usize = 16 << 20;
@@ -635,6 +637,19 @@ impl<'a> Check<'a> {
         }
     }
 
+    /// The sidebar priority is within -`MAX_PRIORITY`..=`MAX_PRIORITY` (`E_UI_PRIORITY`).
+    fn priority(&mut self, ui: &Ui) {
+        if let Some(n) = ui.priority
+            && !(-MAX_PRIORITY..=MAX_PRIORITY).contains(&n)
+        {
+            self.err(
+                "E_UI_PRIORITY",
+                "ui.priority",
+                format!("the priority is {n}, -{MAX_PRIORITY} to {MAX_PRIORITY}"),
+            );
+        }
+    }
+
     fn document(&mut self, ui: &'a Ui) {
         if ui.catalog == 0 || ui.catalog > CATALOG {
             self.err(
@@ -771,6 +786,7 @@ impl<'a> Check<'a> {
         self.sides(ui);
         // contributions
         self.landing(ui, &screens);
+        self.priority(ui);
         for (i, g) in ui.nav.iter().enumerate() {
             let p = format!("ui.nav[{i}]");
             self.text(&g.title, &format!("{p}.title"));

@@ -77,7 +77,7 @@ export const KEYS = {
   file: all<FileOptions>({ maxSize: true, accept: true }),
   message: all<MessageOptions>({ description: true, omitDefaults: true, kind: true }),
   settings: all<SettingsOptions<Shape>>({ onChange: true, form: true }),
-  ui: all<UiOptions>({ nav: true, landing: true, home: true, commands: true, screens: true, overlays: true, search: true, texts: true }),
+  ui: all<UiOptions>({ nav: true, landing: true, priority: true, home: true, commands: true, screens: true, overlays: true, search: true, texts: true }),
 } as const;
 
 export type Helper = keyof typeof KEYS;

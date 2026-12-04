@@ -15,6 +15,12 @@ test("the shop conformance plugin's descriptor is sdk/conformance/shop/descripto
   assert.deepEqual(shop.check(), []);
 });
 
+test("ui.define takes a whole-number priority and writes it only when set", () => {
+  assert.equal(shop.describe().ui.priority, 10);
+  assert.throws(() => ui.define({ priority: 1.5 }), /priority is a whole number/);
+  assert.equal(ui.define({}).tree.priority, undefined);
+});
+
 test(".ui(), .readOnly() and .invalidates() return new endpoints that UI references resolve through", () => {
   const ui1 = listOrders.ui();
   assert.notEqual(ui1, listOrders);

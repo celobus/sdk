@@ -26,9 +26,14 @@ import { VIZ_KINDS } from "./viz-kinds.js";
 /** The catalog revision these builders write (2: charts and figures, `ui.viz`, and dashboards, `ui.board`; 3: the app-like primitives; 4: time travel, `time`, and maps, `ui.viz.geo.map()`). */
 export const CATALOG = 4;
 
+/** A tone: a meaning (never a color) of a status, a toast, a notice, a row: `neutral` (nothing to note), `ok` (done or
+ *  fine), `attention` (needs a look), `danger` (failed or at risk). */
 export type Tone = "neutral" | "ok" | "attention" | "danger";
+/** The space between the children of a stack or a row (`normal` when not set). */
 export type Gap = "tight" | "normal" | "loose";
+/** An overlay's size (`medium` when not set). */
 export type Size = "small" | "medium" | "large";
+/** A notice's tone. */
 export type NoticeTone = Tone;
 
 // ---------------------------------------------------------------------------------------------- the tree
@@ -149,18 +154,23 @@ export class Val<T> extends Built {
     return this.v;
   }
 
+  /** Holds when the two values are equal: numbers by value, anything else as text, case-insensitively; an absent value
+   *  equals its type's default (`""`, 0, false). */
   eq(other: ValueLike<T>): Cond {
     return new Cond({ eq: [this.v, value(other)] });
   }
 
+  /** Holds when the two values differ (the opposite of `eq`). */
   ne(other: ValueLike<T>): Cond {
     return new Cond({ ne: [this.v, value(other)] });
   }
 
+  /** Holds when this value is greater than `other`; false when either is absent. */
   gt(other: ValueLike<T>): Cond {
     return new Cond({ gt: [this.v, value(other)] });
   }
 
+  /** Holds when this value is less than `other`; false when either is absent. */
   lt(other: ValueLike<T>): Cond {
     return new Cond({ lt: [this.v, value(other)] });
   }
@@ -170,6 +180,7 @@ export class Val<T> extends Built {
     return new Cond({ empty: this.v });
   }
 
+  /** Holds when the value is one of these. */
   isIn(set: readonly T[]): Cond {
     return new Cond({ in: { value: this.v, set: set.map(encode) } });
   }
@@ -197,10 +208,12 @@ export class Cond extends Built {
     return this.c;
   }
 
+  /** Holds when both conditions hold. */
   and(other: Cond): Cond {
     return new Cond({ and: [this.c, other.c] });
   }
 
+  /** Holds when either condition holds. */
   or(other: Cond): Cond {
     return new Cond({ or: [this.c, other.c] });
   }
@@ -253,6 +266,7 @@ export class TopicDef<K> {
     return this.decl().roles(roles);
   }
 
+  /** The caller's token must carry all of these scopes to follow it. */
   scopes(scopes: readonly string[]): TopicDecl {
     return this.decl().scopes(scopes);
   }
@@ -267,6 +281,7 @@ export class TopicDef<K> {
     return this.decl().manual();
   }
 
+  /** Display text: what changes the topic announces. */
   describe(text: string): TopicDecl {
     return this.decl().describe(text);
   }
@@ -298,27 +313,33 @@ export class TopicDecl {
     /** @internal */ readonly description: string,
   ) {}
 
+  /** Members with any of these roles may follow it. */
   roles(roles: readonly RoleLike[]): TopicDecl {
     return new TopicDecl(this.topic, [...roles], this.scopeList, this.authorizer, this.isManual, this.description);
   }
 
+  /** The caller's token must carry all of these scopes to follow it. */
   scopes(scopes: readonly string[]): TopicDecl {
     return new TopicDecl(this.topic, this.roleList, [...scopes], this.authorizer, this.isManual, this.description);
   }
 
+  /** The read endpoint that decides whether a member may follow one key (it takes the key's fields). */
   authorize(endpoint: EndpointDef<any, any>): TopicDecl {
     return new TopicDecl(this.topic, this.roleList, this.scopeList, endpoint, this.isManual, this.description);
   }
 
+  /** Invalidated by code (`ctx.invalidate`) rather than by endpoint declarations. */
   manual(): TopicDecl {
     return new TopicDecl(this.topic, this.roleList, this.scopeList, this.authorizer, true, this.description);
   }
 
+  /** Display text: what changes the topic announces. */
   describe(text: string): TopicDecl {
     return new TopicDecl(this.topic, this.roleList, this.scopeList, this.authorizer, this.isManual, text);
   }
 }
 
+/** A topic as the plugin declares it: the topic itself, or its declaration (`ORDERS.roles([CLERK])`). */
 export type TopicLike = TopicDef<any> | TopicDecl;
 
 /** @internal */
@@ -339,6 +360,8 @@ export class Invalidation {
   }
 }
 
+/** What an endpoint invalidates: every key of a topic, or the key taken from the response
+ *  (`ORDER.by(orderKey.f.id, order.f.id)`). */
 export type InvalidationLike = TopicDef<any> | Invalidation;
 
 /** @internal The descriptor's `invalidates` entry. */
@@ -357,6 +380,7 @@ export class FollowKey {
   ) {}
 }
 
+/** What a query follows: every key of a topic, or one key (`ORDER.key({ id })`). */
 export type FollowLike = TopicDef<any> | FollowKey;
 
 // ---------------------------------------------------------------------------------------------- queries
@@ -497,6 +521,7 @@ export class Q<Resp, Row> {
 export class RowRef<R> {
   declare readonly __row: (r: R) => R;
 
+  /** A field of the current row: `r.get(order.f.total)`. */
   get<T>(f: FieldRef<R, T>): Val<T> {
     return new Val<T>({ row: f.name });
   }
@@ -516,6 +541,7 @@ export class RowRef<R> {
 export class FormVals<Req> {
   declare readonly __request: (r: Req) => Req;
 
+  /** A field of the enclosing form as the member fills it in. */
   get<T>(f: FieldRef<Req, T>): Val<T> {
     return new Val<T>({ form: f.name });
   }
@@ -552,6 +578,7 @@ export class ParamRef<T> {
     /** @internal */ readonly field?: AnyField,
   ) {}
 
+  /** The param's value, for conditions, arguments and texts. */
   val(): Val<T> {
     return new Val<T>({ param: this.name });
   }
@@ -577,10 +604,12 @@ export class ParamRef<T> {
     return i;
   }
 
+  /** A search box in a filter bar: what the member types goes into the param. */
   search(label?: Txt): InputB {
     return this.input("search", label);
   }
 
+  /** A date picker in a filter bar that sets the param. */
   date(label?: Txt): InputB {
     return this.input("date", label);
   }
@@ -592,6 +621,7 @@ export class StateRef<T> {
 
   constructor(readonly name: string) {}
 
+  /** The state's value, for conditions, arguments and texts. */
   val(): Val<T> {
     return new Val<T>({ state: this.name });
   }
@@ -604,6 +634,8 @@ export class ActionRef {
 
 /** What a screen's or overlay's builder function returns: its layout (or `s.layout(..)` sets it). */
 export type BuildResult = Node | ScreenBuilder<any> | void;
+/** The function that builds a screen or an overlay: it declares state, queries and actions on the builder and returns
+ *  the layout (or sets it with `s.layout(..)`). */
 export type ScreenBuild<P> = (s: ScreenBuilder<P>) => BuildResult;
 
 /** The builder a screen's or overlay's function gets. */
@@ -632,11 +664,13 @@ export class ScreenBuilder<P> {
     }
   }
 
+  /** The title of the screen or overlay: its head and the breadcrumb (the id in words when not set). */
   title(t: Txt): this {
     this.titleText = txt(t);
     return this;
   }
 
+  /** A line under the title. */
   subtitle(t: Txt): this {
     this.subtitleText = txt(t);
     return this;
@@ -705,6 +739,7 @@ export class ScreenBuilder<P> {
     return r;
   }
 
+  /** A named query of this screen or overlay. */
   query<Req, Resp, Row>(name: string, def: QueryDef<Req, Resp, Row>): Q<Resp, Row> {
     this.queries.push(queryJson({ ...copyQuery(def.q), name }));
     return new Q(name);
@@ -746,6 +781,7 @@ export class ScreenBuilder<P> {
     return this;
   }
 
+  /** The layout, when the build function does not return it. */
   layout(node: Node): this {
     this.layoutNode = node;
     return this;
@@ -824,6 +860,7 @@ export class ScreenDef<P> extends ScreenKey<P> {
   }
 }
 
+/** The kind of an overlay: a dialog, a side panel or a sheet. */
 export type OverlayKind = "dialog" | "side_panel" | "sheet";
 
 /** A dialog, side panel or sheet over a screen. */
@@ -857,18 +894,22 @@ export class OverlayDef<P> extends OverlayKey<P> {
   }
 }
 
+/** A screen's key: its id, unique in the plugin (its link carries it), and its params message. */
 function screenKey<S extends Shape>(id: string, params: MessageDef<S>): ScreenKey<Infer<S>>;
 function screenKey(id: string): ScreenKey<{}>;
 function screenKey(id: string, params?: MessageDef<any>): ScreenKey<any> {
   return new ScreenKey(id, params);
 }
 
+/** An overlay's key: its id (what an `open` step and a command name) and its params message. */
 function overlayKey<S extends Shape>(id: string, params: MessageDef<S>): OverlayKey<Infer<S>>;
 function overlayKey(id: string): OverlayKey<{}>;
 function overlayKey(id: string, params?: MessageDef<any>): OverlayKey<any> {
   return new OverlayKey(id, params);
 }
 
+/** Builds the screen `key`: the function declares its state, queries and actions on the builder and returns the
+ *  layout. */
 function screen<P>(key: ScreenKey<P>, build: ScreenBuild<P>): ScreenDef<P>;
 function screen<S extends Shape>(id: string, params: MessageDef<S>, build: ScreenBuild<Infer<S>>): ScreenDef<Infer<S>>;
 function screen(id: string, build: ScreenBuild<{}>): ScreenDef<{}>;
@@ -898,16 +939,19 @@ export class ConfirmB {
     this.c = { title: txt(title) };
   }
 
+  /** A line under the question: what will happen. */
   text(t: Txt): this {
     this.c.text = txt(t);
     return this;
   }
 
+  /** The confirm button's label (`Cancel order`). */
   confirmLabel(t: Txt): this {
     this.c.confirm_label = txt(t);
     return this;
   }
 
+  /** A confirmation of a destructive step: its confirm button is a danger one. */
   danger(): this {
     this.c.danger = true;
     return this;
@@ -919,6 +963,7 @@ export class ConfirmB {
     return this;
   }
 
+  /** The cancel button's label (`Keep order`). */
   cancelLabel(t: Txt): this {
     this.c.cancel_label = txt(t);
     return this;
@@ -941,6 +986,7 @@ export class Chain {
   /** @internal */ readonly steps: Record<string, unknown>[] = [];
   /** @internal */ errorSteps: Record<string, unknown>[] = [];
 
+  /** Asks the member first (a `ui.confirm(..)`, or just its question); cancelling stops the chain. */
   confirm(c: ConfirmB | Txt): this {
     this.steps.push({ confirm: c instanceof ConfirmB ? { ...c.c } : { title: txt(c) } });
     return this;
@@ -965,6 +1011,7 @@ export class Chain {
     return this;
   }
 
+  /** A short message that the steps before it succeeded (`Order cancelled`); the tone `danger` draws it as an error. */
   toast(t: Txt, tone?: Tone): this {
     this.steps.push({ toast: { text: txt(t), tone } });
     return this;
@@ -990,31 +1037,38 @@ export class Chain {
     return this;
   }
 
+  /** Opens an overlay with its params (literals, params, state, row fields). */
   open<P>(overlay: OverlayKey<P>, a?: ArgsOf<P>): this {
     this.steps.push({ open: { overlay: overlay.id, args: some(args(a)) } });
     return this;
   }
 
+  /** Closes the overlay the chain runs in. */
   close(): this {
     this.steps.push({ close: {} });
     return this;
   }
 
+  /** Goes to a screen of the plugin with its params. */
   navigate<P>(screen: ScreenKey<P>, a?: ArgsOf<P>): this {
     this.steps.push({ navigate: { screen: screen.id, args: some(args(a)) } });
     return this;
   }
 
+  /** Goes back to the previous page, as the browser's Back does. */
   back(): this {
     this.steps.push({ back: {} });
     return this;
   }
 
+  /** Sets a state to a value; what reads it is drawn again. */
   set<T>(state: StateRef<T>, v: NoInfer<ValueLike<T>>): this {
     this.steps.push({ set: { state: state.name, value: value(v) } });
     return this;
   }
 
+  /** Sets a param of the screen, so it is in the link; the queries that read it are read again. `ui.none()`
+   *  clears it. */
   setParam<T>(param: ParamRef<T>, v: NoInfer<ValueLike<T>>): this {
     this.steps.push({ set: { param: param.name, value: value(v) } });
     return this;
@@ -1026,6 +1080,7 @@ export class Chain {
     return this;
   }
 
+  /** Opens an `https://` URL in a new tab; any other URL is ignored. */
   openUrl(url: ValueLike<string>): this {
     this.steps.push({ open_url: { value: value(url) } });
     return this;
@@ -1105,11 +1160,14 @@ export class Node extends Built {
     super();
   }
 
+  /** Shown only when the condition holds (presentation, never access control). */
   visible(c: Cond): this {
     this.visibleCond = c;
     return this;
   }
 
+  /** Enabled only while the condition holds: otherwise a button or an icon button is drawn disabled and a click does
+   *  nothing (presentation, never access control). */
   enabled(c: Cond): this {
     this.enabledCond = c;
     return this;
@@ -1255,34 +1313,42 @@ export class N extends Node {
   }
 
   // --- formats of a metric or a text
+  /** A decimal amount in this ISO 4217 currency (a metric, a text, a card's trailing value). */
   moneyIn(code: string): this {
     return this.setFormat(formats.money(undefined, code));
   }
 
+  /** A number in the workspace's format (`1,248.5`): `decimals` places when given, else at most two. */
   number(decimals?: number): this {
     return this.setFormat(formats.number(decimals));
   }
 
+  /** A fraction as a percentage: 0.25 is `25%`; at most `decimals` places (one when not given). */
   percent(decimals?: number): this {
     return this.setFormat(formats.percent(decimals));
   }
 
+  /** A date (`Nov 4, 2026`): a moment shows its day in the workspace's time zone. */
   date(): this {
     return this.setFormat(formats.plain("date"));
   }
 
+  /** A date and a time, in the workspace's time zone. */
   datetime(): this {
     return this.setFormat(formats.plain("datetime"));
   }
 
+  /** A moment as its age (`3 min ago`); a date once it is a week old. */
   relative(): this {
     return this.setFormat(formats.plain("relative"));
   }
 
+  /** A member id, drawn as the member's name. */
   member(): this {
     return this.setFormat(formats.plain("member"));
   }
 
+  /** An enum value as a status, with a tone per value name. */
   status(tones: Record<string, Tone>): this {
     return this.setFormat(formats.status(tones));
   }
@@ -1351,14 +1417,17 @@ export class N extends Node {
     return this;
   }
 
+  /** The main action of its place, drawn with the most emphasis. */
   primary(): this {
     return this.emphasis("primary");
   }
 
+  /** The least emphasis: a quiet button without a frame. */
   ghost(): this {
     return this.emphasis("ghost");
   }
 
+  /** A destructive action (delete, cancel an order). */
   danger(): this {
     return this.emphasis("danger");
   }
@@ -1395,6 +1464,7 @@ function n(kind: string, body: Record<string, unknown>): N {
 
 // --- structure
 
+/** Children one under another, the usual gap between them (`.gap(..)`). */
 function stack(children: readonly Node[]): N {
   return n("stack", { direction: "vertical", gap: "normal", children: [...children] });
 }
@@ -1412,18 +1482,23 @@ function columns(children: readonly Node[]): N {
   return n("columns", { children: [...children] });
 }
 
+/** A titled section of a page with its children. */
 function section(title: Txt, children: readonly Node[]): N {
   return n("section", { title: txt(title), children: [...children] });
 }
 
+/** A card around its children; `ui.titledCard` gives it a title line. */
 function card(children: readonly Node[]): N {
   return n("card", { children: [...children] });
 }
 
+/** A thin line between the nodes before and after it. */
 function divider(): N {
   return n("divider", {});
 }
 
+/** A list and the detail of its selection, side by side (stacked on a phone); `.fill()` makes it an app-like screen
+ *  (catalog 3). */
 function split(list: Node, detail: Node): N {
   return n("split", { list, detail });
 }
@@ -1440,6 +1515,7 @@ export class TabB extends Built {
     super();
   }
 
+  /** A count (or any value) shown next to the title. */
   badge<T>(v: Val<T>): this {
     this.badgeValue = v;
     return this;
@@ -1451,10 +1527,12 @@ export class TabB extends Built {
   }
 }
 
+/** One tab of `ui.tabs`: its id (what a bound param or state holds), its title and its content. */
 function tab(id: string, title: Txt, children: readonly Node[]): TabB {
   return new TabB(id, title, children);
 }
 
+/** Tabs; the client keeps the selected one unless `.bindParam(..)` or `.bindState(..)` says where it lives. */
 function tabs(list: readonly TabB[]): N {
   return n("tabs", { tabs: [...list] });
 }
@@ -1474,6 +1552,8 @@ function segmented<T>(to: StateRef<T> | ParamRef<T>, options: readonly (readonly
   });
 }
 
+/** A link to a screen of the plugin, with its params (a literal, a param, a state, a row field):
+ *  `ui.link('All orders', ORDERS, { status: 'paid' })`. */
 function link<P>(text: Txt, screen: ScreenKey<P>, a?: ArgsOf<P>): N {
   return n("link", { text: txt(text), target: { screen: screen.id, args: some(args(a)) } });
 }
@@ -1529,6 +1609,7 @@ export class TableB<R> extends Node {
     return this;
   }
 
+  /** A column of a row field, as text. */
   col<T>(f: FieldRef<R, T>, title: Txt): this {
     return this.column(f, title);
   }
@@ -1543,6 +1624,7 @@ export class TableB<R> extends Node {
     return this;
   }
 
+  /** A column in a fixed-width font (an order number, a code). */
   mono<T>(f: FieldRef<R, T>, title: Txt): this {
     return this.column(f, title, formats.plain("mono"));
   }
@@ -1552,6 +1634,7 @@ export class TableB<R> extends Node {
     return this.column(f, title, formats.plain("file"));
   }
 
+  /** A number column, aligned to the end: `decimals` places when given, else at most two. */
   number<T>(f: FieldRef<R, T>, title: Txt, decimals?: number): this {
     return this.column(f, title, formats.number(decimals), "end");
   }
@@ -1566,34 +1649,42 @@ export class TableB<R> extends Node {
     return this.column(f, title, formats.money(undefined, code), "end");
   }
 
+  /** A date column (`Nov 4, 2026`). */
   date<T>(f: FieldRef<R, T>, title: Txt): this {
     return this.column(f, title, formats.plain("date"));
   }
 
+  /** A date and time column, in the workspace's time zone. */
   datetime<T>(f: FieldRef<R, T>, title: Txt): this {
     return this.column(f, title, formats.plain("datetime"));
   }
 
+  /** A moment as its age (`3 min ago`); a date once it is a week old. */
   relative<T>(f: FieldRef<R, T>, title: Txt): this {
     return this.column(f, title, formats.plain("relative"));
   }
 
+  /** A member id column, drawn as the member's face and name. */
   member<T>(f: FieldRef<R, T>, title: Txt): this {
     return this.column(f, title, formats.plain("member"));
   }
 
+  /** A column of a member id or a name, drawn as a face (initials when there is no picture) and the name. */
   avatar<T>(f: FieldRef<R, T>, title: Txt): this {
     return this.column(f, title, formats.plain("avatar"));
   }
 
+  /** A column of a list of texts, drawn as tags. */
   tags<T>(f: FieldRef<R, T>, title: Txt): this {
     return this.column(f, title, formats.plain("tags"));
   }
 
+  /** A fraction column as a percentage: 0.25 is `25%`; at most `decimals` places (one when not given). */
   percent<T>(f: FieldRef<R, T>, title: Txt, decimals?: number): this {
     return this.column(f, title, formats.percent(decimals));
   }
 
+  /** A bool column, drawn as Yes or No. */
   bool<T>(f: FieldRef<R, T>, title: Txt): this {
     return this.column(f, title, formats.plain("bool"));
   }
@@ -1627,6 +1718,7 @@ export class TableB<R> extends Node {
     return this;
   }
 
+  /** The text shown when the query has no rows. */
   empty(t: Txt): this {
     this.body.empty = txt(t);
     return this;
@@ -1690,6 +1782,8 @@ export class TableB<R> extends Node {
   }
 }
 
+/** A table over a query's rows; add columns with `.col(..)`, `.money(..)` and the like. Over a `.paged()` query it
+ *  draws Previous and Next by itself, and `Showing 1–10 of 1,248` when `.count(..)` is bound to the total. */
 function table<R>(q: Q<any, R>): TableB<R> {
   return new TableB<R>(q.name);
 }
@@ -1703,11 +1797,13 @@ export class ListB<R> extends Node {
     super("list", { query, title });
   }
 
+  /** A row field: the line under the title. */
   subtitle<T>(f: FieldRef<R, T>): this {
     this.body.subtitle = f.name;
     return this;
   }
 
+  /** A row field: a value at the end of the row (an amount, a time). */
   meta<T>(f: FieldRef<R, T>): this {
     this.body.meta = f.name;
     return this;
@@ -1727,11 +1823,13 @@ export class ListB<R> extends Node {
     return this;
   }
 
+  /** A row field: a picture URL at the start of the row, else the initials of the row's title. */
   avatar<T>(f: FieldRef<R, T>): this {
     this.body.avatar = f.name;
     return this;
   }
 
+  /** The same icon at the start of every row, by its name. */
   icon(icon: string): this {
     this.body.icon = icon;
     return this;
@@ -1755,22 +1853,26 @@ export class ListB<R> extends Node {
     return this;
   }
 
+  /** An enum row field drawn as a status at the end of the row, with a tone per value. */
   status<T>(f: FieldRef<R, T>, tones: Tones<T>): this {
     this.body.status = { field: f.name, tones: tonesJson(tones) };
     return this;
   }
 
+  /** The action run when a row is opened (clicked), with the row. */
   open(action: ActionRef): this {
     this.body.open = action.name;
     return this;
   }
 
+  /** A button (or a menu) on every row, run with the row (a `…` menu at the row's end in a side list). */
   rowButton(node: Node | ((r: RowRef<R>) => Node)): this {
     this.rowActions.push(typeof node === "function" ? node(new RowRef<R>()) : node);
     this.body.row_actions = this.rowActions;
     return this;
   }
 
+  /** The text shown when the query has no rows. */
   empty(t: Txt): this {
     this.body.empty = txt(t);
     return this;
@@ -1837,6 +1939,8 @@ export class ListB<R> extends Node {
   }
 }
 
+/** A list over a query's rows, `title` the title of each row. Over a `.paged()` query it reads the next page as the
+ *  member scrolls to the end. */
 function list<R, T>(q: Q<any, R>, title: FieldRef<R, T>): ListB<R> {
   return new ListB<R>(q.name, title.name);
 }
@@ -1859,42 +1963,52 @@ export class ItemB extends Built {
     return this;
   }
 
+  /** A decimal amount in this ISO 4217 currency. */
   moneyIn(code: string): this {
     return this.setFormat(formats.money(undefined, code));
   }
 
+  /** A number in the workspace's format (`1,248.5`): `decimals` places when given, else at most two. */
   number(decimals?: number): this {
     return this.setFormat(formats.number(decimals));
   }
 
+  /** A fraction as a percentage: 0.25 is `25%`; at most `decimals` places (one when not given). */
   percent(decimals?: number): this {
     return this.setFormat(formats.percent(decimals));
   }
 
+  /** A date (`Nov 4, 2026`): a moment shows its day in the workspace's time zone. */
   date(): this {
     return this.setFormat(formats.plain("date"));
   }
 
+  /** A date and a time, in the workspace's time zone. */
   datetime(): this {
     return this.setFormat(formats.plain("datetime"));
   }
 
+  /** A moment as its age (`3 min ago`); a date once it is a week old. */
   relative(): this {
     return this.setFormat(formats.plain("relative"));
   }
 
+  /** A member id, drawn as the member's name. */
   member(): this {
     return this.setFormat(formats.plain("member"));
   }
 
+  /** A bool, drawn as Yes or No. */
   bool(): this {
     return this.setFormat(formats.plain("bool"));
   }
 
+  /** The value in a fixed-width font (a code, an id). */
   mono(): this {
     return this.setFormat(formats.plain("mono"));
   }
 
+  /** An enum value as a status, with a tone per value name. */
   status(tones: Record<string, Tone>): this {
     return this.setFormat(formats.status(tones));
   }
@@ -1927,10 +2041,12 @@ function fields(items: readonly ItemB[]): N {
   return n("fields", { items: [...items] });
 }
 
+/** One label/value pair of `ui.fields`: `ui.item('Total', q.field(order.f.total)).moneyIn('USD')`. */
 function item<T>(label: Txt, v: Val<T>): ItemB {
   return new ItemB(label, v);
 }
 
+/** A metric: a title over one value (a query's field); it takes a format (`.moneyIn('USD')`). */
 function metric<T>(title: Txt, v: Val<T>): N {
   return n("metric", { title: txt(title), value: v });
 }
@@ -1948,26 +2064,31 @@ export class ChartB<R> extends Node {
     this.body.series = this.seriesList;
   }
 
+  /** One more series: a number field of the rows, with its name in the legend. */
   series<T>(f: FieldRef<R, T>, label: Txt): this {
     this.seriesList.push({ field: f.name, label: txt(label) });
     return this;
   }
 
+  /** The chart's title. */
   title(t: Txt): this {
     this.body.title = txt(t);
     return this;
   }
 
+  /** The values are amounts in this ISO 4217 currency. */
   moneyIn(code: string): this {
     this.body.format = formats.money(undefined, code);
     return this;
   }
 
+  /** The values are numbers in the workspace's format: `decimals` places when given, else at most two. */
   number(decimals?: number): this {
     this.body.format = formats.number(decimals);
     return this;
   }
 
+  /** The values are fractions drawn as percentages: 0.25 is `25%`. */
   percent(decimals?: number): this {
     this.body.format = formats.percent(decimals);
     return this;
@@ -2024,6 +2145,7 @@ export class BoardB extends Node {
   }
 }
 
+/** A dashboard: cards on a 12-column grid (`ui.board().quarter(a).half(b).span(8, c).full(d)`). */
 function board(): BoardB {
   return new BoardB();
 }
@@ -2057,6 +2179,7 @@ export class VizB extends Node {
     super("viz", { family, kind });
   }
 
+  /** The title in the card's head. */
   title(t: Txt): this {
     this.body.title = txt(t);
     return this;
@@ -2382,18 +2505,22 @@ export class MapLayerB<R> {
     return this;
   }
 
+  /** A number field: the place's latitude. */
   lat(f: FieldRef<R, any>): this {
     return this.field("lat", f);
   }
 
+  /** A number field: the place's longitude. */
   lon(f: FieldRef<R, any>): this {
     return this.field("lon", f);
   }
 
+  /** A number field: the place's value (a dot's size, a hexagon's sum, a region's fill). */
   value(f: FieldRef<R, any>): this {
     return this.field("value", f);
   }
 
+  /** The place's name; without `.id(..)` it is what a pick writes and what pairs the place across two periods. */
   name(f: FieldRef<R, any>): this {
     return this.field("name", f);
   }
@@ -2403,10 +2530,12 @@ export class MapLayerB<R> {
     return this.field("id", f);
   }
 
+  /** The place's group: dots and regions are coloured by it (the option `groups` names them). */
   group(f: FieldRef<R, any>): this {
     return this.field("group", f);
   }
 
+  /** The place's stage: dots are coloured in the order of the option `stages`. */
   stage(f: FieldRef<R, any>): this {
     return this.field("stage", f);
   }
@@ -2529,6 +2658,7 @@ export class TimelineB<R> extends Node {
     super("timeline", { query, text, time });
   }
 
+  /** A row field: who did it, before the text. */
   actor<T>(f: FieldRef<R, T>): this {
     this.body.actor = f.name;
     return this;
@@ -2552,32 +2682,39 @@ export class TimelineB<R> extends Node {
     return this;
   }
 
+  /** An enum row field that tones the row's dot, with a tone per value. */
   tone<T>(f: FieldRef<R, T>, tones: Tones<T>): this {
     this.body.tone = { field: f.name, tones: tonesJson(tones) };
     return this;
   }
 }
 
+/** A timeline over a query's rows, in their order: each row's text and its time, drawn as an age (`3 min ago`). */
 function timeline<R, A, B>(q: Q<any, R>, text: FieldRef<R, A>, time: FieldRef<R, B>): TimelineB<R> {
   return new TimelineB<R>(q.name, text.name, time.name);
 }
 
+/** An enum value as a status, with a tone per value. */
 function status<T>(v: Val<T>, tones: Tones<T> = {}): N {
   return n("status", { value: v, tones: tonesJson(tones) });
 }
 
+/** A small chip with a text. */
 function tag(t: Txt): N {
   return n("tag", { text: txt(t) });
 }
 
+/** A member id (drawn with the member's name and picture) or a name. */
 function avatar<T>(v: Val<T>): N {
   return n("avatar", { value: v });
 }
 
+/** A list of member ids (at most five shown). */
 function avatarStack<T>(v: Val<T>): N {
   return n("avatar_stack", { value: v, max: 5 });
 }
 
+/** A bar filled to `v` of `max`. */
 function meter<A, B>(v: Val<A>, max: Val<B>): N {
   return n("meter", { value: v, max });
 }
@@ -2601,26 +2738,32 @@ function text(a: Txt, en?: string, a2?: Record<string, ValueLike<unknown>>): Tex
   return textNode(a, "body");
 }
 
+/** A heading over a group of nodes. */
 function heading(t: Txt): N {
   return textNode(t, "heading");
 }
 
+/** A small, muted text. */
 function caption(t: Txt): N {
   return textNode(t, "caption");
 }
 
+/** A text in a fixed-width font (a code, an id). */
 function mono(t: Txt): N {
   return textNode(t, "mono");
 }
 
+/** A labelled value with a button that copies it to the clipboard. */
 function copyField<T>(label: Txt, v: Val<T>): N {
   return n("copy_field", { value: v, label: txt(label) });
 }
 
+/** An empty state: a title and a text where there is nothing to show yet. */
 function empty(title: Txt, t?: Txt): N {
   return n("empty", { title: txt(title), text: t === undefined ? undefined : txt(t) });
 }
 
+/** A notice: a text with a tone. */
 function notice(tone: NoticeTone, t: Txt): N {
   return n("notice", { tone, text: txt(t) });
 }
@@ -2632,6 +2775,8 @@ function button(label: Txt, action?: ActionRef): N {
   return n("button", { label: txt(label), action: action?.name ?? "", emphasis: "secondary" });
 }
 
+/** An icon button that runs a declared action; `label` is its accessible name. `.toggle(..)` makes it a toggle (catalog
+ *  3). */
 function iconButton(icon: string, label: Txt, action: ActionRef): N {
   return n("icon_button", { icon, label: txt(label), action: action.name });
 }
@@ -2645,11 +2790,13 @@ export class MenuItemB extends Built {
     this.m = { label: txt(label), action: action.name };
   }
 
+  /** A destructive item (delete, cancel an order). */
   danger(): this {
     this.m.danger = true;
     return this;
   }
 
+  /** An icon before the label, by its name. */
   icon(icon: string): this {
     this.m.icon = icon;
     return this;
@@ -2661,6 +2808,8 @@ export class MenuItemB extends Built {
     return this;
   }
 
+  /** Enabled only while the condition holds: otherwise the item is drawn disabled and does nothing, and a header's `…`
+   *  menu leaves it out (presentation, never access control). */
   enabled(c: Cond): this {
     this.m.enabled = c;
     return this;
@@ -2678,10 +2827,12 @@ export class MenuItemB extends Built {
   }
 }
 
+/** A menu item that runs a declared action. */
 function menuItem(label: Txt, action: ActionRef): MenuItemB {
   return new MenuItemB(label, action);
 }
 
+/** A menu of items behind a `…` button. */
 function menu(items: readonly MenuItemB[]): N {
   return n("menu", { icon: "more-horizontal", items: [...items] });
 }
@@ -2694,21 +2845,25 @@ export class InputB extends Built {
     super();
   }
 
+  /** The form is not sent while the input is empty: the member is asked to fill it in. */
   required(): this {
     this.i.required = true;
     return this;
   }
 
+  /** A help line under the input. */
   help(t: Txt): this {
     this.i.help = txt(t);
     return this;
   }
 
+  /** The text shown in the empty input. */
   placeholder(t: Txt): this {
     this.i.placeholder = txt(t);
     return this;
   }
 
+  /** The input's first value (a literal, a param, a query's field), which the member may change. */
   initial<T>(v: Val<T>): this {
     this.i.initial = v;
     return this;
@@ -2793,6 +2948,7 @@ export class FormB<Req> {
     return this;
   }
 
+  /** The cancel button's label. */
   cancel(label: Txt): this {
     this.cancelLabel = txt(label);
     return this;
@@ -2804,38 +2960,47 @@ export class FormB<Req> {
     return this;
   }
 
+  /** A one-line text input. */
   text<T>(f: FieldRef<Req, T>, label: Txt): InputB {
     return this.input(f, "text", label);
   }
 
+  /** A text input of several lines. */
   textarea<T>(f: FieldRef<Req, T>, label: Txt): InputB {
     return this.input(f, "textarea", label);
   }
 
+  /** A number input. */
   number<T>(f: FieldRef<Req, T>, label: Txt): InputB {
     return this.input(f, "number", label);
   }
 
+  /** An amount input. */
   money<T>(f: FieldRef<Req, T>, label: Txt): InputB {
     return this.input(f, "money", label);
   }
 
+  /** A date picker. */
   date<T>(f: FieldRef<Req, T>, label: Txt): InputB {
     return this.input(f, "date", label);
   }
 
+  /** A date and time picker. */
   datetime<T>(f: FieldRef<Req, T>, label: Txt): InputB {
     return this.input(f, "datetime", label);
   }
 
+  /** A checkbox for a bool field. */
   checkbox(f: FieldRef<Req, boolean>, label: Txt): InputB {
     return this.input(f, "checkbox", label);
   }
 
+  /** A switch for a bool field. */
   switch(f: FieldRef<Req, boolean>, label: Txt): InputB {
     return this.input(f, "switch", label);
   }
 
+  /** A picker of a workspace member: the field gets the member's id. */
   member<T>(f: FieldRef<Req, T>, label: Txt): InputB {
     return this.input(f, "member", label);
   }
@@ -2856,6 +3021,7 @@ export class FormB<Req> {
     return this.input(f, "upload", label);
   }
 
+  /** A search box: the field gets what the member types. */
   search<T>(f: FieldRef<Req, T>, label: Txt): InputB {
     return this.input(f, "search", label);
   }
@@ -2949,6 +3115,7 @@ export class PickB<R> extends InputB {
     return this.i.pick as Record<string, unknown>;
   }
 
+  /** A row field: the picture. */
   avatar<T>(f: FieldRef<R, T>): this {
     this.pick().avatar = f.name;
     return this;
@@ -2966,6 +3133,7 @@ export class PickB<R> extends InputB {
     return this;
   }
 
+  /** A row field: a second, muted line about the row (a role, an email). */
   detail<T>(f: FieldRef<R, T>): this {
     this.pick().detail = f.name;
     return this;
@@ -3036,6 +3204,7 @@ export class EntryB extends Built {
     super();
   }
 
+  /** The entry's icon, by its name. */
   icon(icon: string): this {
     this.iconName = icon;
     return this;
@@ -3097,6 +3266,7 @@ export class EntryB extends Built {
   }
 }
 
+/** A sidebar entry with this title that opens `screen` with these params. */
 function entry<P>(screen: ScreenKey<P>, title: Txt, a?: ArgsOf<P>): EntryB {
   return new EntryB(screen, title, args(a));
 }
@@ -3128,11 +3298,13 @@ export class NavB extends Built {
     this.entries = [...entries];
   }
 
+  /** The group's icon, by its name. */
   icon(icon: string): this {
     this.iconName = icon;
     return this;
   }
 
+  /** One more entry of the group, in order. */
   entry(e: EntryB): this {
     this.entries.push(e);
     return this;
@@ -3144,6 +3316,7 @@ export class NavB extends Built {
   }
 }
 
+/** A sidebar group with this title; a group of one entry is drawn as a single item. */
 function nav(title: Txt, icon?: string, entries?: readonly EntryB[]): NavB {
   return new NavB(title, icon, entries);
 }
@@ -3160,6 +3333,7 @@ export class CommandB extends Built {
     super();
   }
 
+  /** The command's icon in the palette, by its name. */
   icon(icon: string): this {
     this.iconName = icon;
     return this;
@@ -3189,6 +3363,7 @@ export class WidgetBuilder {
 
   constructor(private readonly prefix: string) {}
 
+  /** A query of the widget, by a name unique in it: `w.query('open', ui.call(countOpen))`. */
   query<Req, Resp, Row>(name: string, def: QueryDef<Req, Resp, Row>): Q<Resp, Row> {
     const q = copyQuery(def.q);
     q.name = `${this.prefix}_${name}`;
@@ -3222,18 +3397,27 @@ export class HomeB {
   }
 }
 
+/** A widget of the workspace's home page: its id, title and the node `build` returns over its own queries. */
 function home(id: string, title: Txt, build: (w: WidgetBuilder) => Node): HomeB {
   return new HomeB(id, title, build);
 }
 
+/** The plugin's UI, as `ui.define(..)` takes it. */
 export interface UiOptions {
   /** Sidebar groups; their entries' badge queries become document-level queries. */
   nav?: readonly NavB[];
   /** The screen the plugin opens on; it takes no required param (`E_UI_LANDING`). Without it, the client opens the
    *  screen of the navigation's first entry that has one. */
   landing?: ScreenKey<any>;
+  /** Where the plugin stands in the sidebar: larger is higher (absent is 0, negative is allowed; -1000000 to 1000000,
+   *  `E_UI_PRIORITY`). Plugins of one priority keep their order by plugin id; all of this plugin's groups move
+   *  together, in the order they are declared. The workspace's Home stays first. */
+  priority?: number;
+  /** Widgets of the workspace's home page (`ui.home(..)`). */
   home?: readonly HomeB[];
+  /** Commands of the palette (`ui.command.navigate(..)`, `ui.command.open(..)`). */
   commands?: readonly CommandB[];
+  /** The plugin's screens (`ui.screen(..)`). */
   screens?: readonly ScreenDef<any>[];
   /** Overlays opened from anywhere (a command, a nav "add" row). */
   overlays?: readonly OverlayDef<any>[];
@@ -3253,6 +3437,9 @@ export class UiDoc {
 
 /** The plugin's UI: `ui.define({ nav, screens, commands, home, overlays })`. Screens are built here, in order. */
 function define(options: UiOptions): UiDoc {
+  if (options.priority !== undefined && !Number.isInteger(options.priority)) {
+    throw new TypeError(`ui: priority is a whole number, not ${options.priority}`);
+  }
   const queries: QueryJson[] = [];
   const addQuery = (q: QueryJson) => {
     if (!queries.some((x) => x.name === q.name)) queries.push(q);
@@ -3266,6 +3453,7 @@ function define(options: UiOptions): UiDoc {
   const tree = {
     nav: some(options.nav ?? []),
     landing: options.landing?.id,
+    priority: options.priority,
     home: some(home),
     commands: some(options.commands ?? []),
     queries: some(queries.map(queryJson)),
@@ -3321,11 +3509,13 @@ export class RowViewB<R> extends Built {
     this.v = { title: txt(title) };
   }
 
+  /** The line under the title. */
   subtitle(t: Txt): this {
     this.v.subtitle = txt(t);
     return this;
   }
 
+  /** A value at the end of the item (an amount, a time). */
   meta<T>(v: Val<T>): this {
     this.v.meta = v;
     return this;
@@ -3337,16 +3527,19 @@ export class RowViewB<R> extends Built {
     return this;
   }
 
+  /** A row field: a picture URL, else initials of the title. */
   avatar<T>(f: FieldRef<R, T>): this {
     this.v.avatar = f.name;
     return this;
   }
 
+  /** An icon at the start of the item, by its name. */
   icon(icon: string): this {
     this.v.icon = icon;
     return this;
   }
 
+  /** An enum field drawn as a status at the end of the item, with a tone per value. */
   status<T>(f: FieldRef<R, T>, tones: Tones<T>): this {
     this.v.status = { field: f.name, tones: tonesJson(tones) };
     return this;
@@ -3375,6 +3568,7 @@ export class RecordHeaderB extends Node {
     return this;
   }
 
+  /** The line under the title. */
   subtitle(t: Txt): this {
     this.body.subtitle = txt(t);
     return this;
@@ -3418,6 +3612,7 @@ export class RecordHeaderB extends Node {
   }
 }
 
+/** The head of a record: title, tags, a subtitle, actions, a menu. */
 function recordHeader(title: Txt): RecordHeaderB {
   return new RecordHeaderB(title);
 }
@@ -3662,6 +3857,7 @@ export class ConversationB<R> extends Node {
     return this;
   }
 
+  /** The text shown when there are no messages. */
   empty(t: Txt): this {
     this.body.empty = txt(t);
     return this;
@@ -3985,6 +4181,7 @@ export class SegB extends Built {
     return this;
   }
 
+  /** Shown only while the condition holds. */
   visible(c: Cond): this {
     this.s.visible = c;
     return this;
@@ -4040,6 +4237,7 @@ export class HeaderTabB extends Built {
   }
 }
 
+/** A tab of a header: its id (what the bound state or param holds) and its title. */
 function headerTab(id: string, title: Txt): HeaderTabB {
   return new HeaderTabB(id, title);
 }
@@ -4220,6 +4418,8 @@ export class HeaderB extends Node {
   }
 }
 
+/** A head of a screen's column or of a side panel (catalog 3): `ui.header(q.field(view.f.title)).tabs(tab,
+ *  [..]).close(close)`. */
 function header(title: Txt): HeaderB {
   return new HeaderB(title);
 }
@@ -4315,6 +4515,7 @@ export class StreamB<R, Resp = any> extends Node {
     return this;
   }
 
+  /** The line shown when there are no rows, no head and no tail rows. */
   empty(t: Txt): this {
     this.body.empty = txt(t);
     return this;
@@ -4362,6 +4563,7 @@ export class StreamB<R, Resp = any> extends Node {
   }
 }
 
+/** A live list of a query's rows (catalog 3): `ui.stream(msgs).key(msg.f.id).post(..).days(msg.f.time)`. */
 function stream<Resp, R>(q: Q<Resp, R>): StreamB<R, Resp> {
   return new StreamB<R, Resp>(q.name);
 }
@@ -4385,11 +4587,13 @@ export class PostB<R> extends Built {
     return new PostB<R>(copyPlain(this.p));
   }
 
+  /** A row field: the author's name, a button that opens the identity card (required). */
   author(f: RowPathLike<R>): this {
     this.p.author = rowPath(f);
     return this;
   }
 
+  /** A row field: the item's time after the name (required); a moment `{at:ms}` is drawn in the viewer's time zone. */
   time(f: RowPathLike<R>): this {
     this.p.time = rowPath(f);
     return this;
@@ -4677,6 +4881,7 @@ export class PostEntryB extends Built {
     super();
   }
 
+  /** An icon before the label, by its name. */
   icon(icon: string): this {
     this.e.icon = icon;
     return this;
@@ -4694,11 +4899,13 @@ export class PostEntryB extends Built {
     return this;
   }
 
+  /** A destructive entry (delete). */
   danger(): this {
     this.e.danger = true;
     return this;
   }
 
+  /** Shown only while the condition holds. */
   visible(c: Cond): this {
     this.e.visible = c;
     return this;
@@ -4723,7 +4930,9 @@ const builtin = {
   react: builtinEntry("react"),
   /** Reply to the author (needs a composer with `.reply()`). */
   reply: builtinEntry("reply"),
+  /** Copy the item's text, mentions as `@Name`. */
   copyText: builtinEntry("copy_text"),
+  /** Copy the link to the item (the screen's link with `#<key>`). */
   copyLink: builtinEntry("copy_link"),
   /** Play or pause the recording (needs `audio`). */
   play: builtinEntry("play"),
@@ -4733,6 +4942,7 @@ const builtin = {
   correction: builtinEntry("correction"),
   /** The `…` button that opens the menu (the hover rail only). */
   more: builtinEntry("more"),
+  /** A line between the entries of a menu or a sheet. */
   separator: builtinEntry("separator"),
 };
 
@@ -4746,21 +4956,25 @@ export class CardB<F> extends Built {
     this.c = { query, name };
   }
 
+  /** A row field: the picture's URL (else the name's initials). */
   avatar<T>(f: FieldRef<F, T>): this {
     this.c.avatar = f.name;
     return this;
   }
 
+  /** A bool field: the row is an agent. */
   agent(f: FieldRef<F, boolean>): this {
     this.c.agent = f.name;
     return this;
   }
 
+  /** The agent tile: the row fields of the glyph and the engine. */
   tile<A, B>(icon: FieldRef<F, A>, engine: FieldRef<F, B>): this {
     Object.assign(this.c, { icon: icon.name, engine: engine.name });
     return this;
   }
 
+  /** A row field: a second, muted line about the row (a role, an email). */
   detail<T>(f: FieldRef<F, T>): this {
     this.c.detail = f.name;
     return this;
@@ -4812,11 +5026,13 @@ export class ProcessB<W> {
     return this;
   }
 
+  /** A field: the block's label (`Working`, `Completed`). */
   label<T>(f: FieldRef<W, T>): this {
     this.p.label = this.path(f);
     return this;
   }
 
+  /** A field: the muted text after the label (`1m 52s · 9 steps`); a note while it starts. */
   meta<T>(f: FieldRef<W, T>): this {
     this.p.meta = this.path(f);
     return this;
@@ -4884,6 +5100,7 @@ export class StripButtonB extends Built {
     this.s = { label: txt(label), action: a.name };
   }
 
+  /** An icon before the label, by its name. */
   icon(icon: string): this {
     this.s.icon = icon;
     return this;
@@ -4901,6 +5118,7 @@ export class StripButtonB extends Built {
     return this;
   }
 
+  /** Shown only while the condition holds (read in the item). */
   visible(c: Cond): this {
     this.s.visible = c;
     return this;
@@ -4912,6 +5130,7 @@ export class StripButtonB extends Built {
   }
 }
 
+/** A button of a strip's item: `ui.stripButton('Stop', stop).icon('square').stopStyle()`. */
 function stripButton(label: Txt, a: ActionRef): StripButtonB {
   return new StripButtonB(label, a);
 }
@@ -4934,6 +5153,7 @@ export class StripB<R> extends Node {
     return this;
   }
 
+  /** The item's agent tile: the item fields of the glyph and the engine. */
   tile<A, B>(icon: FieldRef<R, A>, engine: FieldRef<R, B>): this {
     this.body.tile = { icon: icon.name, engine: engine.name };
     return this;
@@ -4981,12 +5201,14 @@ export class StripB<R> extends Node {
     return this;
   }
 
+  /** A button on every item (at most 4), run with the item. */
   button(b: StripButtonB): this {
     this.buttonList.push(b);
     this.body.buttons = this.buttonList;
     return this;
   }
 
+  /** The strip's accessible name. */
   ariaLabel(t: Txt): this {
     this.body.aria_label = txt(t);
     return this;
@@ -5013,21 +5235,25 @@ export class MentionsB<F> extends Built {
     this.m = { query, name };
   }
 
+  /** A row field: the picture's URL (else the name's initials). */
   avatar<T>(f: FieldRef<F, T>): this {
     this.m.avatar = f.name;
     return this;
   }
 
+  /** A bool field: the row is an agent. */
   agent(f: FieldRef<F, boolean>): this {
     this.m.agent = f.name;
     return this;
   }
 
+  /** The agent tile: the row fields of the glyph and the engine. */
   tile<A, B>(icon: FieldRef<F, A>, engine: FieldRef<F, B>): this {
     Object.assign(this.m, { icon: icon.name, engine: engine.name });
     return this;
   }
 
+  /** A row field: a second, muted line about the row (a role, an email). */
   detail<T>(f: FieldRef<F, T>): this {
     this.m.detail = f.name;
     return this;
@@ -5051,6 +5277,7 @@ export class MentionsB<F> extends Built {
   }
 }
 
+/** The mention picker's directory over a query's rows, `name` the name a mention inserts. */
 function mentions<F, T>(q: Q<any, F>, name: FieldRef<F, T>): MentionsB<F> {
   return new MentionsB<F>(q.name, name.name);
 }
@@ -5074,6 +5301,7 @@ export class RecipientsB<F> extends Built {
     return this;
   }
 
+  /** A row field: the picture's URL (else the label's initials). */
   avatar<T>(f: FieldRef<F, T>): this {
     this.r.avatar = f.name;
     return this;
@@ -5106,6 +5334,8 @@ export class RecipientsB<F> extends Built {
   }
 }
 
+/** The recipients of a composer's «To» (catalog 4), each row's `value` (what the send action reads as `ui.form.to()`)
+ *  and `label`. */
 function recipients<F, V, L>(q: Q<any, F>, value: FieldRef<F, V>, label: FieldRef<F, L>): RecipientsB<F> {
   return new RecipientsB<F>(q.name, value.name, label.name);
 }
@@ -5129,6 +5359,7 @@ export class ComposerB extends Node {
     return this;
   }
 
+  /** The text shown in the empty box (`Message` when not set). */
   placeholder(t: Txt): this {
     this.body.placeholder = txt(t);
     return this;
@@ -5163,6 +5394,7 @@ export class ComposerB extends Node {
     return this;
   }
 
+  /** The mention picker's directory. */
   mentions<F>(m: MentionsB<F>): this {
     this.body.mentions = m;
     return this;
@@ -5235,6 +5467,7 @@ export class ComposerB extends Node {
     return this;
   }
 
+  /** The Stop button's label (`Stop` when not set). Call it after `stop`. */
   stopLabel(t: Txt): this {
     const s = this.body.stop as Record<string, unknown> | undefined;
     if (s) s.label = txt(t);
@@ -5261,6 +5494,7 @@ export class ComposerB extends Node {
   }
 }
 
+/** A message box whose send runs `send` (catalog 3): `ui.composer(send).forStream('messages').primary()`. */
 function composer(send: ActionRef): ComposerB {
   return new ComposerB(send.name);
 }
@@ -5272,17 +5506,23 @@ export const ui = {
   define,
   // texts and values
   text,
+  /** A literal value. */
   lit: <T>(x: T): Val<T> => new Val<T>({ lit: encode(x) }),
   row,
   /** A field of the last call's result in the running chain. */
   result: <T>(f: FieldRef<any, T>): Val<T> => new Val<T>({ result: f.name }),
   /** The member looking at the screen. */
   callerId: (): Val<string> => new Val<string>({ caller: "user_id" }),
+  /** The display name of the member looking at the screen. */
   callerName: (): Val<string> => new Val<string>({ caller: "display_name" }),
   /** In `onError`: what failed. */
   errorCode: (): Val<string> => new Val<string>({ error: "code" }),
+  /** In `onError`: the failing call's message. */
   errorMessage: (): Val<string> => new Val<string>({ error: "message" }),
+  /** In `onError`: `failed`, or `unknown` when no answer came (a timeout, a lost connection) and the change may have
+   *  been made. */
   errorOutcome: (): Val<"failed" | "unknown"> => new Val<"failed" | "unknown">({ error: "outcome" }),
+  /** In `onError`: the index of the step that failed, from 0. */
   errorStep: (): Val<number> => new Val<number>({ error: "step" }),
   /** No value: clears an optional param or state (`a.setParam(order, ui.none())`). */
   none: <T = never>(): Val<T> => new Val<T>({ lit: null }),
@@ -5290,14 +5530,18 @@ export const ui = {
   rowValue: <T>(f: FieldRef<any, T>): Val<T> => new Val<T>({ row: f.name }),
   /** The form's current values, for queries of the same overlay (a quote that reads them as they change). */
   formValue: <T>(f: FieldRef<any, T>): Val<T> => new Val<T>({ form: f.name }),
+  /** Holds when the condition does not hold. */
   not: (c: Cond): Cond => new Cond({ not: c.c }),
   // queries, screens, overlays, actions
   call,
   screenKey,
   overlayKey,
   screen,
+  /** A dialog over the page (a form, a question); a full-screen form on a phone. */
   dialog: overlayOf("dialog"),
+  /** A panel at the side of the page (a record beside its list); a sheet on a phone. */
   sidePanel: overlayOf("side_panel"),
+  /** A sheet that rises from the bottom of the page (a short form, a choice). */
   sheet: overlayOf("sheet"),
   confirm,
   // structure
@@ -5322,10 +5566,19 @@ export const ui = {
   fields,
   item,
   metric,
+  /** A bar chart over a query's rows, `x` along the axis; kept for compatibility: new screens use
+   *  `ui.viz.bar.column()`. */
   barChart: chartOf("bar"),
+  /** A line chart over a query's rows, `x` along the axis; kept for compatibility: new screens use
+   *  `ui.viz.line.line()`. */
   lineChart: chartOf("line"),
+  /** An area chart over a query's rows, `x` along the axis; kept for compatibility: new screens use `ui.viz`. */
   areaChart: chartOf("area"),
+  /** A pie chart over a query's rows, `x` naming the slices; kept for compatibility: new screens use
+   *  `ui.viz.part.donut()`. */
   pieChart: chartOf("pie"),
+  /** A chart or figure of the charts catalogue (catalog 2): a constructor per kind (`ui.viz.line.line()`,
+   *  `ui.viz.bar.column()`), or by name (`ui.viz('line', 'line')`). */
   viz,
   /** Time travel of a `viz` (catalog revision 4): `ui.time.flow(quarters, quarter.f.key, quarter.f.label).at(q)`. */
   time,
@@ -5373,12 +5626,15 @@ export const ui = {
   pickedQuery,
   header,
   headerTab,
+  /** The pieces of a header's subtitle (catalog 3): `ui.seg.text(..)`, `ui.seg.dotLive()`, `ui.seg.countdown(..)`. */
   seg,
   stream,
   post,
   postEntry,
+  /** The built-in entries of a post (catalog 3): client gestures that need no plugin action (`ui.builtin.reply()`). */
   builtin,
   cardOf,
+  /** A run of work on its own (catalog 3), over fields of a query's answer: its state, label, rows and steps. */
   process: processNode,
   strip,
   stripButton,
@@ -5389,6 +5645,7 @@ export const ui = {
   nav,
   entry,
   entryRows,
+  /** Commands of the palette: `ui.command.navigate(id, title, SCREEN, args)`, `ui.command.open(..)`. */
   command,
   home,
 };

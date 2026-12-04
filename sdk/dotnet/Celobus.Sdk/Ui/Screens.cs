@@ -33,12 +33,16 @@ public sealed class ScreenBuilder<TParams> where TParams : class
             });
     }
 
+    /// <summary>
+    /// The title of the screen or overlay: its head and the breadcrumb (the id in words when not set).
+    /// </summary>
     public ScreenBuilder<TParams> Title(Txt title)
     {
         TitleText = title;
         return this;
     }
 
+    /// <summary>A line under the title.</summary>
     public ScreenBuilder<TParams> Subtitle(Txt subtitle)
     {
         SubtitleText = subtitle;
@@ -225,6 +229,10 @@ public sealed class Screen
 
     private Screen(UiObj obj) { Obj = obj; }
 
+    /// <summary>
+    /// Builds the screen <paramref name="key"/>: the function declares its state, queries and actions on the builder
+    /// and returns the layout.
+    /// </summary>
     public static Screen Build<TParams>(ScreenKey<TParams> key, Func<ScreenBuilder<TParams>, Node> build) where TParams : class
     {
         var s = new ScreenBuilder<TParams>();
@@ -256,12 +264,15 @@ public sealed class Overlay
         return new Overlay(o);
     }
 
+    /// <summary>A dialog over the page (a form, a question); a full-screen form on a phone.</summary>
     public static Overlay Dialog<TParams>(OverlayKey<TParams> key, Func<ScreenBuilder<TParams>, Node> build) where TParams : class =>
         Build(key, "dialog", build);
 
+    /// <summary>A panel at the side of the page (a record beside its list); a sheet on a phone.</summary>
     public static Overlay SidePanel<TParams>(OverlayKey<TParams> key, Func<ScreenBuilder<TParams>, Node> build) where TParams : class =>
         Build(key, "side_panel", build);
 
+    /// <summary>A sheet that rises from the bottom of the page (a short form, a choice).</summary>
     public static Overlay Sheet<TParams>(OverlayKey<TParams> key, Func<ScreenBuilder<TParams>, Node> build) where TParams : class =>
         Build(key, "sheet", build);
 }
@@ -271,8 +282,10 @@ public sealed class Confirm
 {
     internal UiObj Obj { get; } = new();
 
+    /// <summary>A confirmation with this question (<c>Archive it?</c>), a confirm and a cancel button.</summary>
     public Confirm(Txt title) { Obj["title"] = title; }
 
+    /// <summary>A confirmation of a destructive step: its confirm button is a danger one.</summary>
     public static Confirm Danger(Txt title)
     {
         var c = new Confirm(title);
@@ -280,12 +293,14 @@ public sealed class Confirm
         return c;
     }
 
+    /// <summary>A line under the question: what will happen.</summary>
     public Confirm Text(Txt text)
     {
         Obj["text"] = text;
         return this;
     }
 
+    /// <summary>The confirm button's label (<c>Cancel order</c>).</summary>
     public Confirm ConfirmLabel(Txt label)
     {
         Obj["confirm_label"] = label;
@@ -299,6 +314,7 @@ public sealed class Confirm
         return this;
     }
 
+    /// <summary>The cancel button's label (<c>Keep order</c>).</summary>
     public Confirm CancelLabel(Txt label)
     {
         Obj["cancel_label"] = label;
@@ -337,6 +353,7 @@ public sealed class Chain
         return o;
     }
 
+    /// <summary>Asks the member first; cancelling stops the chain.</summary>
     public Chain Confirm(Confirm confirm) => Step("confirm", confirm.Obj);
 
     private Chain CallStep(string endpoint, List<JsonObject> args, bool form)
@@ -364,8 +381,10 @@ public sealed class Chain
         return this;
     }
 
+    /// <summary>A short message that the steps before it succeeded (<c>Order cancelled</c>).</summary>
     public Chain Toast(Txt text) => Step("toast", new UiObj { ["text"] = text });
 
+    /// <summary>The same with a tone: <c>Tone.Danger</c> draws it as an error.</summary>
     public Chain Toast(Txt text, Tone tone) => Step("toast", new UiObj { ["text"] = text, ["tone"] = UiJson.Name(tone) });
 
     /// <summary>In <c>OnError</c>: the failing call's own message.</summary>
@@ -388,19 +407,28 @@ public sealed class Chain
         return this;
     }
 
+    /// <summary>Opens an overlay with its params (literals, params, state, row fields).</summary>
     public Chain Open<TParams>(OverlayKey<TParams> overlay, Action<Args<TParams>>? args = null) where TParams : class =>
         Step("open", Target.Of(null, overlay.Id, Args<TParams>.Build(args)));
 
+    /// <summary>Closes the overlay the chain runs in.</summary>
     public Chain Close() => Step("close", new JsonObject());
 
+    /// <summary>Goes to a screen of the plugin with its params.</summary>
     public Chain Navigate<TParams>(ScreenKey<TParams> screen, Action<Args<TParams>>? args = null) where TParams : class =>
         Step("navigate", Target.Of(screen.Id, null, Args<TParams>.Build(args)));
 
+    /// <summary>Goes back to the previous page, as the browser's Back does.</summary>
     public Chain Back() => Step("back", new JsonObject());
 
+    /// <summary>Sets a state to a value; what reads it is drawn again.</summary>
     public Chain Set<T>(StateRef<T> state, Val<T> value) =>
         Step("set", new JsonObject { ["state"] = state.Name, ["value"] = Val<T>.Json(value) });
 
+    /// <summary>
+    /// Sets a param of the screen, so it is in the link; the queries that read it are read again.
+    /// <c>Ui.None&lt;T&gt;()</c> clears it.
+    /// </summary>
     public Chain SetParam<T>(ParamRef<T> param, Val<T> value) =>
         Step("set", new JsonObject { ["param"] = param.Name, ["value"] = Val<T>.Json(value) });
 
@@ -412,6 +440,7 @@ public sealed class Chain
         return Step("refresh", o);
     }
 
+    /// <summary>Opens an <c>https://</c> URL in a new tab; any other URL is ignored.</summary>
     public Chain OpenUrl(Val<string> url) => Step("open_url", new JsonObject { ["value"] = Val<string>.Json(url) });
 
     /// <summary>
@@ -478,24 +507,28 @@ public sealed class Input : IUiJson
 
     JsonNode IUiJson.ToJson(UiWriter w) => _o.ToJson(w);
 
+    /// <summary>The form is not sent while the input is empty: the member is asked to fill it in.</summary>
     public Input Required()
     {
         _o["required"] = true;
         return this;
     }
 
+    /// <summary>A help line under the input.</summary>
     public Input Help(Txt help)
     {
         _o["help"] = help;
         return this;
     }
 
+    /// <summary>The text shown in the empty input.</summary>
     public Input Placeholder(Txt placeholder)
     {
         _o["placeholder"] = placeholder;
         return this;
     }
 
+    /// <summary>The input's first value (a literal, a param, a query's field), which the member may change.</summary>
     public Input Initial<T>(Val<T> value)
     {
         _o["initial"] = Val<T>.Json(value);
@@ -660,20 +693,28 @@ public sealed class FormBuilder<TReq>
         return this;
     }
 
+    /// <summary>A one-line text input.</summary>
     public Input Text<T>(Expression<Func<TReq, T>> field, Txt label) => Add(field, "text", label);
 
+    /// <summary>A text input of several lines.</summary>
     public Input Textarea<T>(Expression<Func<TReq, T>> field, Txt label) => Add(field, "textarea", label);
 
+    /// <summary>A number input.</summary>
     public Input Number<T>(Expression<Func<TReq, T>> field, Txt label) => Add(field, "number", label);
 
+    /// <summary>An amount input.</summary>
     public Input Money<T>(Expression<Func<TReq, T>> field, Txt label) => Add(field, "money", label);
 
+    /// <summary>A date picker.</summary>
     public Input Date<T>(Expression<Func<TReq, T>> field, Txt label) => Add(field, "date", label);
 
+    /// <summary>A checkbox for a bool field.</summary>
     public Input Checkbox(Expression<Func<TReq, bool>> field, Txt label) => Add(field, "checkbox", label);
 
+    /// <summary>A switch for a bool field.</summary>
     public Input Switch(Expression<Func<TReq, bool>> field, Txt label) => Add(field, "switch", label);
 
+    /// <summary>A picker of a workspace member: the field gets the member's id.</summary>
     public Input Member<T>(Expression<Func<TReq, T>> field, Txt label) => Add(field, "member", label);
 
     /// <summary>
@@ -817,6 +858,7 @@ public sealed class PickInput<TRow>
         return Put("engine", FieldPath.Of(engine));
     }
 
+    /// <summary>A row field: a second, muted line about the row (a role, an email).</summary>
     public PickInput<TRow> Detail<T>(Expression<Func<TRow, T>> field) => Put("detail", FieldPath.Of(field));
 
     /// <summary>The rows are grouped by this field.</summary>
@@ -832,18 +874,21 @@ public sealed class PickInput<TRow>
         return Put("empty_done", all);
     }
 
+    /// <summary>The text shown in the empty input.</summary>
     public PickInput<TRow> Placeholder(Txt placeholder)
     {
         Input.Placeholder(placeholder);
         return this;
     }
 
+    /// <summary>A help line under the input.</summary>
     public PickInput<TRow> Help(Txt help)
     {
         Input.Help(help);
         return this;
     }
 
+    /// <summary>The form is not sent while nothing is chosen.</summary>
     public PickInput<TRow> Required()
     {
         Input.Required();

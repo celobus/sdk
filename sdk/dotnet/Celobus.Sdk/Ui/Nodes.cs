@@ -29,6 +29,10 @@ public static class NodeExtensions
         return node;
     }
 
+    /// <summary>
+    /// Enabled only while the condition holds: otherwise a button or an icon button is drawn disabled and a click does
+    /// nothing (presentation, never access control).
+    /// </summary>
     public static TNode Enabled<TNode>(this TNode node, Cond when) where TNode : Node
     {
         node.Outer["enabled"] = when;
@@ -82,16 +86,22 @@ public static class Formats
     /// <summary>A decimal amount in this ISO 4217 currency.</summary>
     public static T MoneyIn<T>(this T x, string code) where T : IFormatted => Set(x, Money(null, code));
 
+    /// <summary>A number in the workspace's format (<c>1,248.5</c>; at most two decimals).</summary>
     public static T Number<T>(this T x) where T : IFormatted => Set(x, Of("number"));
 
+    /// <summary>A fraction as a percentage: 0.25 is <c>25%</c>.</summary>
     public static T Percent<T>(this T x) where T : IFormatted => Set(x, Of("percent"));
 
+    /// <summary>A date (<c>Nov 4, 2026</c>): a moment shows its day in the workspace's time zone.</summary>
     public static T Date<T>(this T x) where T : IFormatted => Set(x, Of("date"));
 
+    /// <summary>A date and a time, in the workspace's time zone.</summary>
     public static T Datetime<T>(this T x) where T : IFormatted => Set(x, Of("datetime"));
 
+    /// <summary>A moment as its age (<c>3 min ago</c>); a date once it is a week old.</summary>
     public static T Relative<T>(this T x) where T : IFormatted => Set(x, Of("relative"));
 
+    /// <summary>A member id, drawn as the member's name.</summary>
     public static T Member<T>(this T x) where T : IFormatted => Set(x, Of("member"));
 
     /// <summary>Counts up, live, from a moment in ms (<c>0:48</c>, <c>12:05</c>, <c>1:02:05</c>; catalog 3).</summary>
@@ -122,6 +132,7 @@ public sealed class StackNode : Node
         Body.List("children").AddRange(children);
     }
 
+    /// <summary>The space between the children (<c>Normal</c> when not set).</summary>
     public StackNode Gap(Gap gap)
     {
         Body["gap"] = UiJson.Name(gap);
@@ -161,6 +172,7 @@ public sealed class SectionNode : Node
         Body.List("children").AddRange(children);
     }
 
+    /// <summary>A line under the section's title.</summary>
     public SectionNode Description(Txt description)
     {
         Body["description"] = description;
@@ -174,6 +186,7 @@ public sealed class SectionNode : Node
         return this;
     }
 
+    /// <summary>Nodes at the section's foot (a button, a total).</summary>
     public SectionNode Footer(params Node[] footer)
     {
         Body.List("footer", true).AddRange(footer);
@@ -189,6 +202,7 @@ public sealed class CardNode : Node, IFormatted
         Body.List("children").AddRange(children);
     }
 
+    /// <summary>The card's title line.</summary>
     public CardNode Title(Txt title)
     {
         Body["title"] = title;
@@ -271,13 +285,16 @@ public sealed class TableNode<TRow> : Node
         return this;
     }
 
+    /// <summary>A column of a row field, as text.</summary>
     public TableNode<TRow> Col<T>(Expression<Func<TRow, T>> field, Txt title) => Column(field, title, null);
 
+    /// <summary>A column in a fixed-width font (an order number, a code).</summary>
     public TableNode<TRow> Mono<T>(Expression<Func<TRow, T>> field, Txt title) => Column(field, title, Formats.Of("mono"));
 
     /// <summary>A file column (a <c>File</c> field): its icon, name and size; a click opens or downloads it.</summary>
     public TableNode<TRow> File<T>(Expression<Func<TRow, T>> field, Txt title) => Column(field, title, Formats.Of("file"));
 
+    /// <summary>A number column, aligned to the end.</summary>
     public TableNode<TRow> Number<T>(Expression<Func<TRow, T>> field, Txt title) => Column(field, title, Formats.Of("number"), true);
 
     /// <summary>A decimal amount in the currency of another field of the row.</summary>
@@ -288,18 +305,27 @@ public sealed class TableNode<TRow> : Node
     public TableNode<TRow> MoneyIn<T>(Expression<Func<TRow, T>> field, Txt title, string code) =>
         Column(field, title, Formats.Money(null, code), true);
 
+    /// <summary>A date column (<c>Nov 4, 2026</c>).</summary>
     public TableNode<TRow> Date<T>(Expression<Func<TRow, T>> field, Txt title) => Column(field, title, Formats.Of("date"));
 
+    /// <summary>A date and time column, in the workspace's time zone.</summary>
     public TableNode<TRow> Datetime<T>(Expression<Func<TRow, T>> field, Txt title) => Column(field, title, Formats.Of("datetime"));
 
+    /// <summary>A moment as its age (<c>3 min ago</c>); a date once it is a week old.</summary>
     public TableNode<TRow> Relative<T>(Expression<Func<TRow, T>> field, Txt title) => Column(field, title, Formats.Of("relative"));
 
+    /// <summary>A member id column, drawn as the member's face and name.</summary>
     public TableNode<TRow> Member<T>(Expression<Func<TRow, T>> field, Txt title) => Column(field, title, Formats.Of("member"));
 
+    /// <summary>
+    /// A column of a member id or a name, drawn as a face (initials when there is no picture) and the name.
+    /// </summary>
     public TableNode<TRow> Avatar<T>(Expression<Func<TRow, T>> field, Txt title) => Column(field, title, Formats.Of("avatar"));
 
+    /// <summary>A column of a list of texts, drawn as tags.</summary>
     public TableNode<TRow> Tags<T>(Expression<Func<TRow, T>> field, Txt title) => Column(field, title, Formats.Of("tags"));
 
+    /// <summary>A fraction column as a percentage: 0.25 is <c>25%</c>.</summary>
     public TableNode<TRow> Percent<T>(Expression<Func<TRow, T>> field, Txt title) => Column(field, title, Formats.Of("percent"));
 
     /// <summary>An enum column drawn as a status with a tone per value.</summary>
@@ -331,6 +357,7 @@ public sealed class TableNode<TRow> : Node
         return this;
     }
 
+    /// <summary>The text shown when the query has no rows.</summary>
     public TableNode<TRow> Empty(Txt text)
     {
         Body["empty"] = text;
@@ -412,12 +439,14 @@ public sealed class RowView<TRow> : IUiJson
 
     internal RowView(Txt title) { _o["title"] = title; }
 
+    /// <summary>The line under the title.</summary>
     public RowView<TRow> Subtitle(Txt subtitle)
     {
         _o["subtitle"] = subtitle;
         return this;
     }
 
+    /// <summary>A value at the end of the item (an amount, a time).</summary>
     public RowView<TRow> Meta<T>(Val<T> meta)
     {
         _o["meta"] = Val<T>.Json(meta);
@@ -438,15 +467,18 @@ public sealed class RowView<TRow> : IUiJson
         return this;
     }
 
+    /// <summary>An icon at the start of the item, by its name.</summary>
     public RowView<TRow> Icon(string icon)
     {
         _o["icon"] = icon;
         return this;
     }
 
+    /// <summary>An enum field drawn as a status at the end of the item, with a tone per value.</summary>
     public RowView<TRow> Status<TEnum>(Expression<Func<TRow, TEnum>> field, params (TEnum Value, Tone Tone)[] tones)
         where TEnum : struct, Enum => SetStatus(FieldPath.Of(field), tones);
 
+    /// <summary>The same over an optional enum field.</summary>
     public RowView<TRow> Status<TEnum>(Expression<Func<TRow, TEnum?>> field, params (TEnum Value, Tone Tone)[] tones)
         where TEnum : struct, Enum => SetStatus(FieldPath.Of(field), tones);
 
@@ -470,12 +502,14 @@ public sealed class ListNode<TRow> : Node
         Body["title"] = title;
     }
 
+    /// <summary>A row field: the line under the title.</summary>
     public ListNode<TRow> Subtitle<T>(Expression<Func<TRow, T>> field)
     {
         Body["subtitle"] = FieldPath.Of(field);
         return this;
     }
 
+    /// <summary>A row field: a value at the end of the row (an amount, a time).</summary>
     public ListNode<TRow> Meta<T>(Expression<Func<TRow, T>> field)
     {
         Body["meta"] = FieldPath.Of(field);
@@ -498,12 +532,14 @@ public sealed class ListNode<TRow> : Node
         return this;
     }
 
+    /// <summary>A row field: a picture URL at the start of the row, else the initials of the row's title.</summary>
     public ListNode<TRow> Avatar<T>(Expression<Func<TRow, T>> field)
     {
         Body["avatar"] = FieldPath.Of(field);
         return this;
     }
 
+    /// <summary>The same icon at the start of every row, by its name.</summary>
     public ListNode<TRow> Icon(string icon)
     {
         Body["icon"] = icon;
@@ -531,9 +567,11 @@ public sealed class ListNode<TRow> : Node
         return this;
     }
 
+    /// <summary>An enum row field drawn as a status at the end of the row, with a tone per value.</summary>
     public ListNode<TRow> Status<TEnum>(Expression<Func<TRow, TEnum>> field, params (TEnum Value, Tone Tone)[] tones)
         where TEnum : struct, Enum => SetStatus(FieldPath.Of(field), UiJson.Tones(tones));
 
+    /// <summary>The same over an optional enum field.</summary>
     public ListNode<TRow> Status<TEnum>(Expression<Func<TRow, TEnum?>> field, params (TEnum Value, Tone Tone)[] tones)
         where TEnum : struct, Enum => SetStatus(FieldPath.Of(field), UiJson.Tones(tones));
 
@@ -543,12 +581,14 @@ public sealed class ListNode<TRow> : Node
         return this;
     }
 
+    /// <summary>The action run when a row is opened (clicked), with the row.</summary>
     public ListNode<TRow> Open(ActionRef action)
     {
         Body["open"] = action.Name;
         return this;
     }
 
+    /// <summary>The text shown when the query has no rows.</summary>
     public ListNode<TRow> Empty(Txt text)
     {
         Body["empty"] = text;
@@ -662,6 +702,7 @@ public sealed class FieldsNode : Node
         Body.List("items").AddRange(items);
     }
 
+    /// <summary>A title over the pairs.</summary>
     public FieldsNode Title(Txt title)
     {
         Body["title"] = title;
@@ -705,6 +746,9 @@ public sealed class FieldItem : IUiJson, IFormatted
     JsonNode IUiJson.ToJson(UiWriter w) => Obj.ToJson(w);
 }
 
+/// <summary>
+/// A metric (<see cref="Ui.Metric"/>): a title over one value, with a change and a caption; it takes a format.
+/// </summary>
 public sealed class MetricNode : Node, IFormatted
 {
     internal MetricNode(Txt title, JsonNode value) : base("metric")
@@ -720,6 +764,7 @@ public sealed class MetricNode : Node, IFormatted
         return this;
     }
 
+    /// <summary>A line under the value (<c>vs. last month</c>).</summary>
     public MetricNode Caption(Txt caption)
     {
         Body["caption"] = caption;
@@ -752,12 +797,14 @@ public sealed class ChartNode<TRow> : Node, IFormatted
         _series = Body.List("series");
     }
 
+    /// <summary>One more series: a number field of the rows, with its name in the legend.</summary>
     public ChartNode<TRow> Series<T>(Expression<Func<TRow, T>> field, Txt label)
     {
         _series.Add(new UiObj { ["field"] = FieldPath.Of(field), ["label"] = label });
         return this;
     }
 
+    /// <summary>The chart's title.</summary>
     public ChartNode<TRow> Title(Txt title)
     {
         Body["title"] = title;
@@ -827,6 +874,7 @@ public sealed class VizNode : Node
         _bind = Body.List("bind", omitEmpty: true);
     }
 
+    /// <summary>The title in the card's head.</summary>
     public VizNode Title(Txt title)
     {
         Body["title"] = title;
@@ -1224,14 +1272,22 @@ public sealed class MapLayerSpec<TRow>
         return this;
     }
 
+    /// <summary>A number field: the place's latitude.</summary>
     public MapLayerSpec<TRow> Lat<T>(Expression<Func<TRow, T>> field) => Field("lat", field);
+    /// <summary>A number field: the place's longitude.</summary>
     public MapLayerSpec<TRow> Lon<T>(Expression<Func<TRow, T>> field) => Field("lon", field);
+    /// <summary>A number field: the place's value (a dot's size, a hexagon's sum, a region's fill).</summary>
     public MapLayerSpec<TRow> Value<T>(Expression<Func<TRow, T>> field) => Field("value", field);
+    /// <summary>
+    /// The place's name; without <c>.Id(..)</c> it is what a pick writes and what pairs the place across two periods.
+    /// </summary>
     public MapLayerSpec<TRow> Name<T>(Expression<Func<TRow, T>> field) => Field("name", field);
 
     /// <summary>What a pick writes to the layer's select (else its name); how a place is paired between two periods.</summary>
     public MapLayerSpec<TRow> Id<T>(Expression<Func<TRow, T>> field) => Field("id", field);
+    /// <summary>The place's group: dots and regions are coloured by it (the option <c>groups</c> names them).</summary>
     public MapLayerSpec<TRow> Group<T>(Expression<Func<TRow, T>> field) => Field("group", field);
+    /// <summary>The place's stage: dots are coloured in the order of the option <c>stages</c>.</summary>
     public MapLayerSpec<TRow> Stage<T>(Expression<Func<TRow, T>> field) => Field("stage", field);
 
     /// <summary>A bool: the place is ringed.</summary>
@@ -1297,6 +1353,7 @@ public sealed class TimelineNode<TRow> : Node
         Body["time"] = time;
     }
 
+    /// <summary>A row field: who did it, before the text.</summary>
     public TimelineNode<TRow> Actor<T>(Expression<Func<TRow, T>> field)
     {
         Body["actor"] = FieldPath.Of(field);
@@ -1324,6 +1381,7 @@ public sealed class TimelineNode<TRow> : Node
         return this;
     }
 
+    /// <summary>An enum row field that tones the row's dot, with a tone per value.</summary>
     public TimelineNode<TRow> Tone<TEnum>(Expression<Func<TRow, TEnum>> field, params (TEnum Value, Tone Tone)[] tones)
         where TEnum : struct, Enum
     {
@@ -1431,6 +1489,7 @@ public sealed class ConversationNode<TRow> : Node
         return this;
     }
 
+    /// <summary>The text shown when there are no messages.</summary>
     public ConversationNode<TRow> Empty(Txt text) { Body["empty"] = text; return this; }
 }
 
@@ -1517,6 +1576,7 @@ public sealed class GaugeNode : Node
 {
     internal GaugeNode(string kind) : base(kind) { }
 
+    /// <summary>A line under the bar (<c>12 of 20 used</c>).</summary>
     public GaugeNode Caption(Txt caption)
     {
         Body["caption"] = caption;
@@ -1571,10 +1631,13 @@ public sealed class ButtonNode : Node
         Body["emphasis"] = "secondary";
     }
 
+    /// <summary>The main action of its place, drawn with the most emphasis.</summary>
     public ButtonNode Primary() => Emphasis("primary");
 
+    /// <summary>The least emphasis: a quiet button without a frame.</summary>
     public ButtonNode Ghost() => Emphasis("ghost");
 
+    /// <summary>A destructive action (delete, cancel an order).</summary>
     public ButtonNode Danger() => Emphasis("danger");
 
     private ButtonNode Emphasis(string e)
@@ -1583,6 +1646,7 @@ public sealed class ButtonNode : Node
         return this;
     }
 
+    /// <summary>An icon before the label, by its name.</summary>
     public ButtonNode Icon(string icon)
     {
         Body["icon"] = icon;
@@ -1599,6 +1663,7 @@ public sealed class MenuNode : Node
         Body.List("items").AddRange(items);
     }
 
+    /// <summary>The menu button's icon, by its name (<c>more-horizontal</c> when not set).</summary>
     public MenuNode Icon(string icon)
     {
         Body["icon"] = icon;
@@ -1624,12 +1689,14 @@ public sealed class MenuItem : IUiJson
         _o["action"] = action.Name;
     }
 
+    /// <summary>A destructive item (delete, cancel an order).</summary>
     public MenuItem Danger()
     {
         _o["danger"] = true;
         return this;
     }
 
+    /// <summary>An icon before the label, by its name.</summary>
     public MenuItem Icon(string icon)
     {
         _o["icon"] = icon;
@@ -1683,6 +1750,7 @@ public sealed class RecordHeaderNode : Node
         return this;
     }
 
+    /// <summary>The line under the title.</summary>
     public RecordHeaderNode Subtitle(Txt subtitle)
     {
         Body["subtitle"] = subtitle;
@@ -1953,6 +2021,7 @@ public static partial class Ui
     /// <summary>The member looking at the screen.</summary>
     public static Val<string> CallerId() => new("caller", "user_id");
 
+    /// <summary>The display name of the member looking at the screen.</summary>
     public static Val<string> CallerName() => new("caller", "display_name");
 
     /// <summary>In <c>OnError</c>: the failing call's error code.</summary>
@@ -1961,6 +2030,7 @@ public static partial class Ui
     /// <summary>In <c>OnError</c>: the failing call's message.</summary>
     public static Val<string> ErrorMessage() => new("error", "message");
 
+    /// <summary>Holds when the condition does not hold.</summary>
     public static Cond Not(Cond c) => new(UiJson.One("not", c.Node.DeepClone()));
 
     /// <summary>No value: clears an optional param or state (<c>a.SetParam(order, Ui.None&lt;Guid?&gt;())</c>).</summary>
@@ -1974,25 +2044,33 @@ public static partial class Ui
 
     // ------------------------------------------------------------------------------------------ structure
 
+    /// <summary>Children one under another, the usual gap between them (<c>.Gap(..)</c>).</summary>
     public static StackNode Stack(params Node[] children) => new("vertical", children);
 
     /// <summary>Children side by side (wrapping on a phone).</summary>
     public static StackNode Row(params Node[] children) => new("horizontal", children);
 
+    /// <summary>Children in columns of equal width (<c>.Ratios(..)</c>), one under another on a phone.</summary>
     public static ColumnsNode Columns(params Node[] children) => new(children);
 
+    /// <summary>A titled section of a page with its children.</summary>
     public static SectionNode Section(Txt title, params Node[] children) => new(title, children);
 
+    /// <summary>A card around its children; <see cref="TitledCard"/> gives it a title line.</summary>
     public static CardNode Card(params Node[] children) => new(children);
 
     /// <summary>A card with a title line (<c>3 items · from catalog</c>); <c>.Trailing(v).MoneyIn(..)</c> adds a value at its end.</summary>
     public static CardNode TitledCard(Txt title, params Node[] children) => new CardNode(children).Title(title);
 
+    /// <summary>
+    /// One tab of <see cref="Tabs"/>: its id (what a bound param or state holds), its title and its content.
+    /// </summary>
     public static Tab Tab(string id, Txt title, params Node[] children) => new(id, title, children);
 
     /// <summary>Tabs; the client keeps the selected one unless <c>.BindParam(..)</c> or <c>.BindState(..)</c> says where it lives.</summary>
     public static TabsNode Tabs(params Tab[] tabs) => new(tabs);
 
+    /// <summary>A thin line between the nodes before and after it.</summary>
     public static Node Divider() => new("divider");
 
     /// <summary>
@@ -2027,6 +2105,10 @@ public static partial class Ui
         return n;
     }
 
+    /// <summary>
+    /// A link to a screen of the plugin, with its params (a literal, a param, a state, a row field): <c>Ui.Link("All
+    /// orders", Screens.Orders, a =&gt; a.Arg(p =&gt; p.Status, OrderStatus.Paid))</c>.
+    /// </summary>
     public static Node Link<TParams>(Txt text, ScreenKey<TParams> screen, Action<Args<TParams>>? args = null) where TParams : class
     {
         var n = new Node("link");
@@ -2057,27 +2139,56 @@ public static partial class Ui
 
     // ------------------------------------------------------------------------------------------ data
 
+    /// <summary>
+    /// A table over a query's rows; add columns with <c>.Col(..)</c>, <c>.Money(..)</c> and the like. Over a
+    /// <c>.Paged()</c> query it draws Previous and Next by itself, and <c>Showing 1–10 of 1,248</c> when
+    /// <c>.Count(..)</c> is bound to the total.
+    /// </summary>
     public static TableNode<TRow> Table<TRes, TRow>(Q<TRes, TRow> rows) => new(rows.Name);
 
+    /// <summary>
+    /// A list over a query's rows, <paramref name="title"/> the title of each row. Over a <c>.Paged()</c> query it
+    /// reads the next page as the member scrolls to the end.
+    /// </summary>
     public static ListNode<TRow> List<TRes, TRow, T>(Q<TRes, TRow> rows, Expression<Func<TRow, T>> title) =>
         new(rows.Name, FieldPath.Of(title));
 
+    /// <summary>Label/value pairs of one record (<c>Ui.Item(..)</c> each).</summary>
     public static FieldsNode Fields(params FieldItem[] items) => new(items);
 
     /// <summary>One label/value pair of <see cref="Fields"/>.</summary>
     public static FieldItem Item<T>(Txt label, Val<T> value) => new(label, Val<T>.Json(value));
 
+    /// <summary>
+    /// A metric: a title over one value (a query's field); it takes a format (<c>.MoneyIn("USD")</c>).
+    /// </summary>
     public static MetricNode Metric<T>(Txt title, Val<T> value) => new(title, Val<T>.Json(value));
 
+    /// <summary>
+    /// A bar chart over a query's rows, <paramref name="x"/> along the axis; kept for compatibility: new screens use
+    /// <c>Viz.Bar.Column()</c>.
+    /// </summary>
     public static ChartNode<TRow> BarChart<TRes, TRow, TX>(Q<TRes, TRow> rows, Expression<Func<TRow, TX>> x) =>
         new("bar", rows.Name, FieldPath.Of(x));
 
+    /// <summary>
+    /// A line chart over a query's rows, <paramref name="x"/> along the axis; kept for compatibility: new screens use
+    /// <c>Viz.Line.Line()</c>.
+    /// </summary>
     public static ChartNode<TRow> LineChart<TRes, TRow, TX>(Q<TRes, TRow> rows, Expression<Func<TRow, TX>> x) =>
         new("line", rows.Name, FieldPath.Of(x));
 
+    /// <summary>
+    /// An area chart over a query's rows, <paramref name="x"/> along the axis; kept for compatibility: new screens use
+    /// <see cref="Viz"/>.
+    /// </summary>
     public static ChartNode<TRow> AreaChart<TRes, TRow, TX>(Q<TRes, TRow> rows, Expression<Func<TRow, TX>> x) =>
         new("area", rows.Name, FieldPath.Of(x));
 
+    /// <summary>
+    /// A pie chart over a query's rows, <paramref name="x"/> naming the slices; kept for compatibility: new screens use
+    /// <c>Viz.Part.Donut()</c>.
+    /// </summary>
     public static ChartNode<TRow> PieChart<TRes, TRow, TX>(Q<TRes, TRow> rows, Expression<Func<TRow, TX>> x) =>
         new("pie", rows.Name, FieldPath.Of(x));
 
@@ -2090,6 +2201,10 @@ public static partial class Ui
     /// </summary>
     public static VizNode Viz(string family, string kind) => new(family, kind);
 
+    /// <summary>
+    /// A timeline over a query's rows, in their order: each row's text and its time, drawn as an age (<c>3 min
+    /// ago</c>).
+    /// </summary>
     public static TimelineNode<TRow> Timeline<TRes, TRow, TA, TB>(Q<TRes, TRow> rows, Expression<Func<TRow, TA>> text,
         Expression<Func<TRow, TB>> time) => new(rows.Name, FieldPath.Of(text), FieldPath.Of(time));
 
@@ -2109,6 +2224,7 @@ public static partial class Ui
         return n;
     }
 
+    /// <summary>A small chip with a text.</summary>
     public static Node Tag(Txt text)
     {
         var n = new Node("tag");
@@ -2133,6 +2249,7 @@ public static partial class Ui
         return n;
     }
 
+    /// <summary>A bar filled to <paramref name="value"/> of <paramref name="max"/>.</summary>
     public static GaugeNode Meter<TA, TB>(Val<TA> value, Val<TB> max)
     {
         var n = new GaugeNode("meter");
@@ -2152,15 +2269,19 @@ public static partial class Ui
     /// <summary>Body text (a node; <see cref="Text(string, string)"/> with two arguments is a catalog text).</summary>
     public static TextNode Text(Txt text) => new(text, "body");
 
+    /// <summary>A heading over a group of nodes.</summary>
     public static TextNode Heading(Txt text) => new(text, "heading");
 
+    /// <summary>A small, muted text.</summary>
     public static TextNode Caption(Txt text) => new(text, "caption");
 
+    /// <summary>A text in a fixed-width font (a code, an id).</summary>
     public static TextNode Mono(Txt text) => new(text, "mono");
 
     /// <summary>A small uppercase label over a group (<c>ACTIVITY</c>).</summary>
     public static TextNode Label(Txt text) => new(text, "label");
 
+    /// <summary>A labelled value with a button that copies it to the clipboard.</summary>
     public static Node CopyField<T>(Txt label, Val<T> value)
     {
         var n = new Node("copy_field");
@@ -2169,6 +2290,10 @@ public static partial class Ui
         return n;
     }
 
+    /// <summary>
+    /// An empty state: a title and a text where there is nothing to show yet (<c>.Icon(..)</c>,
+    /// <c>.WithAction(..)</c>).
+    /// </summary>
     public static MessageNode Empty(Txt title, Txt text)
     {
         var n = new MessageNode("empty");
@@ -2189,20 +2314,26 @@ public static partial class Ui
 
     // ------------------------------------------------------------------------------------------ actions
 
+    /// <summary>
+    /// A button that runs a declared action; secondary unless <c>.Primary()</c>, <c>.Ghost()</c> or <c>.Danger()</c>.
+    /// </summary>
     public static ButtonNode Button(Txt label, ActionRef action) => new(label, action);
 
     /// <summary>An icon button; <c>.Toggle(..)</c> makes it a toggle (catalog 3).</summary>
     public static IconButtonNode IconButton(string icon, Txt label, ActionRef action) => new(icon, label, action);
 
+    /// <summary>A menu of items behind a <c>…</c> button.</summary>
     public static MenuNode Menu(params MenuItem[] items) => new(items);
 
     /// <summary>A menu opened by a labelled button (<c>View</c>).</summary>
     public static MenuNode MenuButton(Txt label, string icon, params MenuItem[] items) => new MenuNode(items).Icon(icon).Label(label);
 
+    /// <summary>A menu item that runs a declared action.</summary>
     public static MenuItem MenuItem(Txt label, ActionRef action) => new(label, action);
 
     // ------------------------------------------------------------------------------------------ feedback
 
+    /// <summary>A notice: a text with a tone (<c>.Title(..)</c>, <c>.WithAction(..)</c>).</summary>
     public static MessageNode Notice(Tone tone, Txt text)
     {
         var n = new MessageNode("notice");

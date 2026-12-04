@@ -175,6 +175,7 @@ public sealed class QueryDef<TReq, TRes, TRow>
 /// <summary>A declared query of a screen, an overlay or the document: read its fields, iterate its rows.</summary>
 public sealed class Q<TRes, TRow>
 {
+    /// <summary>The query's name on its screen, overlay or the document.</summary>
     public string Name { get; }
 
     internal Q(string name) { Name = name; }

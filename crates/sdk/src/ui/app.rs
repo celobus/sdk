@@ -52,6 +52,7 @@ impl<R, T> PathOf<R, T> {
         PathOf::of(format!("{}.{}", self.path, f.name))
     }
 
+    /// The path as the document writes it (`thread.count`).
     pub fn path(&self) -> &str {
         &self.path
     }
@@ -75,7 +76,9 @@ impl<R, T> Field<R, T> {
 
 /// A field or a path of a row of `R`, with the type `T` it reads.
 pub trait RowPath<R> {
+    /// The type the path reads.
     type T;
+    /// The path as the document writes it (`who.name`).
     fn row_path(&self) -> String;
 }
 
@@ -127,6 +130,7 @@ impl<R, J> Clone for Via<R, J> {
 impl<R, J> Copy for Via<R, J> {}
 
 impl<R, J> Via<R, J> {
+    /// A lookup under this name: a joined row's fields read as `<name>.<field>` (`who.name`).
     pub const fn new(name: &'static str) -> Self {
         Self {
             name,
@@ -273,12 +277,15 @@ pub mod form {
     pub fn audio() -> Val<String> {
         v("audio")
     }
+    /// The recording's duration.
     pub fn duration() -> Val<String> {
         v("duration")
     }
+    /// The recording's language.
     pub fn language() -> Val<String> {
         v("language")
     }
+    /// The recording's timed words (JSON).
     pub fn words() -> Val<String> {
         v("words")
     }
@@ -309,10 +316,12 @@ pub fn picked_count<Req, T>(f: Field<Req, T>) -> Val<i64> {
     Val::raw(Value::Form(format!("{}.count", f.name)))
 }
 
+/// Of a `pick` input: how many of the chosen are agents.
 pub fn picked_agents<Req, T>(f: Field<Req, T>) -> Val<i64> {
     Val::raw(Value::Form(format!("{}.agents", f.name)))
 }
 
+/// Of a `pick` input: the first word of the first chosen label.
 pub fn picked_first<Req, T>(f: Field<Req, T>) -> Val<String> {
     Val::raw(Value::Form(format!("{}.first", f.name)))
 }
@@ -498,16 +507,19 @@ impl AgentRunB {
         self
     }
 
+    /// A response field: the status's label in the log's head.
     pub fn status_label<Resp, T>(mut self, f: Field<Resp, T>) -> Self {
         self.0.status_label = Some(f.name.into());
         self
     }
 
+    /// A response field: the current step's label in the log's head.
     pub fn step_label<Resp, T>(mut self, f: Field<Resp, T>) -> Self {
         self.0.step_label = Some(f.name.into());
         self
     }
 
+    /// A response field: the run's time in the log's head.
     pub fn elapsed<Resp, T>(mut self, f: Field<Resp, T>) -> Self {
         self.0.elapsed = Some(f.name.into());
         self
@@ -519,6 +531,7 @@ impl AgentRunB {
         self
     }
 
+    /// The run is live while this holds (the log's note is shown otherwise).
     pub fn live_when(mut self, c: Cond) -> Self {
         self.0.live_when = Some(c.0);
         self
@@ -530,21 +543,25 @@ impl AgentRunB {
         self
     }
 
+    /// A field of a step: its time.
     pub fn step_time<S, T>(mut self, f: Field<S, T>) -> Self {
         self.0.step_time = Some(f.name.into());
         self
     }
 
+    /// A field of a step: its call, as a process row's.
     pub fn step_tool<S, T>(mut self, f: Field<S, T>) -> Self {
         self.0.step_tool = Some(f.name.into());
         self
     }
 
+    /// A field of a step: its evidence.
     pub fn step_evidence<S, T>(mut self, f: Field<S, T>) -> Self {
         self.0.step_evidence = Some(f.name.into());
         self
     }
 
+    /// A field of a step: its lines.
     pub fn step_lines<S, T>(mut self, f: Field<S, T>) -> Self {
         self.0.step_lines = Some(f.name.into());
         self
@@ -571,6 +588,7 @@ impl<R> PickRef<'_, R> {
         self.i.pick.get_or_insert_with(Default::default)
     }
 
+    /// A row field: the picture.
     pub fn avatar<T>(mut self, f: Field<R, T>) -> Self {
         self.pick().avatar = Some(f.name.into());
         self
@@ -582,6 +600,7 @@ impl<R> PickRef<'_, R> {
         self
     }
 
+    /// The agent tile: the glyph and the engine fields.
     pub fn tile<A, B>(mut self, icon: Field<R, A>, engine: Field<R, B>) -> Self {
         let p = self.pick();
         p.icon = Some(icon.name.into());
@@ -589,11 +608,13 @@ impl<R> PickRef<'_, R> {
         self
     }
 
+    /// A row field: a second, muted line about the row (a role, an email).
     pub fn detail<T>(mut self, f: Field<R, T>) -> Self {
         self.pick().detail = Some(f.name.into());
         self
     }
 
+    /// The rows are grouped by this field.
     pub fn section<T>(mut self, f: Field<R, T>) -> Self {
         self.pick().section = Some(f.name.into());
         self
@@ -613,11 +634,13 @@ impl<R> PickRef<'_, R> {
         self
     }
 
+    /// The text shown in the empty input.
     pub fn placeholder(self, t: impl Into<Txt>) -> Self {
         self.i.placeholder = Some(txt(t));
         self
     }
 
+    /// The form is not sent while nothing is chosen.
     pub fn required(self) -> Self {
         self.i.required = true;
         self
@@ -681,6 +704,7 @@ impl<Req> FormB<Req> {
 /// A head of a screen's column or of a side panel: `header(q.field(View::title)).tabs(&tab, [..]).close(&close)`.
 pub struct HeaderB(d::Header);
 
+/// A head with this title (catalog 3): `header(q.field(View::title)).tabs(&tab, [..]).close(&close)`.
 pub fn header(title: impl Into<Txt>) -> HeaderB {
     HeaderB(d::Header {
         title: txt(title),
@@ -706,6 +730,7 @@ pub fn header(title: impl Into<Txt>) -> HeaderB {
 /// A piece of a header's subtitle: `seg_text(..)`, `seg_dot_waiting()`, `seg_countdown(..).prefix("ends in ")`.
 pub struct Seg(d::Segment);
 
+/// A plain text.
 pub fn seg_text(t: impl Into<Txt>) -> Seg {
     Seg(d::Segment {
         text: Some(txt(t)),
@@ -770,6 +795,7 @@ impl Seg {
         self
     }
 
+    /// Shown only while the condition holds.
     pub fn visible(mut self, c: Cond) -> Self {
         self.0.visible = Some(c.0);
         self
@@ -779,6 +805,7 @@ impl Seg {
 /// A tab of a header: `header_tab("pinned", "Pinned").badge(q.field(View::pinned_count))`.
 pub struct HeaderTabB(d::HeaderTab);
 
+/// A tab of a header: its id (what the bound state or param holds) and its title.
 pub fn header_tab(id: &str, title: impl Into<Txt>) -> HeaderTabB {
     HeaderTabB(d::HeaderTab {
         id: id.into(),
@@ -803,6 +830,7 @@ impl HeaderTabB {
 }
 
 impl HeaderB {
+    /// An icon name before the title.
     pub fn title_icon<T>(mut self, v: Val<T>) -> Self {
         self.0.title_icon = Some(v.v);
         self
@@ -845,6 +873,7 @@ impl HeaderB {
         self
     }
 
+    /// One line of segments joined with ` · `; a segment with an empty value is left out.
     pub fn subtitle(mut self, segs: impl IntoIterator<Item = Seg>) -> Self {
         self.0.subtitle = segs.into_iter().map(|s| s.0).collect();
         self
@@ -889,6 +918,7 @@ impl HeaderB {
         self
     }
 
+    /// The faces pill is shown while the condition holds.
     pub fn faces_when(mut self, c: Cond) -> Self {
         if let Some(f) = &mut self.0.faces {
             f.visible = Some(c.0);
@@ -1000,6 +1030,7 @@ impl HeaderB {
         self
     }
 
+    /// Shown only when the condition holds (presentation, never access control).
     pub fn visible(self, c: Cond) -> N {
         N::from(self).visible(c)
     }
@@ -1019,6 +1050,7 @@ pub struct StreamB<Resp, R> {
     _p: PhantomData<fn() -> (Resp, R)>,
 }
 
+/// A live list of a query's rows (catalog 3): `stream(&msgs).key(Msg::id).post(|p| ..).days(Msg::time)`.
 pub fn stream<Resp, R>(q: &Q<Resp, R>) -> StreamB<Resp, R> {
     StreamB {
         s: d::Stream {
@@ -1116,6 +1148,7 @@ impl<Resp, R> StreamB<Resp, R> {
         self
     }
 
+    /// The label of the button that loads older pages.
     pub fn older_label(mut self, label: impl Into<Txt>) -> Self {
         self.s.older_label = Some(txt(label));
         self
@@ -1139,6 +1172,7 @@ impl<Resp, R> StreamB<Resp, R> {
         self
     }
 
+    /// The line shown when there are no rows, no head and no tail rows.
     pub fn empty(mut self, t: impl Into<Txt>) -> Self {
         self.s.empty = Some(txt(t));
         self
@@ -1159,6 +1193,7 @@ impl<Resp, R> StreamB<Resp, R> {
         self
     }
 
+    /// The `on_seen` action runs only while this holds (read in the newest row).
     pub fn on_seen_when(mut self, c: Cond) -> Self {
         if let Some(o) = &mut self.s.on_seen {
             o.when = Some(c.0);
@@ -1186,6 +1221,7 @@ impl<Resp, R> StreamB<Resp, R> {
         self
     }
 
+    /// Shown only when the condition holds (presentation, never access control).
     pub fn visible(self, c: Cond) -> N {
         N::from(self).visible(c)
     }
@@ -1227,11 +1263,13 @@ impl<R> PostB<R> {
         }
     }
 
+    /// A row field: the author's name, a button that opens the identity card (required).
     pub fn author<T>(mut self, f: impl RowPath<R, T = T>) -> Self {
         self.p.author = f.row_path();
         self
     }
 
+    /// A row field: the item's time after the name (required); a moment `{at:ms}` is drawn in the viewer's time zone.
     pub fn time<T>(mut self, f: impl RowPath<R, T = T>) -> Self {
         self.p.time = f.row_path();
         self
@@ -1257,6 +1295,7 @@ impl<R> PostB<R> {
         self
     }
 
+    /// The agent tile is drawn while this holds.
     pub fn tile_when(mut self, c: Cond) -> Self {
         if let Some(t) = self.p.avatar.as_mut().and_then(|a| a.tile.as_mut()) {
             t.when = Some(c.0);
@@ -1273,6 +1312,7 @@ impl<R> PostB<R> {
         self
     }
 
+    /// A quiet line after the name (`via Commerce`).
     pub fn source<T>(mut self, f: impl RowPath<R, T = T>) -> Self {
         self.p.source = Some(f.row_path());
         self
@@ -1337,6 +1377,7 @@ impl<R> PostB<R> {
         self
     }
 
+    /// A bool field: `(edited)` after the text.
     pub fn edited(mut self, f: impl RowPath<R, T = bool>) -> Self {
         self.p.edited = Some(f.row_path());
         self
@@ -1423,6 +1464,7 @@ impl<R> PostB<R> {
         self
     }
 
+    /// How long the correction stays inline (ms, at most 120000; 30000 when not set).
     pub fn correction_window_ms(mut self, ms: u32) -> Self {
         if let Some(c) = &mut self.p.correction {
             c.window_ms = ms;
@@ -1639,6 +1681,7 @@ pub fn entry(a: &ActionRef, label: impl Into<Txt>) -> EntryB {
 }
 
 impl EntryB {
+    /// An icon before the label, by its name.
     pub fn icon(mut self, icon: &str) -> Self {
         self.0.icon = Some(icon.into());
         self
@@ -1656,11 +1699,13 @@ impl EntryB {
         self
     }
 
+    /// A destructive entry (delete).
     pub fn danger(mut self) -> Self {
         self.0.danger = true;
         self
     }
 
+    /// Shown only while the condition holds.
     pub fn visible(mut self, c: Cond) -> Self {
         self.0.visible = Some(c.0);
         self
@@ -1686,9 +1731,11 @@ pub mod builtin {
     pub fn reply() -> EntryB {
         b("reply")
     }
+    /// Copy the item's text, mentions as `@Name`.
     pub fn copy_text() -> EntryB {
         b("copy_text")
     }
+    /// Copy the link to the item (the screen's link with `#<key>`).
     pub fn copy_link() -> EntryB {
         b("copy_link")
     }
@@ -1708,6 +1755,7 @@ pub mod builtin {
     pub fn more() -> EntryB {
         b("more")
     }
+    /// A line between the entries of a menu or a sheet.
     pub fn separator() -> EntryB {
         b("separator")
     }
@@ -1716,6 +1764,7 @@ pub mod builtin {
 /// An identity card: a name looked up in a query's rows.
 pub struct CardB<F>(d::PostCard, PhantomData<fn() -> F>);
 
+/// An identity card: a name (`name`) looked up, case-insensitively, in a query's rows.
 pub fn card_of<Resp, F, T>(q: &Q<Resp, F>, name: Field<F, T>) -> CardB<F> {
     CardB(
         d::PostCard {
@@ -1728,22 +1777,26 @@ pub fn card_of<Resp, F, T>(q: &Q<Resp, F>, name: Field<F, T>) -> CardB<F> {
 }
 
 impl<F> CardB<F> {
+    /// A row field: the picture's URL (else the name's initials).
     pub fn avatar<T>(mut self, f: Field<F, T>) -> Self {
         self.0.avatar = Some(f.name.into());
         self
     }
 
+    /// A bool field: the row is an agent.
     pub fn agent(mut self, f: Field<F, bool>) -> Self {
         self.0.agent = Some(f.name.into());
         self
     }
 
+    /// The agent tile: the row fields of the glyph and the engine.
     pub fn tile<A, B>(mut self, icon: Field<F, A>, engine: Field<F, B>) -> Self {
         self.0.icon = Some(icon.name.into());
         self.0.engine = Some(engine.name.into());
         self
     }
 
+    /// A row field: a second, muted line about the row (a role, an email).
     pub fn detail<T>(mut self, f: Field<F, T>) -> Self {
         self.0.detail = Some(f.name.into());
         self
@@ -1801,11 +1854,13 @@ impl<W> ProcessB<W> {
         self
     }
 
+    /// A field: the block's label (`Working`, `Completed`).
     pub fn label<T>(mut self, f: Field<W, T>) -> Self {
         self.p.label = Some(self.path(f));
         self
     }
 
+    /// A field: the muted text after the label (`1m 52s · 9 steps`); a note while it starts.
     pub fn meta<T>(mut self, f: Field<W, T>) -> Self {
         self.p.meta = Some(self.path(f));
         self
@@ -1823,6 +1878,7 @@ impl<W> ProcessB<W> {
         self
     }
 
+    /// The number of steps (`View N steps`).
     pub fn steps<T>(mut self, f: Field<W, T>) -> Self {
         self.p.steps = Some(self.path(f));
         self
@@ -1905,6 +1961,7 @@ pub fn strip<Resp, X, R, K, T>(
 /// A button of a strip's row: `strip_button("Stop", &stop).icon("square").stop_style()`.
 pub struct StripButtonB(d::StripButton);
 
+/// A button of a strip's item, running the action with the item.
 pub fn strip_button(label: impl Into<Txt>, a: &ActionRef) -> StripButtonB {
     StripButtonB(d::StripButton {
         label: txt(label),
@@ -1916,6 +1973,7 @@ pub fn strip_button(label: impl Into<Txt>, a: &ActionRef) -> StripButtonB {
 }
 
 impl StripButtonB {
+    /// An icon before the label, by its name.
     pub fn icon(mut self, icon: &str) -> Self {
         self.0.icon = Some(icon.into());
         self
@@ -1933,6 +1991,7 @@ impl StripButtonB {
         self
     }
 
+    /// Shown only while the condition holds (read in the item).
     pub fn visible(mut self, c: Cond) -> Self {
         self.0.visible = Some(c.0);
         self
@@ -1946,6 +2005,7 @@ impl<R> StripB<R> {
         self
     }
 
+    /// The item's agent tile: the item fields of the glyph and the engine.
     pub fn tile<A, B>(mut self, icon: Field<R, A>, engine: Field<R, B>) -> Self {
         self.s.tile = Some(d::PostTile {
             icon: icon.name.into(),
@@ -1979,11 +2039,13 @@ impl<R> StripB<R> {
         self
     }
 
+    /// The moment (ms) a waiting item counts down to.
     pub fn until<T>(mut self, f: Field<R, T>) -> Self {
         self.s.until = Some(f.name.into());
         self
     }
 
+    /// An item field: the line under the title.
     pub fn sub_line<T>(mut self, f: Field<R, T>) -> Self {
         self.s.sub = Some(f.name.into());
         self
@@ -2016,16 +2078,19 @@ impl<R> StripB<R> {
         self
     }
 
+    /// A button on every item (at most 4), run with the item.
     pub fn button(mut self, b: StripButtonB) -> Self {
         self.s.buttons.push(b.0);
         self
     }
 
+    /// The strip's accessible name.
     pub fn aria_label(mut self, t: impl Into<Txt>) -> Self {
         self.s.aria_label = Some(txt(t));
         self
     }
 
+    /// Shown only when the condition holds (presentation, never access control).
     pub fn visible(self, c: Cond) -> N {
         N::from(self).visible(c)
     }
@@ -2045,6 +2110,7 @@ pub use celobus_descriptor::ui::ComposerTool;
 /// `form::text()`, `form::reply()`, the recording and each option (`form::option("also")`).
 pub struct ComposerB(d::ComposerNode);
 
+/// A message box whose send runs `send` (catalog 3).
 pub fn composer(send: &ActionRef) -> ComposerB {
     ComposerB(d::ComposerNode {
         send: send.0.clone(),
@@ -2055,6 +2121,7 @@ pub fn composer(send: &ActionRef) -> ComposerB {
 /// The mention picker's directory: `mentions(&people, Face::name).tile(Face::icon, Face::engine)`.
 pub struct MentionsB<F>(d::Mentions, PhantomData<fn() -> F>);
 
+/// The mention picker's directory over a query's rows, `name` the name a mention inserts.
 pub fn mentions<Resp, F, T>(q: &Q<Resp, F>, name: Field<F, T>) -> MentionsB<F> {
     MentionsB(
         d::Mentions {
@@ -2067,22 +2134,26 @@ pub fn mentions<Resp, F, T>(q: &Q<Resp, F>, name: Field<F, T>) -> MentionsB<F> {
 }
 
 impl<F> MentionsB<F> {
+    /// A row field: the picture's URL (else the name's initials).
     pub fn avatar<T>(mut self, f: Field<F, T>) -> Self {
         self.0.avatar = Some(f.name.into());
         self
     }
 
+    /// A bool field: the row is an agent.
     pub fn agent(mut self, f: Field<F, bool>) -> Self {
         self.0.agent = Some(f.name.into());
         self
     }
 
+    /// The agent tile: the row fields of the glyph and the engine.
     pub fn tile<A, B>(mut self, icon: Field<F, A>, engine: Field<F, B>) -> Self {
         self.0.icon = Some(icon.name.into());
         self.0.engine = Some(engine.name.into());
         self
     }
 
+    /// A row field: a second, muted line about the row (a role, an email).
     pub fn detail<T>(mut self, f: Field<F, T>) -> Self {
         self.0.detail = Some(f.name.into());
         self
@@ -2105,6 +2176,8 @@ impl<F> MentionsB<F> {
 /// Agent::engine).state(&to)`; the chosen row's value is the send action's `form::to()`.
 pub struct RecipientsB<F>(d::Recipients, PhantomData<fn() -> F>);
 
+/// The recipients of a composer's «To» (catalog 4), each row's `value` (what the send action reads as `form::to()`) and
+/// `label`.
 pub fn recipients<Resp, F, V, L>(
     q: &Q<Resp, F>,
     value: Field<F, V>,
@@ -2129,6 +2202,7 @@ impl<F> RecipientsB<F> {
         self
     }
 
+    /// A row field: the picture's URL (else the label's initials).
     pub fn avatar<T>(mut self, f: Field<F, T>) -> Self {
         self.0.avatar = Some(f.name.into());
         self
@@ -2167,6 +2241,7 @@ impl ComposerB {
         self
     }
 
+    /// The text shown in the empty box (`Message` when not set).
     pub fn placeholder(mut self, t: impl Into<Txt>) -> Self {
         self.0.placeholder = Some(txt(t));
         self
@@ -2184,6 +2259,7 @@ impl ComposerB {
         self
     }
 
+    /// The tools of the box (none when not set).
     pub fn tools(mut self, tools: impl IntoIterator<Item = ComposerTool>) -> Self {
         self.0.tools = tools.into_iter().collect();
         self
@@ -2199,6 +2275,7 @@ impl ComposerB {
         self
     }
 
+    /// The mention picker's directory.
     pub fn mentions<F>(mut self, m: MentionsB<F>) -> Self {
         self.0.mentions = Some(m.0);
         self
@@ -2280,6 +2357,7 @@ impl ComposerB {
         self
     }
 
+    /// The Stop button's label (`Stop` when not set). Call it after `stop`.
     pub fn stop_label(mut self, t: impl Into<Txt>) -> Self {
         if let Some(s) = &mut self.0.stop {
             s.label = Some(txt(t));
@@ -2310,6 +2388,7 @@ impl ComposerB {
         self
     }
 
+    /// Shown only when the condition holds (presentation, never access control).
     pub fn visible(self, c: Cond) -> N {
         N::from(self).visible(c)
     }

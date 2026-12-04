@@ -22,6 +22,7 @@ public sealed class PluginUi
     private readonly List<object> _overlays = [];
     private readonly List<object> _search = [];
     private string? _landing;
+    private int? _priority;
     private readonly SortedDictionary<string, SortedDictionary<string, string>> _texts = new(StringComparer.Ordinal);
 
     /// <summary>A sidebar group; its entries' badge queries become document-level queries.</summary>
@@ -34,6 +35,7 @@ public sealed class PluginUi
         return this;
     }
 
+    /// <summary>A screen of the plugin (<c>Screen.Build(..)</c>).</summary>
     public PluginUi Screen(Screen screen)
     {
         _screens.Add(screen.Obj);
@@ -48,6 +50,15 @@ public sealed class PluginUi
         return this;
     }
 
+    /// <summary>Where the plugin stands in the sidebar: larger is higher (absent is 0, negative is allowed; -1000000 to
+    /// 1000000, <c>E_UI_PRIORITY</c>). Plugins of one priority keep their order by plugin id; all of this plugin's
+    /// groups move together, in the order they are declared. The workspace's Home stays first.</summary>
+    public PluginUi Priority(int priority)
+    {
+        _priority = priority;
+        return this;
+    }
+
     /// <summary>An overlay opened from anywhere (a command, a nav "add" row).</summary>
     public PluginUi Overlay(Overlay overlay)
     {
@@ -55,6 +66,7 @@ public sealed class PluginUi
         return this;
     }
 
+    /// <summary>A command of the palette (<c>Command.Navigate(..)</c>, <c>Command.Open(..)</c>).</summary>
     public PluginUi Command(Command command)
     {
         _commands.Add(command.Obj);
@@ -96,6 +108,7 @@ public sealed class PluginUi
         var root = new UiObj { ["catalog"] = Catalog };
         root.List("nav", true).AddRange(_nav);
         if (_landing is not null) root["landing"] = _landing;
+        if (_priority is int priority) root["priority"] = priority;
         root.List("home", true).AddRange(_home);
         root.List("commands", true).AddRange(_commands);
         root.List("queries", true).AddRange(_queries);
@@ -140,14 +153,17 @@ public sealed class Nav
         _entries = Obj.List("entries", true);
     }
 
+    /// <summary>A sidebar group with this title; a group of one entry is drawn as a single item.</summary>
     public static Nav Group(Txt title) => new(title);
 
+    /// <summary>The group's icon, by its name.</summary>
     public Nav Icon(string icon)
     {
         Obj["icon"] = icon;
         return this;
     }
 
+    /// <summary>One more entry of the group, in order.</summary>
     public Nav Entry(Entry entry)
     {
         _entries.Add(entry.Obj);
@@ -174,6 +190,7 @@ public sealed class Entry
         return e;
     }
 
+    /// <summary>The entry's icon, by its name.</summary>
     public Entry Icon(string icon)
     {
         Obj["icon"] = icon;
@@ -272,6 +289,7 @@ public sealed class Command
     public static Command Open<TParams>(string id, Txt title, OverlayKey<TParams> overlay, Action<Args<TParams>>? args = null)
         where TParams : class => new(id, title, Target.Of(null, overlay.Id, Args<TParams>.Build(args)));
 
+    /// <summary>The command's icon in the palette, by its name.</summary>
     public Command Icon(string icon)
     {
         Obj["icon"] = icon;
@@ -344,6 +362,9 @@ public sealed class WidgetBuilder
         _prefix = prefix;
     }
 
+    /// <summary>
+    /// A query of the widget, by a name unique in it: <c>w.Query("open", Query.Call(CountOpen.Ref))</c>.
+    /// </summary>
     public Q<TRes, TRow> Query<TReq, TRes, TRow>(string name, QueryDef<TReq, TRes, TRow> query)
     {
         var full = $"{_prefix}_{name}";

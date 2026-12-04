@@ -1256,6 +1256,7 @@ fn plugin() -> Plugin {
                 ),
             )
             .landing(ORDERS_SCREEN)
+            .priority(10)
             .command(Command::navigate("find", "Find an order", ORDERS_SCREEN).icon("search"))
             .command(
                 Command::navigate_with("week", "Sales: last 7 days", REPORT_SCREEN, |a| {

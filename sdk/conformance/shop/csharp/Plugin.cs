@@ -75,6 +75,7 @@ public static class ShopPlugin
                     .Badge(Query.Call(CountOpen.Ref).Follow(Topics.Orders), r => r.Count)
                     .Alert()))
             .Landing(Screens.Orders)
+            .Priority(10)
             .Command(Command.Navigate("find", "Find an order", Screens.Orders).Icon("search"))
             .Command(Command.Navigate("week", "Sales: last 7 days", Screens.Report, a => a.Arg(p => p.Range, "7")).Icon("bar-chart"))
             .Screen(OrdersScreen())

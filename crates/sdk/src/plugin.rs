@@ -95,7 +95,7 @@ pub struct Plugin {
     pub(crate) jobs: Vec<crate::jobs::JobDecl>,
     /// how many runs the process starts at once
     pub(crate) job_slots: u32,
-    /// the Data Lake: the layers, the tables (their row message, the message's name), who reads them, and other
+    /// the Data Lakehouse: the layers, the tables (their row message, the message's name), who reads them, and other
     /// plugins' tables read
     layers: Vec<crate::lake::Layer>,
     lake_tables: Vec<(Register, &'static str, LakeDecl)>,
@@ -300,7 +300,7 @@ impl Plugin {
         self
     }
 
-    /// A layer of the Data Lake its tables belong to (`Layer::new("raw").title("As it arrived")`).
+    /// A layer of the Data Lakehouse its tables belong to (`Layer::new("raw").title("As it arrived")`).
     pub fn layer(mut self, layer: crate::lake::Layer) -> Self {
         self.layers.push(layer);
         self

@@ -1,4 +1,4 @@
-// The workspace's Data Lake: tables of rows kept for analysis and for BI tools, grouped in layers the plugin names
+// The workspace's Data Lakehouse: tables of rows kept for analysis and for BI tools, grouped in layers the plugin names
 // (`raw`, `core`, `mart`: the platform names none). A plugin declares its layers and its lake tables, writes them from
 // its code (usually a job: `replace`, `append`, `merge`) and reads them with the query builder of its entities.
 //
@@ -216,7 +216,7 @@ export interface LakeLink {
 }
 
 /**
- * The workspace's Data Lake (`ctx.lake()`): the writes of the plugin's lake tables and their queries. `InRun`: a job's
+ * The workspace's Data Lakehouse (`ctx.lake()`): the writes of the plugin's lake tables and their queries. `InRun`: a job's
  * run, where an append has a default key.
  */
 export class Lake<InRun extends boolean = boolean> {

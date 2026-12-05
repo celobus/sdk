@@ -1,4 +1,4 @@
-//! An entity's history in the workspace's Data Lake (`history` on an entity and on its fields): every change of the
+//! An entity's history in the workspace's Data Lakehouse (`history` on an entity and on its fields): every change of the
 //! kept columns of a row, each its own row with its time and its author, written by the platform into a table of the
 //! lake in a layer the plugin declares, where models and reads take it.
 //!

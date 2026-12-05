@@ -322,7 +322,7 @@ public sealed class Ctx
     public Analytics Analytics() => new(this);
 
     /// <summary>
-    /// The workspace's Data Lake (Lake.cs): <c>ctx.Lake().Table&lt;T&gt;()</c> writes one of the plugin's lake tables
+    /// The workspace's Data Lakehouse (Lake.cs): <c>ctx.Lake().Table&lt;T&gt;()</c> writes one of the plugin's lake tables
     /// (<c>ReplaceAsync(filter, rows)</c>, <c>AppendAsync(rows, key)</c>, <c>MergeAsync(rows)</c>),
     /// <c>ctx.Lake().Query&lt;T&gt;()</c> reads lake tables with LINQ. Outside a job's run an append names its write key;
     /// in a run it has a default.

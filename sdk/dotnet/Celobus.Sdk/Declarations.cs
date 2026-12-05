@@ -85,7 +85,7 @@ public enum EntityStorage
     /// <summary>The workspace's database (and the analytic copy, as every entity).</summary>
     Default,
 
-    /// <summary>The analytic copy only, filled by the entity's load from the Data Lake.</summary>
+    /// <summary>The analytic copy only, filled by the entity's load from the Data Lakehouse.</summary>
     Olap,
 }
 
@@ -104,7 +104,7 @@ public sealed class ViewAttribute : Attribute
 }
 
 /// <summary>
-/// An entity's history in the workspace's Data Lake (History.cs). On the entity, <c>[History("audit")]</c>: it keeps its
+/// An entity's history in the workspace's Data Lakehouse (History.cs). On the entity, <c>[History("audit")]</c>: it keeps its
 /// history in that layer of the lake (one the plugin declares with <c>.Layer(..)</c>): every change of its kept columns,
 /// each its own row with when it was made and by whom. On a column, <c>[History]</c>: the history keeps that column's
 /// changes. With <see cref="All"/> every column is kept, but the encrypted ones, the lists and messages and, unless

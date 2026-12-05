@@ -2,7 +2,7 @@
 # SDK conformance: the plugins `hello`, `shop` (a UI; agents with callers, modes, scopes and call scopes, and one with
 # no scopes; a scheduled job that starts its agent for a member; a public endpoint and a public raw endpoint with GET and POST), `notify` (notifications;
 # api connections: each OAuth grant with scopes and an audience, a base URL, one without OAuth, their roles),
-# `jobsdemo` (background jobs with and without roles, analytic views and the Data Lake, a dependency's api connection
+# `jobsdemo` (background jobs with and without roles, analytic views and the Data Lakehouse, a dependency's api connection
 # in uses_connections, in sdk/conformance/jobs), `prefs` (settings, in sdk/conformance/settings; with
 # `--form` it lays its settings form out by hand, with catalog texts (a UI of texts only), and checks each change,
 # and must equal descriptor-form.json there) and

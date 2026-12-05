@@ -38,7 +38,7 @@
 // .columns({ day: order.f.paidAt.day(), amount: orderLine.f.amount }) })`, listed in `plugin({ views: { sales } })`,
 // read with `ctx.query(sales)` or `ctx.analytics().query(sales)`.
 //
-// The Data Lake: `export const stock = lakeTable({ layer: core, columns: { day: t.date(), sku: t.text() },
+// The Data Lakehouse: `export const stock = lakeTable({ layer: core, columns: { day: t.date(), sku: t.text() },
 // partition: ['day'], key: ['day', 'sku'], read: [analyst] })`, listed in `plugin({ layers: { core }, lakeTables:
 // { stock } })`, written with `ctx.lake().table(stock).replace(..)`, `.append(rows, { key })` or `.merge(rows)`, read
 // with `ctx.lake().query(stock)`; a table computed by the platform declares its `model: (m) => m.from(stockFile)

@@ -1,4 +1,4 @@
-//! jobsdemo's part of the Data Lake, the same in the three SDKs: two layers, a table of tasks as an outside tracker
+//! jobsdemo's part of the Data Lakehouse, the same in the three SDKs: two layers, a table of tasks as an outside tracker
 //! sends them (partitioned by the day of the load; its message is named apart from the table), a table of the tasks
 //! of a day by stage (partitioned and keyed, read by members and by the plugin's system context, exported), and
 //! another plugin's exported table it reads. `LoadTasks` writes them in each mode, `TaskDays` reads one back grouped,

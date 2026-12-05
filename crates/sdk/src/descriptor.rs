@@ -103,7 +103,7 @@ pub struct Descriptor {
     /// The analytic views; written only when declared.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub views: Vec<celobus_descriptor::view::View>,
-    /// The layers of the Data Lake; written only when declared.
+    /// The layers of the Data Lakehouse; written only when declared.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<celobus_descriptor::lake::Layer>,
     /// The lake tables; written only when declared.
@@ -292,7 +292,7 @@ pub struct EntityDecl {
     /// The access rules; written only when declared (none: no one but a system context).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub access: Option<Value>,
-    /// The history in the Data Lake; written only when declared.
+    /// The history in the Data Lakehouse; written only when declared.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub history: Option<celobus_descriptor::history::EntityHistory>,
     /// `olap`: its rows are kept in the analytic copy only; written only when declared.

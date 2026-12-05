@@ -500,7 +500,7 @@ export interface PluginOptions {
    */
   views?: Record<string, ViewDef<any>>;
   /**
-   * The layers of the plugin's part of the Data Lake by key (`layers: { raw, core }`, each `layer({..})`); a camelCase
+   * The layers of the plugin's part of the Data Lakehouse by key (`layers: { raw, core }`, each `layer({..})`); a camelCase
    * key is the snake_case name.
    */
   layers?: Record<string, LayerDef>;

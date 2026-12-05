@@ -1,4 +1,4 @@
-//! Models of the Data Lake (`lake_models` of the descriptor): how the platform computes one of the plugin's lake
+//! Models of the Data Lakehouse (`lake_models` of the descriptor): how the platform computes one of the plugin's lake
 //! tables, when the plugin asks (`ctx.lake().refresh::<T>()`). A model is a view's query tree ([`crate::view`]) whose
 //! row is its lake table's: `sources` (the root, then joins), an optional `filter`, `group_by` and `having`, and
 //! `columns`, one per field of the table's row message, of the field's type.

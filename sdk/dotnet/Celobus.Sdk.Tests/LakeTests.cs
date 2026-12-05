@@ -17,7 +17,7 @@ public sealed record Stock(DateOnly Day, string Sku, decimal OnHand, long? Reser
 public sealed record Delivery(DateOnly Day, string Sku);
 
 /// <summary>
-/// The Data Lake: what a plugin declares of its layers and lake tables, what a write sends (chunks, keys, filters) and
+/// The Data Lakehouse: what a plugin declares of its layers and lake tables, what a write sends (chunks, keys, filters) and
 /// what it refuses before sending, and what a lake query sends, against a fake platform (the same cases as the Rust
 /// SDK's).
 /// </summary>

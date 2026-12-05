@@ -49,7 +49,7 @@ internal sealed class PluginDefinition(string id, string version)
     /// <summary>The analytic views: each its row type and its query (<c>.View(..)</c>).</summary>
     public List<(Type Row, System.Linq.Expressions.Expression Query)> Views { get; } = [];
 
-    /// <summary>The Data Lake: the layers, the tables' rows, who reads them, other plugins' tables read (Lake.cs).</summary>
+    /// <summary>The Data Lakehouse: the layers, the tables' rows, who reads them, other plugins' tables read (Lake.cs).</summary>
     public List<Layer> Layers { get; } = [];
     public List<Type> LakeTables { get; } = [];
     public List<(Type Table, Role[] Roles)> LakeReads { get; } = [];
@@ -321,7 +321,7 @@ public sealed class Plugin
         return this;
     }
 
-    /// <summary>A layer of the Data Lake its tables belong to: <c>.Layer(new("raw") { Title = "As it arrived" })</c>.</summary>
+    /// <summary>A layer of the Data Lakehouse its tables belong to: <c>.Layer(new("raw") { Title = "As it arrived" })</c>.</summary>
     public Plugin Layer(Layer layer)
     {
         _def.Layers.Add(layer);

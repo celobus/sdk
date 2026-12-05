@@ -561,7 +561,7 @@ internal static partial class Descriptor
     /// (<c>E_VIEW_*</c>, <c>celobus plugin check</c>).
     /// </summary>
     /// <summary>
-    /// The Data Lake's part of the descriptor: <c>layers</c>, <c>lake_tables</c> (each optional member only when set)
+    /// The Data Lakehouse's part of the descriptor: <c>layers</c>, <c>lake_tables</c> (each optional member only when set)
     /// and each dependency's <c>lake</c> (the tables of it read, on its entry, made after the declared ones when none).
     /// </summary>
     private static (JsonArray Layers, JsonArray Tables) Lake(PluginDefinition p, HashSet<string> roleNames,

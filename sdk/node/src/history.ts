@@ -1,4 +1,4 @@
-// An entity's history in the workspace's Data Lake: every change of the columns the entity keeps, each its own row with
+// An entity's history in the workspace's Data Lakehouse: every change of the columns the entity keeps, each its own row with
 // when it was made and by whom, kept by the platform without a time limit in a layer the plugin declares.
 //
 //   export const audit = layer({ title: 'History of records' });

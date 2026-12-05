@@ -1,4 +1,4 @@
-// The workspace's Data Lake: tables of rows kept for analysis and for BI tools, grouped in layers the plugin names
+// The workspace's Data Lakehouse: tables of rows kept for analysis and for BI tools, grouped in layers the plugin names
 // (`raw`, `core`, `mart`: the platform names none). A plugin declares its layers and its lake tables, writes them from
 // its code (usually a job: ReplaceAsync, AppendAsync, MergeAsync) and reads them with LINQ, as its entities.
 //
@@ -131,7 +131,7 @@ public sealed record Written(long Rows, bool Skipped);
 public sealed record Refreshed(long Rows, DateTimeOffset? AsOf, long StalePartitions);
 
 /// <summary>
-/// The workspace's Data Lake (<c>ctx.Lake()</c>): the writes of the plugin's lake tables, and LINQ over lake tables.
+/// The workspace's Data Lakehouse (<c>ctx.Lake()</c>): the writes of the plugin's lake tables, and LINQ over lake tables.
 /// </summary>
 public sealed class Lake
 {

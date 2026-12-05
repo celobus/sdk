@@ -1019,7 +1019,7 @@ export interface EntityOptions<C extends Shape> {
    */
   load?: (l: import("./query.js").LoadStart<C>) => import("./query.js").LoadDecl<C>;
   /**
-   * The entity keeps its history in the workspace's Data Lake (`ctx.lake().history(e)`): every change of the columns
+   * The entity keeps its history in the workspace's Data Lakehouse (`ctx.lake().history(e)`): every change of the columns
    * marked `.history()` (or, with `all`, of every column), each its own row with when it was made and by whom.
    */
   history?: HistoryOptions;

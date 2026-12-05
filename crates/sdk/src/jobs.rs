@@ -363,13 +363,17 @@ impl Jobs {
     }
 
     /// Starts a run of the job whose payload this is, as the caller of the request or run in progress (a job
-    /// declared `.as_system()` runs as the system); `.delay(..)`, `.at(..)` and `.singleton(..)` before `.await`.
+    /// declared `.as_system()` runs as the system, and so does every run enqueued from `ctx.as_system(..)`, the
+    /// plugin's own system context, as from code with no caller); `.delay(..)`, `.at(..)` and `.singleton(..)`
+    /// before `.await`.
     /// In a declared transaction (`tx.jobs()`) the run is written in it and exists only if it commits; a singleton
     /// enqueue there may wait for a concurrent transaction enqueuing the same key. Errors: `invalid` (no job takes
     /// this payload, `at` more than a year ahead), `payload_too_large` (over 64 KiB: put larger input in an entity
     /// and pass its id), `queue_full` (429: 10,000 pending runs of the plugin), `missing_role` (403: the caller holds
     /// none of the job's roles, `Job::roles`; a job without roles is enqueued by the system only: a schedule, a run
-    /// as the system, code with no caller), `cancelled` (503: the request or run making the call has ended).
+    /// as the system, code with no caller, `ctx.as_system(..)`), `forbidden` (403: a call of an agent's delegated
+    /// run, in any context; a call without a token outside `ctx.as_system(..)`), `cancelled` (503: the request or run
+    /// making the call has ended).
     pub fn enqueue<P: Message>(&self, payload: P) -> Enqueue {
         Enqueue {
             ctx: self.ctx.clone(),

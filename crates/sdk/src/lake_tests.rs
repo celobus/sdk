@@ -1,4 +1,4 @@
-//! The Data Lake in the SDK: what a plugin declares of its layers and lake tables, and what a write and a query send,
+//! The Data Lakehouse in the SDK: what a plugin declares of its layers and lake tables, and what a write and a query send,
 //! against a fake platform.
 
 use std::sync::{Arc, Mutex};

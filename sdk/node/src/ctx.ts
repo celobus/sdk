@@ -961,13 +961,15 @@ export interface EnqueueOptions {
 export interface Jobs {
   /**
    * Starts a run of `job` (one of `plugin({ jobs })`) with `payload`, as the caller of the request or run in progress (a
-   * job declared `as: 'system'` runs as the system). In a declared transaction (`tx.jobs`) the run is written in it and
+   * job declared `as: 'system'` runs as the system, and so does every run enqueued from `ctx.asSystem(..)`, the plugin's
+   * own system context, as from code with no caller). In a declared transaction (`tx.jobs`) the run is written in it and
    * exists only if it commits; a singleton enqueue there may wait for a concurrent transaction enqueuing the same key.
    * Errors: 400 `invalid` (the job is not the plugin's, the payload does not fit its message, `at` more than a year
    * ahead), 413 `payload_too_large` (over 64 KiB as JSON: put larger input in an entity and pass its id), 429
    * `queue_full` (10,000 pending runs of the plugin), 403 `missing_role` (the caller holds none of the job's `roles`; a
-   * job without `roles` is enqueued by the system only: a schedule, a run as the system, code with no caller), 403
-   * `forbidden` (a call of an agent's delegated run: a job runs as one member, not through the agent), 503
+   * job without `roles` is enqueued by the system only: a schedule, a run as the system, code with no caller,
+   * `ctx.asSystem(..)`), 403 `forbidden` (a call of an agent's delegated run, in any context: a job runs as one member,
+   * not through the agent; a call without a token outside `ctx.asSystem(..)`), 503
    * `cancelled` (the request or run making the call has ended).
    */
   enqueue<P extends JobPayloadType>(job: JobDef<P>, payload: JobPayload<P>, options?: EnqueueOptions): Promise<Enqueued>;
@@ -1445,7 +1447,7 @@ export class Ctx {
   }
 
   /**
-   * The workspace's Data Lake (`lake.ts`): `ctx.lake().table(t)` writes one of the plugin's lake tables
+   * The workspace's Data Lakehouse (`lake.ts`): `ctx.lake().table(t)` writes one of the plugin's lake tables
    * (`replace(filter, rows)`, `append(rows, { key })`, `merge(rows)`), `ctx.lake().query(t)` reads lake tables with the
    * builder of `ctx.query()`. Outside a job's run an append names its write key; in a run (`JobCtx`) it has a default.
    */

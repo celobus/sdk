@@ -255,14 +255,16 @@ public sealed class Jobs
 
     /// <summary>
     /// Starts a run of the job whose payload this is, as the caller of the request or run in progress (a job declared
-    /// <c>AsSystem()</c> runs as the system); <c>.Delay(..)</c>, <c>.At(..)</c> and <c>.Singleton(..)</c> before
+    /// <c>AsSystem()</c> runs as the system, and so does every run enqueued from <c>ctx.AsSystem(..)</c>, the plugin's
+    /// own system context, as from code with no caller); <c>.Delay(..)</c>, <c>.At(..)</c> and <c>.Singleton(..)</c> before
     /// <c>await</c>. In a declared transaction (<c>tx.Jobs</c>) the run is written in it and exists only if it commits;
     /// a singleton enqueue there may wait for a concurrent transaction enqueuing the same key. Errors: 400
     /// <c>invalid</c> (no job takes this payload, <c>At</c> more than a year ahead), 413 <c>payload_too_large</c> (over
     /// 64 KiB: put larger input in an entity and pass its id), 429 <c>queue_full</c> (10,000 pending runs of the plugin),
     /// 403 <c>missing_role</c> (the caller holds none of the job's roles, <c>JobOptions.Roles</c>; a job without roles is
-    /// enqueued by the system only: a schedule, a run as the system, code with no caller), 503 <c>cancelled</c> (the
-    /// request or run making the call has ended).
+    /// enqueued by the system only: a schedule, a run as the system, code with no caller, <c>ctx.AsSystem(..)</c>), 403
+    /// <c>forbidden</c> (a call of an agent's delegated run, in any context; a call without a token outside
+    /// <c>ctx.AsSystem(..)</c>), 503 <c>cancelled</c> (the request or run making the call has ended).
     /// </summary>
     public Enqueue Enqueue<T>(T payload) where T : class => new(_ctx, payload ?? throw new ArgumentNullException(nameof(payload)));
 

@@ -127,7 +127,7 @@ pub fn derive_view(input: TokenStream) -> TokenStream {
     out.unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
-/// A lake table's row (a struct with named fields): a message of the plugin, a table of the workspace's Data Lake once
+/// A lake table's row (a struct with named fields): a message of the plugin, a table of the workspace's Data Lakehouse once
 /// the plugin declares it (`Plugin::lake_table`), written with `ctx.lake().table::<T>()` and read with
 /// `ctx.lake().query::<T>()`.
 ///

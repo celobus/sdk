@@ -380,7 +380,7 @@ endpoint({
   },
 });
 
-// --- the Data Lake: an append outside a job's run names its key; a run's has a default ---------------------------
+// --- the Data Lakehouse: an append outside a job's run names its key; a run's has a default ---------------------------
 const lakeRaw = layer({ title: 'As it arrived' });
 const loads = lakeTable({ layer: lakeRaw, columns: { day: t.date(), sku: t.text(), qty: t.bigint().optional() }, partition: ['day'] });
 const theirs = lakeTable({ plugin: 'erp', name: 'deliveries', columns: { day: t.date() } });

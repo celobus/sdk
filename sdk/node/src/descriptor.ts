@@ -167,7 +167,7 @@ export interface Descriptor {
     indexes?: { columns: { name: string; desc?: true }[]; unique?: true }[];
     /** The access rules; written only when declared. */
     access?: Record<string, unknown>;
-    /** The history in the Data Lake; written only when declared, each optional member only when set. */
+    /** The history in the Data Lakehouse; written only when declared, each optional member only when set. */
     history?: DescribedHistory;
     /** `olap`: its rows are kept in the analytic copy only; written only when declared. */
     storage?: "olap";
@@ -225,7 +225,7 @@ export interface Descriptor {
   }[];
   /** The analytic views; written only when declared. */
   views?: DescribedView[];
-  /** The layers of the Data Lake; written only when declared, `title` only when set. */
+  /** The layers of the Data Lakehouse; written only when declared, `title` only when set. */
   layers?: { name: string; title?: string }[];
   /** The lake tables; written only when declared, each optional member only when set. */
   lake_tables?: DescribedLakeTable[];

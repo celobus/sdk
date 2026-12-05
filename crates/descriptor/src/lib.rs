@@ -55,6 +55,23 @@ pub const CAPABILITIES: &[&str] = &[
     "mcp:tools",
 ];
 
+/// The capabilities that reach past the access rules or the workspace's people: an install or upgrade review marks
+/// them for a second read, and an upgrade that adds one says so in its question.
+pub const SENSITIVE_CAPABILITIES: &[&str] =
+    &["authz:bypass", "identity:manage", "sql:write", "sql:unsafe"];
+
+/// What a capability lets a plugin do, in the platform's words (the plugin's own reason follows it in a review);
+/// empty for one it has no words for (its reason alone then).
+pub fn capability_title(name: &str) -> &'static str {
+    match name {
+        "authz:bypass" => "acts past the access rules of the entities it names",
+        "push:send" => "sends notifications",
+        "sql:write" => "writes the plugins' tables with SQL, past their access rules",
+        "sql:unsafe" => "reads the plugins' tables with SQL, past their access rules",
+        _ => "",
+    }
+}
+
 /// The engines an agent may run on; a run without one runs on the first.
 pub const AGENT_ENGINES: &[&str] = &["claude", "codex", "pi"];
 
@@ -168,7 +185,7 @@ pub struct Descriptor {
     /// when declared; not in the manifest: a view grants nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub views: Vec<view::View>,
-    /// The plugin's layers of the workspace's Data Lake ([`lake`]). Written only when declared; not in the manifest.
+    /// The plugin's layers of the workspace's Data Lakehouse ([`lake`]). Written only when declared; not in the manifest.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<lake::Layer>,
     /// The plugin's lake tables ([`lake`]). Written only when declared; not in the manifest.
@@ -178,7 +195,7 @@ pub struct Descriptor {
     /// when declared; not in the manifest.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lake_models: Vec<lake_model::LakeModel>,
-    /// How the platform fills the plugin's entities kept in the analytic copy only ([`load`]), from the Data Lake,
+    /// How the platform fills the plugin's entities kept in the analytic copy only ([`load`]), from the Data Lakehouse,
     /// when the plugin asks for a snapshot. Written only when declared; not in the manifest.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub loads: Vec<load::Load>,
@@ -668,12 +685,12 @@ pub struct Entity {
     /// Written only when declared.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<access::Access>,
-    /// The entity's history in the Data Lake ([`history`]): its layer, who reads it; its kept columns carry
+    /// The entity's history in the Data Lakehouse ([`history`]): its layer, who reads it; its kept columns carry
     /// `history`. Written only when declared.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history: Option<history::EntityHistory>,
     /// Where its rows are kept: empty, the workspace's database (and the analytic copy, as every entity); `olap`, the
-    /// analytic copy only, filled by the entity's load from the Data Lake when the plugin asks for a snapshot
+    /// analytic copy only, filled by the entity's load from the Data Lakehouse when the plugin asks for a snapshot
     /// ([`load`]). Written only when declared.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub storage: String,

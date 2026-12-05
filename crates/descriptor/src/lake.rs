@@ -1,4 +1,4 @@
-//! The plugin's part of the workspace's Data Lake: its layers and its lake tables (`layers`, `lake_tables`), and the
+//! The plugin's part of the workspace's Data Lakehouse: its layers and its lake tables (`layers`, `lake_tables`), and the
 //! lake tables of other plugins it reads (`dependencies[].lake`).
 //!
 //! A layer is a name and a title; two plugins may declare layers of the same name, and the platform declares none. A

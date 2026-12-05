@@ -1352,9 +1352,11 @@ message JobEnqueue {
   string singleton = 5;
   uint64 request_id = 6;         // as on every call
   uint64 tx = 7;                 // 0: not in a transaction
-  // the reason of a system context (`ctx.as_system`); empty: the caller's. A handler of a public endpoint called
-  // without a token enqueues only from a system context (here or in a transaction it began; 403 `forbidden`
-  // otherwise); for any other caller it changes nothing
+  // the reason of a system context (`ctx.as_system`); empty: the caller's. A system context (here or in a
+  // transaction begun in one) enqueues as the plugin itself, as code with no request (`request_id` 0) does: no role
+  // of the job to hold, and the run runs as the plugin's system principal. A handler of a public endpoint called
+  // without a token enqueues only from a system context (403 `forbidden` otherwise); a call of an agent's delegated
+  // run enqueues nothing, in any context (403 `forbidden`)
   string as_system = 8;
 }
 // existing: the key was taken by an earlier run, whose id and state are returned (its payload is kept, not replaced)

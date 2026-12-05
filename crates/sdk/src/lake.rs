@@ -1,4 +1,4 @@
-//! The workspace's Data Lake: tables of rows kept for analysis and for BI tools, grouped in layers the plugin names
+//! The workspace's Data Lakehouse: tables of rows kept for analysis and for BI tools, grouped in layers the plugin names
 //! (`raw`, `core`, `mart`: the platform names none). A plugin declares its layers and its lake tables, writes them
 //! from its code (usually a job: `replace`, `append`, `merge`) and reads them with the same query builder as its
 //! entities.
@@ -162,7 +162,7 @@ pub struct Lake {
 }
 
 impl Ctx {
-    /// The workspace's Data Lake: write the plugin's lake tables, query them (see [`crate::lake`]).
+    /// The workspace's Data Lakehouse: write the plugin's lake tables, query them (see [`crate::lake`]).
     pub fn lake(&self) -> Lake {
         Lake { ctx: self.clone() }
     }

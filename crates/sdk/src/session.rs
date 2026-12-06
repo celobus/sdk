@@ -26,7 +26,8 @@ use crate::jobs::{JobHandler, JobInfo};
 use crate::plugin::Plugin;
 use crate::runlog::{RUN, RunLog};
 
-const MAX_MESSAGE: usize = 64 << 20;
+/// A message of the session: a page of one row of the largest geometry (64 MiB of GeoJSON) fits.
+pub(crate) const MAX_MESSAGE: usize = 68 << 20;
 /// Requests handled at once; more wait in a queue of `MAX_QUEUED`, past it the answer is 503.
 const MAX_ADMITTED: usize = 64;
 const MAX_QUEUED: usize = 256;

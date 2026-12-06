@@ -95,6 +95,7 @@ internal static class DbValues
     /// <summary>A value as a filter parameter (the platform converts it to the column's type).</summary>
     public static DbValue Of(object? value)
     {
+        if (value is Geo.Geometry g) return new DbValue { GeometryGeojson = g.ToGeoJson() };
         var node = JsonSerializer.SerializeToNode(value, value?.GetType() ?? typeof(object), CelobusJson.Options);
         if (node is not JsonValue v) return new DbValue { StringValue = node?.ToJsonString() ?? "" };
         return v.GetValueKind() switch

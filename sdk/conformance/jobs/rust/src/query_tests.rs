@@ -60,3 +60,15 @@ fn the_conformance_lake_query_is_the_shared_tree() {
     let expected: Value = serde_json::from_str(include_str!("../../../query/lake.json")).unwrap();
     assert_eq!(got, expected);
 }
+
+#[test]
+fn the_conformance_geo_query_is_the_shared_tree() {
+    let ctx = Ctx::test("jobsdemo", "0.1.0");
+    let got = tree_json(crate::geo::geo_near(&ctx).tree());
+    if std::env::var_os("CONFORMANCE_PRINT").is_some() {
+        println!("{}", serde_json::to_string_pretty(&got).unwrap());
+    }
+    let expected: Value =
+        serde_json::from_str(include_str!("../../../query/geo_near.json")).unwrap();
+    assert_eq!(got, expected);
+}

@@ -21,6 +21,8 @@ namespace Celobus.Sdk;
 internal sealed class Runtime
 {
     private const string JsonType = "application/json";
+    /// <summary>The largest message of the session, either way: a 64 MiB geometry and its row's other values.</summary>
+    internal const int MaxMessage = 68 << 20;
     /// <summary>How long in-flight requests and runs may finish after SIGTERM.</summary>
     private static readonly TimeSpan DrainGrace = TimeSpan.FromSeconds(10);
 
@@ -109,8 +111,8 @@ internal sealed class Runtime
         var path = addr.StartsWith("unix://", StringComparison.Ordinal) ? addr[7..] : addr[5..];
         return GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions
         {
-            MaxReceiveMessageSize = 64 << 20,
-            MaxSendMessageSize = 64 << 20,
+            MaxReceiveMessageSize = MaxMessage,
+            MaxSendMessageSize = MaxMessage,
             HttpHandler = new SocketsHttpHandler
             {
                 ConnectCallback = async (_, ct) =>

@@ -224,6 +224,17 @@ fn refresh_json(r: &pb::LakeRefresh) -> Value {
 /// one version), any other query one row of values.
 fn query_rows(q: &pb::Query) -> Vec<bytes::Bytes> {
     let root = q.sources.first();
+    if root.is_some_and(|r| r.entity == "poi") {
+        // the nearest pharmacies: an id, a point, its distance in metres
+        return vec![
+            bytes::Bytes::from(
+                r#"["1001",{"type":"Point","coordinates":[44.7925,41.6941]},48.25]"#,
+            ),
+            bytes::Bytes::from(
+                r#"["1002",{"type":"Point","coordinates":[44.8012,41.6977]},812.5]"#,
+            ),
+        ];
+    }
     if !root.is_some_and(|r| r.history) || !q.select.is_empty() {
         return vec![bytes::Bytes::from(r#"["2026-11-01","s1","3","4.5"]"#)];
     }
@@ -477,6 +488,10 @@ async fn the_plugin_sends_the_conformance_lake_calls() {
     let lake_query: Value =
         serde_json::from_str(&std::fs::read_to_string(here.join("../../query/lake.json")).unwrap())
             .unwrap();
+    let geo_query: Value = serde_json::from_str(
+        &std::fs::read_to_string(here.join("../../query/geo_near.json")).unwrap(),
+    )
+    .unwrap();
 
     let dir = tempfile::tempdir().unwrap();
     let sock = dir.path().join("platform.sock");
@@ -540,9 +555,11 @@ async fn the_plugin_sends_the_conformance_lake_calls() {
         let mut expected = step["expect"].clone();
         if let Some(qs) = expected.get_mut("queries").and_then(Value::as_array_mut) {
             for q in qs {
-                // the query of `TaskDays` is the shared tree
+                // the queries of `TaskDays` and `NearPharmacies` are the shared trees
                 if q["query"] == "query/lake.json" {
                     q["query"] = lake_query.clone();
+                } else if q["query"] == "query/geo_near.json" {
+                    q["query"] = geo_query.clone();
                 }
             }
         }

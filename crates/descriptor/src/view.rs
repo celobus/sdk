@@ -42,7 +42,9 @@ pub fn size(v: &View) -> (usize, usize) {
         match e {
             Expr::And(l) | Expr::Or(l) => l.iter().for_each(|x| walk(x, sources, nodes)),
             Expr::Not(x) => walk(x, sources, nodes),
-            Expr::Compare(c) => *nodes += 1 + usize::from(c.right.is_some()),
+            Expr::Compare(c) => {
+                *nodes += term_nodes(&c.left) + c.right.as_ref().map_or(0, term_nodes);
+            }
             Expr::Exists(x) => {
                 *sources += 1;
                 *nodes += 1;
@@ -50,19 +52,49 @@ pub fn size(v: &View) -> (usize, usize) {
                     walk(f, sources, nodes);
                 }
             }
+            Expr::Spatial(x) => *nodes += spatial_nodes(x),
         }
     }
     let mut sources = v.sources.len();
-    let mut nodes = v.sources.len() + v.group_by.len() + v.columns.len();
+    let mut nodes = v.sources.len() + v.group_by.len();
+    for c in &v.columns {
+        nodes += term_nodes(&c.value);
+    }
+    for s in &v.sources {
+        nodes += s.spatial_on.as_ref().map_or(0, spatial_nodes);
+    }
     for e in [&v.filter, &v.having].into_iter().flatten() {
         walk(e, &mut sources, &mut nodes);
     }
     (sources, nodes)
 }
 
+/// The nodes of a term: itself and, for a spatial term, its subject and operand.
+fn term_nodes(t: &Term) -> usize {
+    match t {
+        Term::Geo(g) => 1 + term_nodes(&g.subject) + g.distance.as_ref().map_or(0, operand_nodes),
+        _ => 1,
+    }
+}
+
+fn operand_nodes(o: &GeoOperand) -> usize {
+    match o {
+        GeoOperand::Term(t) => term_nodes(t),
+        GeoOperand::Literal(_) => 1,
+    }
+}
+
+/// The nodes of a spatial condition: itself, its subject and its operand.
+fn spatial_nodes(s: &Spatial) -> usize {
+    1 + term_nodes(&s.subject) + s.operand().map_or(0, operand_nodes)
+}
+
 /// An analytic view of the plugin.
+///
+/// `analytic_only` is derived from its tree, never declared: a view with a spatial node (a spatial condition or join,
+/// a spatial term) lives in the analytic engine only; any value given in the JSON is replaced.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "ViewDecl")]
 pub struct View {
     /// snake_case (`sales`), unique among the plugin's entities and views.
     pub name: String,
@@ -80,6 +112,47 @@ pub struct View {
     pub having: Option<Expr>,
     /// The row's columns, in the order of the row message's fields.
     pub columns: Vec<ViewColumn>,
+    /// Derived: the view has a spatial node, so it is read in the analytic engine only ([`View::spatial`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub analytic_only: bool,
+}
+
+/// A view as its JSON declares it; `analytic_only` is derived when it is read.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ViewDecl {
+    name: String,
+    message: String,
+    #[serde(default)]
+    description: String,
+    sources: Vec<ViewSource>,
+    #[serde(default)]
+    filter: Option<Expr>,
+    #[serde(default)]
+    group_by: Vec<Column>,
+    #[serde(default)]
+    having: Option<Expr>,
+    columns: Vec<ViewColumn>,
+    #[serde(default, rename = "analytic_only")]
+    _analytic_only: bool,
+}
+
+impl From<ViewDecl> for View {
+    fn from(d: ViewDecl) -> Self {
+        let mut v = View {
+            name: d.name,
+            message: d.message,
+            description: d.description,
+            sources: d.sources,
+            filter: d.filter,
+            group_by: d.group_by,
+            having: d.having,
+            columns: d.columns,
+            analytic_only: false,
+        };
+        v.analytic_only = v.spatial();
+        v
+    }
 }
 
 /// A source of a view: an entity (`order`, `crm.customer`, `platform.user`) or another view of the plugin, under its
@@ -104,6 +177,10 @@ pub struct ViewSource {
     /// With `history`: one row per day each version was in force at the day's end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub each_day: bool,
+    /// A spatial join: this source joined (`inner` or `left`) to the rows of an earlier source for which the spatial
+    /// condition holds, a geometry of this source against one of an earlier source; `left` and `right` stay unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spatial_on: Option<Spatial>,
 }
 
 impl ViewSource {
@@ -155,13 +232,141 @@ pub struct ViewColumn {
     pub value: Term,
 }
 
-/// A term: a column, an aggregate, a day relative to the day the query runs.
+/// A term: a column, an aggregate, a day relative to the day the query runs, a spatial term.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Term {
     Column(Column),
     Aggregate(Aggregate),
     DaysAgo(i32),
+    Geo(Box<Geo>),
+}
+
+/// A spatial term (`QueryGeo`): exactly one function of a geometry-valued `subject` (a geometry column or another
+/// spatial term): `distance` to another geometry (metres), `area` (m²), `length` (metres), `centroid`, `bbox`,
+/// `simplify` (a tolerance in metres). `{"geo": {"subject": {"column": ...}, "area": {}}}`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Geo {
+    pub subject: Term,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance: Option<GeoOperand>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<GeoUnit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length: Option<GeoUnit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub centroid: Option<GeoUnit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bbox: Option<GeoUnit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub simplify: Option<f64>,
+}
+
+impl Geo {
+    /// The names of the functions it gives (one when it holds).
+    pub fn functions(&self) -> Vec<&'static str> {
+        [
+            ("distance", self.distance.is_some()),
+            ("area", self.area.is_some()),
+            ("length", self.length.is_some()),
+            ("centroid", self.centroid.is_some()),
+            ("bbox", self.bbox.is_some()),
+            ("simplify", self.simplify.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(n, set)| set.then_some(n))
+        .collect()
+    }
+
+    /// Whether its value is a geometry (`centroid`, `bbox`, `simplify`) rather than a number.
+    pub fn geometry_valued(&self) -> bool {
+        self.centroid.is_some() || self.bbox.is_some() || self.simplify.is_some()
+    }
+}
+
+/// A function that takes nothing but its subject: `{}`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct GeoUnit {}
+
+/// What a spatial node compares or measures against: a geometry term (`{"term": {"column": ...}}`) or a literal
+/// (`{"literal": {"geojson": {...}}}`, `{"literal": {"wkb": "<base64>"}}`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum GeoOperand {
+    Term(Term),
+    Literal(GeoLiteral),
+}
+
+/// A geometry written in the tree: a GeoJSON geometry (an object, or its text), or its WKB in base64.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum GeoLiteral {
+    Geojson(Value),
+    Wkb(String),
+}
+
+/// A spatial condition (`QuerySpatial`): `subject` (a geometry column or a geometry-valued spatial term) tested by
+/// exactly one of `intersects`, `contains`, `within` (another geometry), `dwithin` (another geometry and metres),
+/// `in_box` (a box of longitudes and latitudes). `{"spatial": {"subject": {...}, "within": {"term": {...}}}}`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Spatial {
+    pub subject: Term,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intersects: Option<GeoOperand>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contains: Option<GeoOperand>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<GeoOperand>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dwithin: Option<GeoDistance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_box: Option<GeoBox>,
+}
+
+impl Spatial {
+    /// The names of the tests it gives (one when it holds).
+    pub fn tests(&self) -> Vec<&'static str> {
+        [
+            ("intersects", self.intersects.is_some()),
+            ("contains", self.contains.is_some()),
+            ("within", self.within.is_some()),
+            ("dwithin", self.dwithin.is_some()),
+            ("in_box", self.in_box.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(n, set)| set.then_some(n))
+        .collect()
+    }
+
+    /// The other geometry it tests against (none for `in_box`).
+    pub fn operand(&self) -> Option<&GeoOperand> {
+        self.intersects
+            .as_ref()
+            .or(self.contains.as_ref())
+            .or(self.within.as_ref())
+            .or(self.dwithin.as_ref().map(|d| &d.other))
+    }
+}
+
+/// Another geometry and a distance in metres (> 0, at most [`crate::geo::MAX_METRES`]).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GeoDistance {
+    pub other: GeoOperand,
+    pub metres: f64,
+}
+
+/// A box of longitudes and latitudes (within ±180 and ±90, `south` ≤ `north`; `west` > `east` crosses ±180).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GeoBox {
+    pub west: f64,
+    pub south: f64,
+    pub east: f64,
+    pub north: f64,
 }
 
 /// `count` (no column), `count_distinct`, `sum`, `avg`, `min`, `max`.
@@ -187,6 +392,7 @@ pub enum Expr {
     Not(Box<Expr>),
     Compare(Compare),
     Exists(Exists),
+    Spatial(Spatial),
 }
 
 /// `left op values` or `left op right` (`op`: `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `in`, `is_null`, `is_not_null`,
@@ -240,7 +446,7 @@ impl View {
             match e {
                 Expr::And(l) | Expr::Or(l) => l.iter().for_each(|x| walk(x, views, out)),
                 Expr::Not(x) => walk(x, views, out),
-                Expr::Compare(_) => {}
+                Expr::Compare(_) | Expr::Spatial(_) => {}
                 Expr::Exists(x) => {
                     if views.contains(x.entity.as_str()) {
                         out.push(&x.entity);
@@ -255,6 +461,26 @@ impl View {
             walk(e, views, &mut out);
         }
         out
+    }
+
+    /// Whether its tree has a spatial node (a spatial condition or join, a spatial term anywhere): such a view lives
+    /// in the analytic engine only (`analytic_only`).
+    pub fn spatial(&self) -> bool {
+        fn term(t: &Term) -> bool {
+            matches!(t, Term::Geo(_))
+        }
+        fn expr(e: &Expr) -> bool {
+            match e {
+                Expr::And(l) | Expr::Or(l) => l.iter().any(expr),
+                Expr::Not(x) => expr(x),
+                Expr::Compare(c) => term(&c.left) || c.right.as_ref().is_some_and(term),
+                Expr::Exists(x) => x.filter.as_deref().is_some_and(expr),
+                Expr::Spatial(_) => true,
+            }
+        }
+        self.sources.iter().any(|s| s.spatial_on.is_some())
+            || [&self.filter, &self.having].into_iter().flatten().any(expr)
+            || self.columns.iter().any(|c| term(&c.value))
     }
 
     /// Whether its rows are groups (a `group_by`, a `having` or an aggregate column).
@@ -331,12 +557,18 @@ impl Ty {
         }
     }
 
-    /// Compared, grouped, ordered, joined: not a list, json, a message or encrypted.
+    /// Compared, grouped, ordered, joined: not a list, json, a message, a geometry or encrypted.
     fn plain(&self) -> bool {
         !self.repeated
             && !self.encrypted
             && self.base != "json"
+            && self.base != "geometry"
             && !self.base.starts_with("message:")
+    }
+
+    /// One geometry (what a spatial node takes).
+    fn geometry(&self) -> bool {
+        !self.repeated && self.base == "geometry"
     }
 
     fn is_ref(&self) -> bool {
@@ -635,6 +867,7 @@ impl Check<'_> {
                 None
             }
             Term::DaysAgo(_) => Some(Ty::of("date")),
+            Term::Geo(g) => self.geo(scope, g, path, aggregates, 0),
             Term::Aggregate(_) if !aggregates => {
                 self.err(
                     "E_VIEW_TERM",
@@ -668,7 +901,10 @@ impl Check<'_> {
                     self.err(
                         "E_VIEW_TERM",
                         path,
-                        format!("{}: a list, a message or json is not aggregated", a.func),
+                        format!(
+                            "{}: a list, a message, json or a geometry is not aggregated",
+                            a.func
+                        ),
                     );
                     return None;
                 }
@@ -741,6 +977,9 @@ impl Check<'_> {
                 }
                 scope.pop();
             }
+            Expr::Spatial(x) => {
+                self.spatial(scope, x, path, aggregates, depth);
+            }
             Expr::Compare(c) => {
                 if !OPS.contains(&c.op.as_str()) {
                     self.err(
@@ -767,6 +1006,18 @@ impl Check<'_> {
                         "E_VIEW_FILTER",
                         path,
                         "days_ago stands on the right of a comparison".into(),
+                    );
+                    return;
+                }
+                if left.geometry() && !matches!(c.op.as_str(), "is_null" | "is_not_null") {
+                    self.err(
+                        "E_VIEW_TYPE",
+                        path,
+                        format!(
+                            "a geometry is not compared with {}: test it with a spatial condition (intersects, \
+                             contains, within, dwithin, in_box), or is_null",
+                            c.op
+                        ),
                     );
                     return;
                 }
@@ -812,6 +1063,245 @@ impl Check<'_> {
                     }
                 }
             }
+        }
+    }
+}
+
+impl Check<'_> {
+    /// A spatial term: its subject a geometry, exactly one function, its operand and tolerance; its type.
+    fn geo(
+        &mut self,
+        scope: &Scope,
+        g: &Geo,
+        path: &str,
+        aggregates: bool,
+        depth: usize,
+    ) -> Option<Ty> {
+        if depth >= 16 {
+            self.err(
+                "E_VIEW_TERM",
+                path,
+                "spatial terms nest deeper than 16".into(),
+            );
+            return None;
+        }
+        let subject = match &g.subject {
+            Term::Geo(inner) => self.geo(scope, inner, path, aggregates, depth + 1)?,
+            t => self.term(scope, t, path, aggregates)?,
+        };
+        if !subject.geometry() {
+            self.err(
+                "E_VIEW_SPATIAL_TYPE",
+                path,
+                format!(
+                    "a spatial term takes a geometry: its subject is {}{}",
+                    if subject.repeated { "a list of " } else { "a " },
+                    subject.base
+                ),
+            );
+            return None;
+        }
+        let functions = g.functions();
+        if functions.len() != 1 {
+            self.err(
+                "E_VIEW_TERM",
+                path,
+                format!(
+                    "a spatial term gives exactly one of distance, area, length, centroid, bbox, simplify: {}",
+                    if functions.is_empty() { "none".to_string() } else { functions.join(", ") }
+                ),
+            );
+            return None;
+        }
+        if let Some(o) = &g.distance {
+            self.operand(scope, o, path, aggregates)?;
+        }
+        if let Some(m) = g.simplify
+            && !(m.is_finite() && m > 0.0)
+        {
+            self.err(
+                "E_VIEW_SPATIAL_VALUE",
+                path,
+                format!("simplify({m}): the tolerance is in metres, above 0"),
+            );
+            return None;
+        }
+        Some(Ty::of(if g.geometry_valued() {
+            "geometry"
+        } else {
+            "double"
+        }))
+    }
+
+    /// What a spatial node tests against: a geometry term, or a literal that reads as a geometry.
+    fn operand(
+        &mut self,
+        scope: &Scope,
+        o: &GeoOperand,
+        path: &str,
+        aggregates: bool,
+    ) -> Option<()> {
+        match o {
+            GeoOperand::Term(t) => {
+                let ty = self.term(scope, t, path, aggregates)?;
+                if !ty.geometry() {
+                    self.err(
+                        "E_VIEW_SPATIAL_TYPE",
+                        path,
+                        format!(
+                            "a spatial node compares geometries: its operand is {}{}",
+                            if ty.repeated { "a list of " } else { "a " },
+                            ty.base
+                        ),
+                    );
+                    return None;
+                }
+            }
+            GeoOperand::Literal(l) => {
+                let checked = match l {
+                    GeoLiteral::Geojson(v) => crate::geo::check_geojson(v),
+                    GeoLiteral::Wkb(b) => crate::geo::check_wkb_base64(b),
+                };
+                if let Err(why) = checked {
+                    self.err(
+                        "E_VIEW_SPATIAL_VALUE",
+                        path,
+                        format!("the geometry literal is not a geometry: {why}"),
+                    );
+                    return None;
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// A spatial condition: its subject a geometry, exactly one test, the test's operand, distance or box.
+    fn spatial(
+        &mut self,
+        scope: &Scope,
+        x: &Spatial,
+        path: &str,
+        aggregates: bool,
+        depth: usize,
+    ) -> Option<()> {
+        let subject = match &x.subject {
+            Term::Geo(g) => self.geo(scope, g, path, aggregates, depth + 1)?,
+            t => self.term(scope, t, path, aggregates)?,
+        };
+        if !subject.geometry() {
+            self.err(
+                "E_VIEW_SPATIAL_TYPE",
+                path,
+                format!(
+                    "a spatial condition tests a geometry: its subject is {}{}",
+                    if subject.repeated { "a list of " } else { "a " },
+                    subject.base
+                ),
+            );
+            return None;
+        }
+        let tests = x.tests();
+        if tests.len() != 1 {
+            self.err(
+                "E_VIEW_FILTER",
+                path,
+                format!(
+                    "a spatial condition has exactly one of intersects, contains, within, dwithin, in_box: {}",
+                    if tests.is_empty() { "none".to_string() } else { tests.join(", ") }
+                ),
+            );
+            return None;
+        }
+        if let Some(o) = x.operand() {
+            self.operand(scope, o, path, aggregates)?;
+        }
+        if let Some(d) = &x.dwithin
+            && !(d.metres.is_finite() && d.metres > 0.0 && d.metres <= crate::geo::MAX_METRES)
+        {
+            self.err(
+                "E_VIEW_SPATIAL_VALUE",
+                path,
+                format!(
+                    "dwithin {} metres: the distance is above 0 and at most {} (half the equator)",
+                    d.metres,
+                    crate::geo::MAX_METRES
+                ),
+            );
+            return None;
+        }
+        if let Some(b) = &x.in_box {
+            let lon = |v: f64| v.is_finite() && (-180.0..=180.0).contains(&v);
+            let lat = |v: f64| v.is_finite() && (-90.0..=90.0).contains(&v);
+            if !(lon(b.west) && lon(b.east) && lat(b.south) && lat(b.north) && b.south <= b.north) {
+                self.err(
+                    "E_VIEW_SPATIAL_VALUE",
+                    path,
+                    format!(
+                        "in_box [{}, {}, {}, {}]: west and east within ±180, south and north within ±90, south not \
+                         above north (west above east is a box across ±180)",
+                        b.west, b.south, b.east, b.north
+                    ),
+                );
+                return None;
+            }
+        }
+        Some(())
+    }
+
+    /// A spatial join's condition: a geometry of the joined source (`alias`) against one of an earlier source.
+    fn spatial_join(&mut self, scope: &Scope, alias: &str, x: &Spatial, path: &str) {
+        if self.spatial(scope, x, path, false, 0).is_none() {
+            return;
+        }
+        fn sources<'a>(t: &'a Term, out: &mut Vec<&'a str>) {
+            match t {
+                Term::Column(c) => out.push(&c.source),
+                Term::Aggregate(a) => out.extend(a.column.as_ref().map(|c| c.source.as_str())),
+                Term::DaysAgo(_) => {}
+                Term::Geo(g) => {
+                    sources(&g.subject, out);
+                    if let Some(GeoOperand::Term(t)) = &g.distance {
+                        sources(t, out);
+                    }
+                    if let Some(GeoOperand::Literal(_)) = &g.distance {
+                        out.push("");
+                    }
+                }
+            }
+        }
+        let one = |t: &Term| -> Option<String> {
+            let mut s = vec![];
+            sources(t, &mut s);
+            s.dedup();
+            match s.as_slice() {
+                [one] if !one.is_empty() => Some(one.to_string()),
+                _ => None,
+            }
+        };
+        let (a, b) = match x.operand() {
+            Some(GeoOperand::Term(t)) => (one(&x.subject), one(t)),
+            _ => (None, None),
+        };
+        let ok = match (a, b) {
+            (Some(a), Some(b)) => {
+                a != b
+                    && (a == alias || b == alias)
+                    && scope
+                        .iter()
+                        .any(|(s, _)| *s != alias && (*s == a || *s == b))
+            }
+            _ => false,
+        };
+        if !ok {
+            self.err(
+                "E_VIEW_SPATIAL_JOIN",
+                path,
+                format!(
+                    "the spatial join of {alias}: its condition (intersects, contains, within or dwithin; never \
+                     in_box nor a literal) tests a geometry of {alias} against one of a source before it, each side \
+                     of one source"
+                ),
+            );
         }
     }
 }
@@ -921,6 +1411,21 @@ fn checked(d: &Descriptor) -> Check<'_> {
             );
             continue;
         }
+        if !v.analytic_only {
+            for r in v.reads(&names) {
+                if d.views.iter().any(|w| w.name == r && w.analytic_only) {
+                    c.err(
+                        "E_VIEW_ANALYTIC_ONLY",
+                        &p,
+                        format!(
+                            "{:?} reads {r:?}, which has a spatial node and so is read in the analytic engine \
+                             only: a view without one is read in both engines and cannot read it",
+                            v.name
+                        ),
+                    );
+                }
+            }
+        }
         if let Some(cols) = check_view(&mut c, v, &p) {
             c.views.insert(v.name.clone(), cols);
         }
@@ -1020,7 +1525,8 @@ fn check_view(c: &mut Check, v: &View, p: &str) -> Option<Columns> {
             }
         };
         if i == 0 {
-            if !s.join.is_empty() || s.left.is_some() || s.right.is_some() {
+            if !s.join.is_empty() || s.left.is_some() || s.right.is_some() || s.spatial_on.is_some()
+            {
                 c.err("E_VIEW_SOURCE", &sp, "the root is not joined".into());
             }
             scope.push((s.alias.clone(), cols));
@@ -1032,6 +1538,22 @@ fn check_view(c: &mut Check, v: &View, p: &str) -> Option<Columns> {
                 &sp,
                 format!("{:?} is not a join (inner, left)", s.join),
             );
+        }
+        if let Some(x) = &s.spatial_on {
+            if s.left.is_some() || s.right.is_some() {
+                c.err(
+                    "E_VIEW_SPATIAL_JOIN",
+                    &sp,
+                    format!(
+                        "the join of {}: a spatial join has its condition (spatial_on), never left and right columns too",
+                        s.alias
+                    ),
+                );
+                return None;
+            }
+            scope.push((s.alias.clone(), cols));
+            c.spatial_join(&scope, &s.alias, x, &format!("{sp}.spatial_on"));
+            continue;
         }
         let (Some(l), Some(r)) = (&s.left, &s.right) else {
             c.err(
@@ -1076,7 +1598,16 @@ fn check_view(c: &mut Check, v: &View, p: &str) -> Option<Columns> {
     for (i, g) in v.group_by.iter().enumerate() {
         let gp = format!("{p}.group_by[{i}]");
         if let Some(t) = c.column(&scope, g, &gp) {
-            if !t.plain() {
+            if t.geometry() {
+                c.err(
+                    "E_VIEW_GEOMETRY_GROUP",
+                    &gp,
+                    format!(
+                        "{}.{} is a geometry: a geometry is never a group key (group by an id)",
+                        g.source, g.field
+                    ),
+                );
+            } else if !t.plain() {
                 c.err(
                     "E_VIEW_TERM",
                     &gp,
@@ -1134,6 +1665,19 @@ fn check_view(c: &mut Check, v: &View, p: &str) -> Option<Columns> {
             continue;
         };
         if grouped
+            && (matches!(col.value, Term::Geo(_))
+                || (t.geometry() && matches!(col.value, Term::Column(_))))
+        {
+            c.err(
+                "E_VIEW_GEOMETRY_GROUP",
+                &cp,
+                format!(
+                    "{} is a geometry or a spatial term in a grouped view: a geometry is never a group key (group by an \
+                     id, and compute the spatial term in a model or a load)",
+                    col.name
+                ),
+            );
+        } else if grouped
             && let Term::Column(x) = &col.value
             && !groups.contains(x)
         {

@@ -6,7 +6,7 @@
 // field with a size limit and accepted types), its first file is imported by a job that reads it line by line, and an
 // export answers a file it writes. `--describe` must print sdk/conformance/jobs/descriptor.json.
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Decimal, Filter, LoadTicket, daysAgo, endpoint, entity, historyOf, invalid, job, lakeTable, layer, permanent, plugin, role, t, unavailable, view } from '@celobus/sdk';
+import { Decimal, Filter, LoadTicket, daysAgo, endpoint, entity, historyOf, invalid, job, lakeTable, layer, permanent, plugin, point, role, t, unavailable, view, type Geometry } from '@celobus/sdk';
 import { count, sum, type Query } from '@celobus/sdk/query';
 import type { LoadTicketStatus } from '@celobus/sdk';
 
@@ -621,6 +621,141 @@ export const exportTasks = endpoint({
   },
 });
 
+// --- geodata -------------------------------------------------------------------------------------
+// A layer `geo` with districts (boundaries, partitioned by their administrative level) and points of interest, two
+// models (the points of interest per district and category, a spatial join; each district's area and simplified
+// shape), two entities with a geometry (places and zones) and an analytic view of the places per zone (a spatial join:
+// it lives in the analytic copy only). `LoadDistricts` writes districts with their boundaries as GeoJSON,
+// `NearPharmacies` reads the ten pharmacies nearest a point within 5 km (sdk/conformance/query/geo_near.json).
+
+export const geo = layer({ title: 'Geodata' });
+
+/** Administrative boundaries, by level. */
+export const district = lakeTable({
+  layer: geo,
+  name: 'district',
+  description: 'Administrative boundaries, by level.',
+  columns: { osmId: t.bigint(), name: t.text(), level: t.int(), geom: t.geometry() },
+  partition: ['level'],
+  key: ['osmId'],
+  read: [member],
+  systemRead: true,
+});
+
+/** Points of interest. */
+export const poi = lakeTable({
+  layer: geo,
+  name: 'poi',
+  description: 'Points of interest.',
+  columns: { osmId: t.bigint(), category: t.text(), name: t.text().optional(), geom: t.geometry() },
+  key: ['osmId'],
+  read: [member],
+  systemRead: true,
+});
+
+/** The points of interest per district of level 6 and category: computed by a spatial join. */
+export const poiPerDistrict = lakeTable({
+  layer: geo,
+  name: 'poi_per_district',
+  description: 'The points of interest per district of level 6 and category: computed by a spatial join.',
+  columns: { district: t.bigint(), category: t.text(), n: t.bigint() },
+  model: (m) =>
+    m
+      .from(poi)
+      .join(district, poi.f.geom.within(district.f.geom))
+      .where(district.f.level.eq(6))
+      .groupBy(district.f.osmId, poi.f.category)
+      .columns({ district: district.f.osmId, category: poi.f.category, n: count() }),
+});
+
+/** Each district's area and its shape simplified for a map. */
+export const districtShape = lakeTable({
+  layer: geo,
+  name: 'district_shape',
+  description: "Each district's area and its shape simplified for a map.",
+  columns: { osmId: t.bigint(), name: t.text(), area: t.double(), shape: t.geometry() },
+  key: ['osmId'],
+  model: (m) =>
+    m.from(district).columns({ osmId: district.f.osmId, name: district.f.name, area: district.f.geom.area(), shape: district.f.geom.simplify(200) }),
+});
+
+/** A place, where it is known. */
+export const place = entity({
+  description: 'A place, where it is known.',
+  columns: { name: t.text(), location: t.geometry().optional() },
+});
+
+/** A zone of service. */
+export const zone = entity({
+  description: 'A zone of service.',
+  columns: { name: t.text(), area: t.geometry() },
+});
+
+/** The places in each zone. */
+export const placeZone = view({
+  description: 'The places in each zone.',
+  columns: { zone: t.text(), places: t.bigint() },
+  query: (q) =>
+    q
+      .from(place)
+      .join(zone, place.f.location.within(zone.f.area))
+      .groupBy(zone.f.name)
+      .columns({ zone: zone.f.name, places: count() }),
+});
+
+/** The conformance geo query: the ten pharmacies nearest a point in Tbilisi within 5 km, with their distance. */
+export function geoNear(q: Query<typeof poi>) {
+  const here = point(44.793, 41.6938);
+  return q
+    .where(poi.f.category.eq('pharmacy').and(poi.f.geom.dwithin(here, 5000)))
+    .select({ osmId: poi.f.osmId, geom: poi.f.geom, metres: poi.f.geom.distance(here) })
+    .orderBy(poi.f.geom.distance(here).asc())
+    .limit(10);
+}
+
+/** `n` districts of level 6: `d<i>`, a square of 0.01° from 44.705° + 0.01°·i east, 41.705° north. */
+function* districts(n: number) {
+  for (let i = 0; i < n; i++) {
+    const w = 44.705 + 0.01 * i;
+    const [e, s, north] = [w + 0.01, 41.705, 41.715];
+    const geom: Geometry = { type: 'Polygon', coordinates: [[[w, s], [e, s], [e, north], [w, north], [w, s]]] };
+    yield { osmId: 1000n + BigInt(i), name: `d${i}`, level: 6, geom };
+  }
+}
+
+/** Merges `rows` districts with their boundaries. */
+export const loadDistricts = endpoint({
+  description: 'Writes districts with their boundaries to the lake.',
+  input: t.message('LoadDistrictsRequest', { rows: t.int() }),
+  output: t.message('LoadDistrictsReply', { rows: t.bigint() }),
+  roles: [member],
+  async handler(ctx, req) {
+    const written = await ctx.lake().table(district).merge(districts(req.rows));
+    return { rows: BigInt(written.rows) };
+  },
+});
+
+/** The ten pharmacies nearest the point, within 5 km. */
+export const nearPharmacies = endpoint({
+  description: 'Reads the pharmacies nearest a point.',
+  input: t.message('NearPharmaciesRequest', {}),
+  output: t.message('NearPharmaciesReply', {
+    rows: t.int(),
+    // the nearest one's id, its distance in metres and its longitude (0: none)
+    nearest: t.bigint(),
+    metres: t.double(),
+    lon: t.double(),
+  }),
+  roles: [member],
+  async handler(ctx) {
+    const rows = await geoNear(ctx.lake().query(poi)).all();
+    const first = rows[0];
+    if (!first) return { rows: 0, nearest: 0n, metres: 0, lon: 0 };
+    const lon = first.geom.type === 'Point' ? first.geom.coordinates[0]! : 0;
+    return { rows: rows.length, nearest: first.osmId, metres: first.metres, lon };
+  },
+});
+
 export default plugin({
   id: 'jobsdemo',
   title: 'Jobs demo',
@@ -637,12 +772,12 @@ export default plugin({
       ],
     },
   },
-  entities: { task, stage, estimate, budget, document, stageDay },
-  views: { recentTask, tasksByWeek, longEstimate },
-  endpoints: { createTask, enqueueReport, cancelRun, addDocument, exportTasks, loadTasks, taskDays: readTaskDays, refreshTables, taskTrail, loadStageDays, stageDays: readStageDays },
+  entities: { task, stage, estimate, budget, document, stageDay, place, zone },
+  views: { recentTask, tasksByWeek, longEstimate, placeZone },
+  endpoints: { createTask, enqueueReport, cancelRun, addDocument, exportTasks, loadTasks, taskDays: readTaskDays, refreshTables, taskTrail, loadStageDays, stageDays: readStageDays, loadDistricts, nearPharmacies },
   jobs: { processTask, importFile, dailyReport, heartbeat, flaky, doomed, slow, taskBatch },
-  layers: { raw, mart, audit },
-  lakeTables: { taskLoad, taskDay, taskHours, issueWeek, budgetCopy, longEstimateCopy, openByDay },
+  layers: { raw, mart, audit, geo },
+  lakeTables: { taskLoad, taskDay, taskHours, issueWeek, budgetCopy, longEstimateCopy, openByDay, district, poi, poiPerDistrict, districtShape },
   lakeDependencies: [trackerIssueDay],
   historyDependencies: [trackerIssue],
 });

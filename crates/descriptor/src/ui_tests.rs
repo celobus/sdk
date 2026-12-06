@@ -2819,6 +2819,24 @@ fn a_map_validates_and_needs_catalog_4() {
 }
 
 #[test]
+fn a_regions_shape_reads_a_geometry_field() {
+    let mut v = travel(travel_ui(map()));
+    let place = v["messages"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|m| m["name"] == "Place")
+        .unwrap();
+    for f in place["fields"].as_array_mut().unwrap() {
+        if f["name"] == "shape" {
+            f["type"] = json!("geometry");
+        }
+    }
+    let d: Descriptor = serde_json::from_value(v).unwrap();
+    assert_eq!(validate(&d), vec![]);
+}
+
+#[test]
 fn a_map_is_checked() {
     let at = "ui.screens[travel].layout.viz";
     let one = |change: &dyn Fn(&mut Value), code: &str, path: &str| {

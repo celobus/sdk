@@ -52,7 +52,16 @@ import {
   QCond,
   QOrder,
   ViewDef,
+  GeoTerm,
+  SpatialCond,
   canonicalOf as canonicalName,
+  condExpr,
+  geo,
+  geoSubject,
+  type GeoOperand,
+  type WGeo,
+  type WGeoOperand,
+  type WSpatial,
   entityNames,
   foreignPlugin,
   isHistorySource,
@@ -70,7 +79,6 @@ import {
   type WColumn,
   type WExpr,
   type WTerm,
-  type WireFilter,
 } from "./schema.js";
 import { snake } from "./names.js";
 import { Snapshot } from "./olap.js";
@@ -80,6 +88,8 @@ import { decodeHistoryRow, historyOf, type HistoryColumns, type HistoryDef, type
 
 export { Bucket, DaysAgo, Parsed, QCond, QOrder, daysAgo } from "./schema.js";
 import type { SumOf } from "./db.js";
+import type { Geometry } from "./geo.js";
+export { GeoTerm, SpatialCond, type GeoOperand } from "./schema.js";
 
 /**
  * What a query names: an entity of the plugin's, a dependency's exported one, the directory's, a view of the plugin; a
@@ -143,19 +153,6 @@ function wireColumn(c: FieldRef<any, any, any, any> | ColumnLike): WColumn {
   }
 }
 
-/** The right side of a comparison of columns: a column, or a relative day. */
-function wireOperand(c: FieldRef<any, any, any, any> | ColumnLike | DaysAgo): WTerm {
-  return c instanceof DaysAgo ? { daysAgo: c.days } : { column: wireColumn(c) };
-}
-
-function fromFilter(alias: string, f: WireFilter): WExpr {
-  if ("and" in f) return { and: { items: f.and.items.map((i) => fromFilter(alias, i)) } };
-  if ("or" in f) return { or: { items: f.or.items.map((i) => fromFilter(alias, i)) } };
-  if ("not" in f) return { not: fromFilter(alias, f.not) };
-  const c = f.condition;
-  return { compare: { left: { column: { source: alias, field: c.field } }, op: c.op, values: c.values } };
-}
-
 // --- conditions ---------------------------------------------------------------------------------------------------
 
 /** What a query's `where` and `having` take: a field handle's filter (`order.f.status.eq('paid')`) of an entity of the
@@ -164,13 +161,11 @@ export type CondLike = Filter<any> | ColCmp | QCond;
 
 /** @internal */
 export function exprOf(c: CondLike): WExpr | undefined {
-  if (c instanceof QCond) return c.expr;
-  if (c instanceof ColCmp) {
-    return { compare: { left: { column: wireColumn(c.left) }, op: c.op, right: wireOperand(c.right) } };
+  try {
+    return condExpr(c);
+  } catch (e) {
+    throw internal(e);
   }
-  if (c.node === undefined) return undefined;
-  if (!c.source) throw internal(new Error("query: a filter that is not of an entity's field handles"));
-  return fromFilter(defaultAlias(c.source), c.node);
 }
 
 /** All of the conditions (of any entities). */
@@ -264,7 +259,49 @@ export class AliasCol<T, O extends boolean, R = unknown> implements ColumnLike {
   desc(): QOrder {
     return new QOrder({ term: { column: this.queryColumn() }, desc: true });
   }
+
+  // a geometry column's spatial conditions and terms, as a field handle's
+  private geoSubject(what: string): WTerm {
+    return geoSubject(this, what);
+  }
+  intersects(this: AliasCol<Geometry, O, R>, other: GeoOperand): SpatialCond {
+    return geo.spatial(this.geoSubject("intersects"), "intersects", other);
+  }
+  contains(this: AliasCol<Geometry, O, R>, other: GeoOperand): SpatialCond {
+    return geo.spatial(this.geoSubject("contains"), "contains", other);
+  }
+  within(this: AliasCol<Geometry, O, R>, other: GeoOperand): SpatialCond {
+    return geo.spatial(this.geoSubject("within"), "within", other);
+  }
+  dwithin(this: AliasCol<Geometry, O, R>, other: GeoOperand, metres: number): SpatialCond {
+    return geo.dwithin(this.geoSubject("dwithin"), other, metres);
+  }
+  inBox(this: AliasCol<Geometry, O, R>, west: number, south: number, east: number, north: number): SpatialCond {
+    return geo.inBox(this.geoSubject("inBox"), west, south, east, north);
+  }
+  distance(this: AliasCol<Geometry, O, R>, other: GeoOperand): GeoTerm<AliasTerm, number, O> {
+    return geo.distance(this.geoSubject("distance"), other, this.field.isOptional);
+  }
+  area(this: AliasCol<Geometry, O, R>): GeoTerm<AliasTerm, number, O> {
+    return geo.term(this.geoSubject("area"), { area: {} }, false, this.field.isOptional);
+  }
+  length(this: AliasCol<Geometry, O, R>): GeoTerm<AliasTerm, number, O> {
+    return geo.term(this.geoSubject("length"), { length: {} }, false, this.field.isOptional);
+  }
+  centroid(this: AliasCol<Geometry, O, R>): GeoTerm<AliasTerm, Geometry, O> {
+    return geo.term(this.geoSubject("centroid"), { centroid: {} }, true, this.field.isOptional);
+  }
+  bbox(this: AliasCol<Geometry, O, R>): GeoTerm<AliasTerm, Geometry, O> {
+    return geo.term(this.geoSubject("bbox"), { bbox: {} }, true, this.field.isOptional);
+  }
+  simplify(this: AliasCol<Geometry, O, R>, metres: number): GeoTerm<AliasTerm, Geometry, O> {
+    return geo.simplify(this.geoSubject("simplify"), metres, this.field.isOptional);
+  }
 }
+
+/** The row type a spatial term of an alias's column is of (any source of the query). */
+declare const aliasTerm: unique symbol;
+export type AliasTerm = typeof aliasTerm;
 
 type AliasCols<T, Left extends boolean> = {
   readonly [K in keyof FieldsOf<T>]: FieldsOf<T>[K] extends FieldRef<any, infer V, infer R, infer O>
@@ -437,7 +474,7 @@ export function label(ref: FieldRef<any, string, any, any> | AliasCol<string, an
 type ColumnIn<X> = X extends any ? FieldRef<X, any, any, any> | Bucket<X, any> | Parsed<X, any, any> : never;
 
 /** An item `select` takes over the entities `X` of the query. */
-export type SelectItem<X> = ColumnIn<X> | AliasCol<any, any, any> | Agg<any> | LabelItem;
+export type SelectItem<X> = ColumnIn<X> | AliasCol<any, any, any> | Agg<any> | LabelItem | (X extends any ? GeoTerm<X, any, any> : never) | GeoTerm<AliasTerm, any, any>;
 
 /** The value of a select item: a left-joined entity's column (and an optional one) may be `undefined`. */
 export type ItemValue<I, L> =
@@ -454,6 +491,12 @@ export type ItemValue<I, L> =
           ? string | undefined
           : string
     : I extends Parsed<infer M, infer V, infer O>
+      ? [M] extends [L]
+        ? V | undefined
+        : O extends true
+          ? V | undefined
+          : V
+    : I extends GeoTerm<infer M, infer V, infer O>
       ? [M] extends [L]
         ? V | undefined
         : O extends true
@@ -500,6 +543,11 @@ function selection(items: Record<string, unknown>): { wire: Record<string, unkno
       wire.push({ column });
       terms.set(k, { column });
       reads.push((v) => readValue(item.field, v));
+    } else if (item instanceof GeoTerm) {
+      const term: WTerm = { geo: item.wire };
+      wire.push({ term });
+      terms.set(k, term);
+      reads.push((v) => readValue(item.field, v));
     } else if (item instanceof Agg) {
       wire.push({ aggregate: item.wire });
       terms.set(k, { aggregate: item.wire });
@@ -514,7 +562,7 @@ function selection(items: Record<string, unknown>): { wire: Record<string, unkno
         return out;
       });
     } else {
-      throw internal(new Error(`query: select ${k} is not a column, an aggregate or a label`));
+      throw internal(new Error(`query: select ${k} is not a column, an aggregate, a label or a spatial term`));
     }
   }
   const read: Reader = (row) => {
@@ -713,7 +761,13 @@ export class Query<Root extends Queryable, J = RowOf<Root>, L = never> {
     return all.length === 1 ? String(all[0]!.alias) : undefined;
   }
 
-  private addJoin(entity: Queryable, alias: string, left: boolean, ref: FieldRef<any, any, any, any>): void {
+  private addJoin(entity: Queryable, alias: string, left: boolean, ref: FieldRef<any, any, any, any> | SpatialCond): void {
+    if (ref instanceof SpatialCond) {
+      // a spatial join: no equal columns, the condition names a geometry of each side
+      this.tree.sources.push({ entity: canonicalOf(entity), alias, join: left ? "LEFT" : "INNER", spatialOn: ref.spatial });
+      return;
+    }
+    if (!(ref instanceof FieldRef)) return this.fail(`join of ${alias}: a ref, or a spatial condition (geom.within(other.f.geom))`);
     let name: string;
     let owner: string;
     let target: string;
@@ -756,14 +810,18 @@ export class Query<Root extends Queryable, J = RowOf<Root>, L = never> {
     this.tree.sources.push({ entity: canonicalOf(entity), alias, join: left ? "LEFT" : "INNER", left: l, right: r });
   }
 
-  /** Joins `entity` along a ref between it and an entity of the query, either way. */
-  join<T extends Queryable>(entity: T, ref: JoinRefOf<T>): Query<Root, J | RowOf<T>, L> {
+  /**
+   * Joins `entity` along a ref between it and an entity of the query, either way; or, in a lake or analytic query, on a
+   * spatial condition between a geometry of `entity` and one of an earlier source (a spatial join:
+   * `join(district, poi.f.geom.within(district.f.geom))`).
+   */
+  join<T extends Queryable>(entity: T, ref: JoinRefOf<T> | SpatialCond): Query<Root, J | RowOf<T>, L> {
     this.addJoin(entity, defaultAlias(entity), false, ref);
     return this as never;
   }
 
   /** As `join`, keeping the rows that have no `entity` (or none the caller may read): its columns may be undefined. */
-  leftJoin<T extends Queryable>(entity: T, ref: JoinRefOf<T>): Query<Root, J, L | RowOf<T>> {
+  leftJoin<T extends Queryable>(entity: T, ref: JoinRefOf<T> | SpatialCond): Query<Root, J, L | RowOf<T>> {
     this.addJoin(entity, defaultAlias(entity), true, ref);
     return this as never;
   }
@@ -784,7 +842,7 @@ export class Query<Root extends Queryable, J = RowOf<Root>, L = never> {
   }
 
   /** Joins an aliased entity (inner or left as the alias was made); its columns are the alias's (`a.f`). */
-  joinAs<T extends Queryable>(a: Alias<T, boolean>, ref: JoinRefOf<T>): this {
+  joinAs<T extends Queryable>(a: Alias<T, boolean>, ref: JoinRefOf<T> | SpatialCond): this {
     this.addJoin(a.entity, a.name, a.isLeft, ref);
     return this;
   }
@@ -1106,6 +1164,7 @@ export type ViewItemFor<F> =
   | FieldRef<any, NonNullable<ValueOf<F>>, any, any>
   | AliasCol<NonNullable<ValueOf<F>>, any, any>
   | (NonNullable<ValueOf<F>> extends string ? Bucket<any, any> : never)
+  | GeoTerm<any, NonNullable<ValueOf<F>>, any>
   | Agg<any>;
 
 /** A view's query as `columns` ends it: what the descriptor declares. */
@@ -1134,14 +1193,15 @@ export class ViewStart<C extends Shape> {
 export class ViewQuery<C extends Shape, J, L> {
   constructor(/** @internal */ readonly q: Query<any, any, any>) {}
 
-  /** Joins `entity` along a ref between it and a source of the view, either way. */
-  join<T extends Queryable>(entity: T, ref: JoinRefOf<T>): ViewQuery<C, J | RowOf<T>, L> {
+  /** Joins `entity` along a ref between it and a source of the view, either way; or on a spatial condition between a
+   * geometry of `entity` and one of an earlier source (a spatial join: the view is read in the analytic copy only). */
+  join<T extends Queryable>(entity: T, ref: JoinRefOf<T> | SpatialCond): ViewQuery<C, J | RowOf<T>, L> {
     this.q.join(entity, ref);
     return this as never;
   }
 
   /** As `join`, keeping the rows that have no `entity` (or none the caller may read): its columns are null there. */
-  leftJoin<T extends Queryable>(entity: T, ref: JoinRefOf<T>): ViewQuery<C, J, L | RowOf<T>> {
+  leftJoin<T extends Queryable>(entity: T, ref: JoinRefOf<T> | SpatialCond): ViewQuery<C, J, L | RowOf<T>> {
     this.q.leftJoin(entity, ref);
     return this as never;
   }
@@ -1159,7 +1219,7 @@ export class ViewQuery<C extends Shape, J, L> {
   }
 
   /** Joins an aliased entity (an entity joined twice), inner or left as the alias was made. */
-  joinAs<T extends Queryable>(a: Alias<T, boolean>, ref: JoinRefOf<T>): this {
+  joinAs<T extends Queryable>(a: Alias<T, boolean>, ref: JoinRefOf<T> | SpatialCond): this {
     this.q.joinAs(a, ref);
     return this;
   }
@@ -1205,6 +1265,8 @@ export interface DescribedView {
   group_by?: unknown[];
   having?: unknown;
   columns: { name: string; value: unknown }[];
+  /** Derived: the view has a spatial node, so it is read in the analytic copy only. */
+  analytic_only?: true;
 }
 
 function dColumn(c: WColumn): Record<string, unknown> {
@@ -1225,7 +1287,45 @@ function dTerm(t: WTerm): Record<string, unknown> {
   if (t.column) return { column: dColumn(t.column) };
   if (t.aggregate) return { aggregate: dAggregate(t.aggregate) };
   if (t.daysAgo !== undefined) return { days_ago: t.daysAgo };
+  if (t.geo) return { geo: dGeo(t.geo) };
   throw new Error("a term is missing");
+}
+
+/** A spatial operand as the descriptor writes it: a term, or a literal's GeoJSON object. */
+function dOperand(o: WGeoOperand): Record<string, unknown> {
+  if ("term" in o) return { term: dTerm(o.term) };
+  return { literal: { geojson: JSON.parse(o.literal.geometryGeojson) } };
+}
+
+function dGeo(g: WGeo): Record<string, unknown> {
+  const out: Record<string, unknown> = { subject: dTerm(g.subject) };
+  if (g.distance) out.distance = dOperand(g.distance);
+  for (const k of ["area", "length", "centroid", "bbox"] as const) if (g[k]) out[k] = {};
+  if (g.simplify !== undefined) out.simplify = g.simplify;
+  return out;
+}
+
+function dSpatial(x: WSpatial): Record<string, unknown> {
+  const out: Record<string, unknown> = { subject: dTerm(x.subject) };
+  for (const k of ["intersects", "contains", "within"] as const) if (x[k]) out[k] = dOperand(x[k]);
+  if (x.dwithin) out.dwithin = { other: dOperand(x.dwithin.other), metres: x.dwithin.metres };
+  if (x.inBox) out.in_box = { ...x.inBox };
+  return out;
+}
+
+/** Whether a tree has a spatial node (a spatial condition or join, a spatial term). */
+function spatialTree(t: Tree, columns: unknown[]): boolean {
+  const term = (x: WTerm | undefined): boolean => x?.geo !== undefined;
+  const expr = (e: WExpr | undefined): boolean => {
+    if (!e) return false;
+    if ("and" in e) return e.and.items.some(expr);
+    if ("or" in e) return e.or.items.some(expr);
+    if ("not" in e) return expr(e.not);
+    if ("compare" in e) return term(e.compare.left) || term(e.compare.right);
+    if ("exists" in e) return expr(e.exists.filter);
+    return true;
+  };
+  return t.sources.some((s) => s.spatialOn) || expr(t.filter) || expr(t.having) || columns.some((c) => c instanceof GeoTerm);
 }
 
 function dValue(v: Record<string, unknown>): unknown {
@@ -1240,6 +1340,7 @@ function dExpr(e: WExpr): unknown {
   if ("and" in e) return { and: e.and.items.map(dExpr) };
   if ("or" in e) return { or: e.or.items.map(dExpr) };
   if ("not" in e) return { not: dExpr(e.not) };
+  if ("spatial" in e) return { spatial: dSpatial(e.spatial) };
   if ("compare" in e) {
     const c = e.compare;
     const out: Record<string, unknown> = { left: dTerm(c.left), op: c.op.toLowerCase() };
@@ -1262,6 +1363,7 @@ function dSources(sources: Record<string, unknown>[]): Record<string, unknown>[]
     if (s.right) src.right = dColumn(s.right as WColumn);
     if (s.history) src.history = true;
     if (s.eachDay) src.each_day = true;
+    if (s.spatialOn) src.spatial_on = dSpatial(s.spatialOn as WSpatial);
     return src;
   });
 }
@@ -1287,9 +1389,10 @@ export function describeView(view: ViewDef<any>, name: string, message: string):
       const item = decl.items[k];
       let value: unknown;
       if (item instanceof FieldRef || item instanceof AliasCol || item instanceof Bucket) value = { column: dColumn(wireColumn(item)) };
+      else if (item instanceof GeoTerm) value = { geo: dGeo(item.wire) };
       else if (item instanceof Agg) value = { aggregate: dAggregate(item.wire) };
       else if (item === undefined) return `the column ${snake(k)} is not given`;
-      else return `the column ${snake(k)} is not a column of a source or an aggregate`;
+      else return `the column ${snake(k)} is not a column of a source, a spatial term or an aggregate`;
       columns.push({ name: snake(k), value });
     }
     const t = q.tree;
@@ -1303,6 +1406,7 @@ export function describeView(view: ViewDef<any>, name: string, message: string):
     if (t.filter) out.filter = dExpr(t.filter);
     if (t.groupBy.length > 0) out.group_by = t.groupBy.map(dColumn);
     if (t.having) out.having = dExpr(t.having);
+    if (spatialTree(t, Object.values(decl.items))) out.analytic_only = true;
     return out;
   } catch (e) {
     return (e instanceof RpcError && e.cause instanceof Error ? e.cause : (e as Error)).message;
@@ -1361,14 +1465,15 @@ export class ModelQuery<C extends Shape, J, L> {
   /** @internal */ masked = false;
   constructor(/** @internal */ readonly q: Query<any, any, any>) {}
 
-  /** Joins `source` along a ref between it and a source of the model, either way. */
-  join<T extends Queryable>(source: T, ref: JoinRefOf<T>): ModelQuery<C, J | RowOf<T>, L> {
+  /** Joins `source` along a ref between it and a source, either way; or on a spatial condition between a geometry of
+   * `source` and one of an earlier source (a spatial join, computed in batches of the side that holds the other). */
+  join<T extends Queryable>(source: T, ref: JoinRefOf<T> | SpatialCond): ModelQuery<C, J | RowOf<T>, L> {
     this.q.join(source, ref);
     return this as never;
   }
 
   /** As `join`, keeping the rows that have no `source`: its columns are null there. */
-  leftJoin<T extends Queryable>(source: T, ref: JoinRefOf<T>): ModelQuery<C, J, L | RowOf<T>> {
+  leftJoin<T extends Queryable>(source: T, ref: JoinRefOf<T> | SpatialCond): ModelQuery<C, J, L | RowOf<T>> {
     this.q.leftJoin(source, ref);
     return this as never;
   }
@@ -1385,7 +1490,7 @@ export class ModelQuery<C extends Shape, J, L> {
   }
 
   /** Joins an aliased source (one joined twice), inner or left as the alias was made. */
-  joinAs<T extends Queryable>(a: Alias<T, boolean>, ref: JoinRefOf<T>): this {
+  joinAs<T extends Queryable>(a: Alias<T, boolean>, ref: JoinRefOf<T> | SpatialCond): this {
     this.q.joinAs(a, ref);
     return this;
   }
@@ -1481,14 +1586,15 @@ export class LoadStart<C extends Shape> {
 export class LoadQuery<C extends Shape, J, L> {
   constructor(/** @internal */ readonly q: Query<any, any, any>) {}
 
-  /** Joins `source` along a ref between it and a source of the model, either way. */
-  join<T extends Queryable>(source: T, ref: JoinRefOf<T>): LoadQuery<C, J | RowOf<T>, L> {
+  /** Joins `source` along a ref between it and a source, either way; or on a spatial condition between a geometry of
+   * `source` and one of an earlier source (a spatial join, computed in batches of the side that holds the other). */
+  join<T extends Queryable>(source: T, ref: JoinRefOf<T> | SpatialCond): LoadQuery<C, J | RowOf<T>, L> {
     this.q.join(source, ref);
     return this as never;
   }
 
   /** As `join`, keeping the rows that have no `source`: its columns are null there. */
-  leftJoin<T extends Queryable>(source: T, ref: JoinRefOf<T>): LoadQuery<C, J, L | RowOf<T>> {
+  leftJoin<T extends Queryable>(source: T, ref: JoinRefOf<T> | SpatialCond): LoadQuery<C, J, L | RowOf<T>> {
     this.q.leftJoin(source, ref);
     return this as never;
   }
@@ -1505,7 +1611,7 @@ export class LoadQuery<C extends Shape, J, L> {
   }
 
   /** Joins an aliased source (one joined twice), inner or left as the alias was made. */
-  joinAs<T extends Queryable>(a: Alias<T, boolean>, ref: JoinRefOf<T>): this {
+  joinAs<T extends Queryable>(a: Alias<T, boolean>, ref: JoinRefOf<T> | SpatialCond): this {
     this.q.joinAs(a, ref);
     return this;
   }
@@ -1588,12 +1694,13 @@ export function describeLoad(
       let value: unknown;
       if (item instanceof FieldRef || item instanceof AliasCol || item instanceof Bucket || item instanceof Parsed) {
         value = { column: dColumn(wireColumn(item)) };
-      } else if (item instanceof Agg) value = { aggregate: dAggregate(item.wire) };
+      } else if (item instanceof GeoTerm) value = { geo: dGeo(item.wire) };
+      else if (item instanceof Agg) value = { aggregate: dAggregate(item.wire) };
       else if (item === undefined) {
         // an optional column may be left out: it reads absent
         if ((columns[k] as AnyField).isOptional) continue;
         return fail(`the column ${snake(k)} is not given (a required column of ${entity})`, "E_LOAD_COLUMN");
-      } else return fail(`the column ${snake(k)} is not a column of a source or an aggregate`);
+      } else return fail(`the column ${snake(k)} is not a column of a source, a spatial term or an aggregate`);
       out.push({ name: snake(k), value });
     }
     const t = q.tree;
@@ -1644,9 +1751,10 @@ export function describeModel(
       let value: unknown;
       if (item instanceof FieldRef || item instanceof AliasCol || item instanceof Bucket || item instanceof Parsed) {
         value = { column: dColumn(wireColumn(item)) };
-      } else if (item instanceof Agg) value = { aggregate: dAggregate(item.wire) };
+      } else if (item instanceof GeoTerm) value = { geo: dGeo(item.wire) };
+      else if (item instanceof Agg) value = { aggregate: dAggregate(item.wire) };
       else if (item === undefined) return `the column ${snake(k)} is not given`;
-      else return `the column ${snake(k)} is not a column of a source or an aggregate`;
+      else return `the column ${snake(k)} is not a column of a source, a spatial term or an aggregate`;
       out.push({ name: snake(k), value });
     }
     const t = q.tree;

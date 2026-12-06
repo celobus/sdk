@@ -730,9 +730,28 @@ internal static partial class Descriptor
             if (tree.GroupBy.Count > 0) view["group_by"] = new JsonArray([.. tree.GroupBy.Select(c => (JsonNode)ViewColumn(c))]);
             if (tree.Having is not null) view["having"] = ViewExpr(tree.Having);
             view["columns"] = out_;
+            // a view with a spatial node lives in the analytic copy only (derived from its tree, written for the reader)
+            if (Spatial(tree, columns)) view["analytic_only"] = true;
             views.Add(view);
         }
         return views;
+    }
+
+    /// <summary>Whether a query has a spatial node: a spatial condition or join, a spatial term anywhere.</summary>
+    private static bool Spatial(Celobus.V1.Query tree, List<(string Name, Celobus.V1.QueryTerm Term)> columns)
+    {
+        static bool Expr(Celobus.V1.QueryExpr? e) => e is not null && e.NodeCase switch
+        {
+            Celobus.V1.QueryExpr.NodeOneofCase.Spatial => true,
+            Celobus.V1.QueryExpr.NodeOneofCase.And => e.And.Items.Any(Expr),
+            Celobus.V1.QueryExpr.NodeOneofCase.Or => e.Or.Items.Any(Expr),
+            Celobus.V1.QueryExpr.NodeOneofCase.Not => Expr(e.Not),
+            Celobus.V1.QueryExpr.NodeOneofCase.Compare => e.Compare.Left?.Geo is not null || e.Compare.Right?.Geo is not null,
+            Celobus.V1.QueryExpr.NodeOneofCase.Exists => Expr(e.Exists.Filter),
+            _ => false,
+        };
+        return tree.Sources.Any(x => x.SpatialOn is not null) || Expr(tree.Filter) || Expr(tree.Having)
+               || columns.Any(c => c.Term.Geo is not null);
     }
 
     private static JsonArray ViewSources(Celobus.V1.Query tree) => new([.. tree.Sources.Select(s =>
@@ -743,6 +762,7 @@ internal static partial class Descriptor
         if (s.Right is not null) src["right"] = ViewColumn(s.Right);
         if (s.History) src["history"] = true;
         if (s.EachDay) src["each_day"] = true;
+        if (s.SpatialOn is not null) src["spatial_on"] = ViewSpatial(s.SpatialOn);
         return (JsonNode)src;
     })]);
 
@@ -938,7 +958,7 @@ internal static partial class Descriptor
 
     /// <summary>The scalar types a lake column holds.</summary>
     private static readonly HashSet<string> LakeScalars =
-        ["string", "bool", "int32", "int64", "double", "decimal", "uuid", "timestamp", "date", "bytes", "json"];
+        ["string", "bool", "int32", "int64", "double", "decimal", "uuid", "timestamp", "date", "bytes", "json", "geometry"];
 
     private static JsonObject ViewAggregate(Celobus.V1.QueryAggregate a)
     {
@@ -951,8 +971,60 @@ internal static partial class Descriptor
     {
         Celobus.V1.QueryTerm.KindOneofCase.Column => new JsonObject { ["column"] = ViewColumn(t.Column) },
         Celobus.V1.QueryTerm.KindOneofCase.Aggregate => new JsonObject { ["aggregate"] = ViewAggregate(t.Aggregate) },
-        _ => new JsonObject { ["days_ago"] = t.DaysAgo },
+        Celobus.V1.QueryTerm.KindOneofCase.DaysAgo => new JsonObject { ["days_ago"] = t.DaysAgo },
+        Celobus.V1.QueryTerm.KindOneofCase.Geo => new JsonObject { ["geo"] = ViewGeo(t.Geo) },
+        _ => throw new InvalidOperationException($"a term of kind {t.KindCase}"),
     };
+
+    /// <summary>A spatial term: <c>{"subject": .., "distance": ..}</c>, <c>{"subject": .., "area": {}}</c>, ….</summary>
+    private static JsonObject ViewGeo(Celobus.V1.QueryGeo g)
+    {
+        var o = new JsonObject { ["subject"] = ViewTerm(g.Subject) };
+        switch (g.FnCase)
+        {
+            case Celobus.V1.QueryGeo.FnOneofCase.Distance: o["distance"] = ViewOperand(g.Distance); break;
+            case Celobus.V1.QueryGeo.FnOneofCase.Area: o["area"] = new JsonObject(); break;
+            case Celobus.V1.QueryGeo.FnOneofCase.Length: o["length"] = new JsonObject(); break;
+            case Celobus.V1.QueryGeo.FnOneofCase.Centroid: o["centroid"] = new JsonObject(); break;
+            case Celobus.V1.QueryGeo.FnOneofCase.Bbox: o["bbox"] = new JsonObject(); break;
+            case Celobus.V1.QueryGeo.FnOneofCase.Simplify: o["simplify"] = g.Simplify; break;
+        }
+        return o;
+    }
+
+    /// <summary>The other geometry of a spatial node: <c>{"term": ..}</c>, or <c>{"literal": {"geojson": {..}}}</c> (<c>{"wkb": ..}</c>).</summary>
+    private static JsonObject ViewOperand(Celobus.V1.GeoOperand o) => o.KindCase switch
+    {
+        Celobus.V1.GeoOperand.KindOneofCase.Term => new JsonObject { ["term"] = ViewTerm(o.Term) },
+        _ => new JsonObject
+        {
+            ["literal"] = o.Literal.KindCase == Celobus.V1.DbValue.KindOneofCase.GeometryWkb
+                ? new JsonObject { ["wkb"] = Convert.ToBase64String(o.Literal.GeometryWkb.Span) }
+                : new JsonObject { ["geojson"] = JsonNode.Parse(o.Literal.GeometryGeojson) },
+        },
+    };
+
+    /// <summary>A spatial condition: its subject and its one test.</summary>
+    private static JsonObject ViewSpatial(Celobus.V1.QuerySpatial s)
+    {
+        var o = new JsonObject { ["subject"] = ViewTerm(s.Subject) };
+        switch (s.TestCase)
+        {
+            case Celobus.V1.QuerySpatial.TestOneofCase.Intersects: o["intersects"] = ViewOperand(s.Intersects); break;
+            case Celobus.V1.QuerySpatial.TestOneofCase.Contains: o["contains"] = ViewOperand(s.Contains); break;
+            case Celobus.V1.QuerySpatial.TestOneofCase.Within: o["within"] = ViewOperand(s.Within); break;
+            case Celobus.V1.QuerySpatial.TestOneofCase.Dwithin:
+                o["dwithin"] = new JsonObject { ["other"] = ViewOperand(s.Dwithin.Other), ["metres"] = s.Dwithin.Metres };
+                break;
+            case Celobus.V1.QuerySpatial.TestOneofCase.InBox:
+                o["in_box"] = new JsonObject
+                {
+                    ["west"] = s.InBox.West, ["south"] = s.InBox.South, ["east"] = s.InBox.East, ["north"] = s.InBox.North,
+                };
+                break;
+        }
+        return o;
+    }
 
     private static JsonNode? ViewValue(Celobus.V1.DbValue v) => v.KindCase switch
     {
@@ -981,6 +1053,8 @@ internal static partial class Descriptor
                 if (c.Right is not null) o["right"] = ViewTerm(c.Right);
                 return new JsonObject { ["compare"] = o };
             }
+            case Celobus.V1.QueryExpr.NodeOneofCase.Spatial:
+                return new JsonObject { ["spatial"] = ViewSpatial(e.Spatial) };
             default:
             {
                 var x = e.Exists;

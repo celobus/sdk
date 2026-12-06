@@ -3,7 +3,7 @@
 // LINQ's aggregates of a group (Count, LongCount, Sum, Average, Min, Max, Select(..).Distinct().Count()), Any of another
 // ctx.Query<T>() (exists), Contains (a substring of a column, or a list of values), DefaultIfEmpty (a left join), and
 // Celobus.Sdk.Linq.Query's methods (Label, Search, CreatedAt, UpdatedAt, the buckets Day .. Year, DaysAgo, Between,
-// Parse). A view's query (Views.From<T>()) and a model's (LakeModel.From<T>(), LakeModel.History<T>()) are analyzed as one. A call that depends on no row (a captured value, DateTime.UtcNow) is a
+// Parse) and Celobus.Sdk.Geo.Geo's (the spatial conditions and terms). A view's query (Views.From<T>()) and a model's (LakeModel.From<T>(), LakeModel.History<T>()) are analyzed as one. A call that depends on no row (a captured value, DateTime.UtcNow) is a
 // value computed before the query is sent, and allowed.
 
 using System.Collections.Immutable;
@@ -22,7 +22,7 @@ public sealed class QueryAnalyzer : DiagnosticAnalyzer
     public static readonly DiagnosticDescriptor Rule = new(
         Id,
         "A query cannot translate this",
-        "{0} cannot be part of a query: a query names columns and calls only what it translates (LINQ's aggregates, Any, Contains, DefaultIfEmpty, Query.Label, Query.Search, Query.Parse, Query's buckets and DaysAgo); compute it before the query or after reading the rows",
+        "{0} cannot be part of a query: a query names columns and calls only what it translates (LINQ's aggregates, Any, Contains, DefaultIfEmpty, Query.Label, Query.Search, Query.Parse, Query's buckets and DaysAgo, Geo's conditions and terms); compute it before the query or after reading the rows",
         "Celobus",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
@@ -83,6 +83,7 @@ public sealed class QueryAnalyzer : DiagnosticAnalyzer
     private static bool Translated(IMethodSymbol m) =>
         IsCtxQuery(m)
         || IsType(m.ContainingType, "Celobus.Sdk.Linq", "Query")
+        || IsType(m.ContainingType, "Celobus.Sdk.Geo", "Geo")
         || (IsType(m.ContainingType, "System.Linq", "Enumerable") && Aggregates.Contains(m.Name))
         || (IsType(m.ContainingType, "System.Linq", "Queryable") && m.Name == "Any")
         || (m.ContainingType?.SpecialType == SpecialType.System_String && m.Name == "Contains")

@@ -347,8 +347,9 @@ export function runSession(model: ServeModel, options: ServeOptions = {}): Promi
 
   const Celld = celldDefinition();
   const client = new Celld(addr, grpc.credentials.createInsecure(), {
-    "grpc.max_receive_message_length": 64 << 20,
-    "grpc.max_send_message_length": 64 << 20,
+    // a page of one row of the largest geometry (64 MiB of GeoJSON) fits
+    "grpc.max_receive_message_length": 68 << 20,
+    "grpc.max_send_message_length": 68 << 20,
   });
 
   let link: Link | undefined;

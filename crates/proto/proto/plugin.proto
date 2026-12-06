@@ -341,6 +341,12 @@ message DbValue {
     double double_value = 3;
     bool bool_value = 4;
     bytes bytes_value = 5;
+    // A `geometry` value (WGS84, longitude first), as written: a GeoJSON geometry's text, or its WKB. The platform
+    // parses and checks it (finite coordinates within ±180 and ±90, closed rings, no self-intersection; up to 64 MiB
+    // as GeoJSON text): an invalid one fails the call with `invalid`, its row and column in `DbErrorDetails`. A
+    // geometry is always read back as a GeoJSON geometry.
+    string geometry_geojson = 6;
+    bytes geometry_wkb = 7;
   }
 }
 message DbOrder { string field = 1; bool desc = 2; }
@@ -703,6 +709,11 @@ message QuerySource {
   // zone, with its `day` (a `date`): days from the day of `valid_from` up to the day before that of `valid_to`, and up
   // to today for the current version. A version that began and ended within a day, and a delete, have none.
   bool each_day = 9;
+  // A spatial join (the LAKE and ANALYTIC engines only): this source is joined (`join` INNER or LEFT, as any join) to
+  // the rows of an earlier source for which the predicate holds. It compares a geometry of this source with one of an
+  // earlier source (columns or geometry-valued terms of each side; never a literal, never `in_box`); `left` and
+  // `right` then stay unset (both set: `invalid`). On a large container side, compute it in a model or a load.
+  QuerySpatial spatial_on = 10;
 }
 
 // A column of a source, or the period it falls in (`bucket`): a `timestamp` column's moment, or a `date` column's
@@ -735,6 +746,7 @@ message QueryExpr {
     QueryExpr not = 3;
     QueryCompare compare = 4;
     QueryExists exists = 5;
+    QuerySpatial spatial = 6;   // the LAKE and ANALYTIC engines only
   }
 }
 message QueryExprs { repeated QueryExpr items = 1; }
@@ -758,8 +770,65 @@ message QueryTerm {
     QueryColumn column = 1;
     QueryAggregate aggregate = 2;
     int32 days_ago = 3;
+    QueryGeo geo = 4;   // the LAKE and ANALYTIC engines only
   }
 }
+
+// Spatial conditions and terms (the LAKE and ANALYTIC engines only; elsewhere `spatial_engine`). A geometry is WGS84,
+// longitude first; distances are in metres and areas in square metres, measured on the ellipsoid. A geometry and a
+// geometry-valued term are never a group key nor a plain order term (they are not comparable): group by an id, order
+// by a distance, an area or a length. A literal is `geometry_geojson` or `geometry_wkb`, checked as a written value.
+
+// A box of longitudes and latitudes: within ±180 and ±90, `south` ≤ `north`; `west` > `east` is a box across ±180.
+message GeoBox {
+  double west = 1;
+  double south = 2;
+  double east = 3;
+  double north = 4;
+}
+
+// What a spatial node compares or measures against.
+message GeoOperand {
+  oneof kind {
+    QueryTerm term = 1;     // a geometry column, or a geometry-valued term (of the same or another source)
+    DbValue literal = 2;    // `geometry_geojson` or `geometry_wkb` only
+  }
+}
+
+// A spatial predicate: `subject` (a geometry column or a geometry-valued term) tested by exactly one of the tests.
+message QuerySpatial {
+  QueryTerm subject = 1;
+  oneof test {
+    GeoOperand intersects = 2;   // the two share any point
+    GeoOperand contains = 3;     // the subject holds the other whole
+    GeoOperand within = 4;       // the subject lies whole inside the other
+    GeoDistance dwithin = 5;     // the subject is within `metres` of the other
+    GeoBox in_box = 6;           // the subject meets the box
+  }
+}
+
+// Another geometry and a distance: `metres` > 0, at most 20,037,509 (half the equator).
+message GeoDistance {
+  GeoOperand other = 1;
+  double metres = 2;
+}
+
+// A spatial term: exactly one function of a geometry-valued `subject` (a column, or another QueryGeo; a nested
+// term counts toward the condition's depth of 16).
+message QueryGeo {
+  QueryTerm subject = 1;
+  oneof fn {
+    GeoOperand distance = 2;   // a double: the shortest distance in metres
+    GeoUnit area = 3;          // a double: square metres
+    GeoUnit length = 4;        // a double: metres
+    GeoUnit centroid = 5;      // a geometry: its centre of mass
+    GeoUnit bbox = 6;          // a geometry: its bounding box
+    double simplify = 7;       // a geometry: simplified to this tolerance in metres (> 0), for drawing
+  }
+}
+
+// A function that takes nothing but its subject.
+message GeoUnit {}
 
 // COUNT counts rows (`column` unset); COUNT_DISTINCT the distinct values of a column; SUM (0 for none) and AVG of a
 // number; MIN and MAX of a comparable column (null for none). AVG of an integer or decimal column is a decimal with
@@ -787,6 +856,9 @@ message QuerySelect {
     // avatar) from the directory, which every reader may read; another row's label column through its
     // entity's rules (null when the caller may not read it)
     QueryColumn label = 3;
+    // a term: a spatial term (`geo`: a distance, an area, a simplified boundary ...); the LAKE and ANALYTIC engines
+    // only
+    QueryTerm term = 4;
   }
 }
 
@@ -1616,7 +1688,8 @@ message SyscallResult {
 
 message DbErrorDetails {
   int64 current_version = 1;   // version_conflict
-  string column = 2;           // unique_conflict
+  string column = 2;           // unique_conflict; the column of an invalid value
+  uint32 row = 3;              // the row of a write's invalid value, from 1 (0: not a row's)
 }
 
 message Empty {}

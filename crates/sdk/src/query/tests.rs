@@ -108,6 +108,7 @@ fn term(t: &pb::QueryTerm) -> Value {
         query_term::Kind::Column(c) => json!({ "column": column(c) }),
         query_term::Kind::Aggregate(a) => json!({ "aggregate": aggregate(a) }),
         query_term::Kind::DaysAgo(n) => json!({ "daysAgo": n }),
+        query_term::Kind::Geo(g) => json!({ "geo": geo(g) }),
     }
 }
 
@@ -119,7 +120,66 @@ fn value(v: &pb::DbValue) -> Value {
         Kind::DoubleValue(d) => json!({ "doubleValue": d }),
         Kind::BoolValue(b) => json!({ "boolValue": b }),
         Kind::BytesValue(_) => json!({ "bytesValue": "" }),
+        Kind::GeometryGeojson(s) => json!({ "geometryGeojson": s }),
+        Kind::GeometryWkb(b) => {
+            use base64::Engine as _;
+            json!({ "geometryWkb": base64::engine::general_purpose::STANDARD.encode(b) })
+        }
     }
+}
+
+/// A double of a spatial node: a whole one as an integer, as JavaScript prints it.
+fn number(d: f64) -> Value {
+    if d.fract() == 0.0 && d.abs() < 9_007_199_254_740_992.0 {
+        json!(d as i64)
+    } else {
+        json!(d)
+    }
+}
+
+fn operand(o: &pb::GeoOperand) -> Value {
+    use pb::geo_operand::Kind;
+    match o.kind.as_ref().unwrap() {
+        Kind::Term(t) => json!({ "term": term(t) }),
+        Kind::Literal(v) => json!({ "literal": value(v) }),
+    }
+}
+
+fn geo(g: &pb::QueryGeo) -> Value {
+    use pb::query_geo::Fn;
+    let mut v = json!({ "subject": term(g.subject.as_deref().unwrap()) });
+    match g.r#fn.as_ref().unwrap() {
+        Fn::Distance(o) => v["distance"] = operand(o),
+        Fn::Area(_) => v["area"] = json!({}),
+        Fn::Length(_) => v["length"] = json!({}),
+        Fn::Centroid(_) => v["centroid"] = json!({}),
+        Fn::Bbox(_) => v["bbox"] = json!({}),
+        Fn::Simplify(m) => v["simplify"] = number(*m),
+    }
+    v
+}
+
+fn spatial(x: &pb::QuerySpatial) -> Value {
+    use pb::query_spatial::Test;
+    let mut v = json!({ "subject": term(x.subject.as_ref().unwrap()) });
+    match x.test.as_ref().unwrap() {
+        Test::Intersects(o) => v["intersects"] = operand(o),
+        Test::Contains(o) => v["contains"] = operand(o),
+        Test::Within(o) => v["within"] = operand(o),
+        Test::Dwithin(d) => {
+            v["dwithin"] =
+                json!({ "other": operand(d.other.as_ref().unwrap()), "metres": number(d.metres) })
+        }
+        Test::InBox(b) => {
+            v["inBox"] = json!({
+                "west": number(b.west),
+                "south": number(b.south),
+                "east": number(b.east),
+                "north": number(b.north),
+            })
+        }
+    }
+    v
 }
 
 fn source(s: &pb::QuerySource) -> Value {
@@ -130,6 +190,7 @@ fn source(s: &pb::QuerySource) -> Value {
         ("join", (s.join != 0).then(|| json!(j.as_str_name()))),
         ("left", s.left.as_ref().map(column)),
         ("right", s.right.as_ref().map(column)),
+        ("spatialOn", s.spatial_on.as_ref().map(spatial)),
     ])
 }
 
@@ -138,6 +199,7 @@ fn expr(e: &pb::QueryExpr) -> Value {
         Node::And(l) => json!({ "and": { "items": l.items.iter().map(expr).collect::<Vec<_>>() } }),
         Node::Or(l) => json!({ "or": { "items": l.items.iter().map(expr).collect::<Vec<_>>() } }),
         Node::Not(i) => json!({ "not": expr(i) }),
+        Node::Spatial(x) => json!({ "spatial": spatial(x) }),
         Node::Exists(x) => json!({ "exists": obj(vec![
             ("source", x.source.as_ref().map(source)),
             ("filter", x.filter.as_deref().map(expr)),
@@ -171,6 +233,7 @@ pub(crate) fn tree_json(q: &pb::Query) -> Value {
                         Kind::Column(c) => json!({ "column": column(c) }),
                         Kind::Aggregate(a) => json!({ "aggregate": aggregate(a) }),
                         Kind::Label(c) => json!({ "label": column(c) }),
+                        Kind::Term(t) => json!({ "term": term(t) }),
                     })
                     .collect(),
             ),

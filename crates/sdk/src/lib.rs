@@ -47,6 +47,7 @@ pub mod error;
 pub mod files;
 #[cfg(test)]
 mod files_tests;
+pub mod geo;
 #[cfg(test)]
 mod history_tests;
 pub mod http;
@@ -147,7 +148,7 @@ pub mod prelude {
     pub use crate::message::{Call, Entity, Enum, Message};
     pub use crate::platform;
     pub use crate::plugin::Plugin;
-    pub use crate::query::{ColumnCompare, View, days_ago};
+    pub use crate::query::{ColumnCompare, Spatial, View, days_ago};
     pub use crate::settings::{Secret, Settings, SettingsChange};
     pub use crate::sql::{Exported, Read, Sql};
     pub use crate::texts::{Text, TextArg};

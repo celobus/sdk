@@ -1,6 +1,6 @@
 // A LINQ query over ctx.Query<T>() as the query tree of the session: the operators the C# compiler makes of query
 // syntax (Join; GroupJoin with SelectMany over DefaultIfEmpty, a left join; Where; GroupBy; OrderBy and ThenBy; Select;
-// Take), their lambdas read against the shape of the rows at that point (an entity under its alias, the anonymous
+// Take; a second `from` tied by a Geo condition, a spatial join), their lambdas read against the shape of the rows at that point (an entity under its alias, the anonymous
 // records of transparent identifiers and projections, a group's key and its elements), and the projection rebuilt
 // from the row's values. What it cannot translate is a NotSupportedException (500 `query_invalid` when read); the
 // analyzer CELOBUS060 reports most of it at compile time.
@@ -9,6 +9,7 @@ using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.Json;
+using Celobus.Sdk.Geo;
 using Celobus.V1;
 using Google.Protobuf;
 
@@ -144,6 +145,15 @@ internal static class Translator
         private Type _root = null!;
         private Engine? _engine;
 
+        /// <summary>A second <c>from</c> waiting for the spatial condition of the next <c>where</c> that joins it.</summary>
+        private QuerySource? _spatial;
+
+        private void NoPendingSpatial()
+        {
+            if (_spatial is not null)
+                throw No($"a second from ({_spatial.Entity}) not tied to an earlier source: join it (join .. on .. equals ..), or tie it by a Geo condition between the two in the where that follows");
+        }
+
         /// <summary>A root of the query, all of whose roots read one engine.</summary>
         private IQueryRoot? Root(Expression e)
         {
@@ -176,6 +186,9 @@ internal static class Translator
             MethodCallExpression { Method.Name: "Query" or "History", Method.DeclaringType: var d } m
                 when (d == typeof(Ctx) || d == typeof(Analytics) || d == typeof(Lake)) && !HasParameter(m)
                 => Evaluate(m) as IQueryRoot,
+            // Views.From<T>(), LakeModel.From<T>() inside a lambda (a second from)
+            MethodCallExpression m when m.Type.IsGenericType && m.Type.GetGenericTypeDefinition() == typeof(CelobusQuery<>)
+                && !HasParameter(m) => Evaluate(m) as IQueryRoot,
             _ => null,
         };
 
@@ -196,6 +209,7 @@ internal static class Translator
                 throw No($"{e}: a query starts from ctx.Query<T>() and goes on with LINQ's operators");
             Operator(m.Arguments[0]);
             var name = m.Method.Name;
+            if (name != "Where") NoPendingSpatial();
             switch (name)
             {
                 case "Where":
@@ -203,9 +217,23 @@ internal static class Translator
                     var l = Lambda(m.Arguments[1]);
                     var env = Env(l, _shape);
                     if (_shape is GroupShape)
+                    {
                         _tree.Having = And(_tree.Having, Cond(l.Body, env, true));
+                    }
                     else
-                        _tree.Filter = And(_tree.Filter, Cond(l.Body, env, false));
+                    {
+                        var cond = Cond(l.Body, env, false);
+                        if (_spatial is { } pending)
+                        {
+                            // the spatial condition that ties the second from to an earlier source: its join's
+                            var (on, rest) = Lift(cond, pending.Alias);
+                            pending.SpatialOn = on ?? throw No($"a second from ({pending.Entity}) whose where has no Geo condition between it and an earlier source (Geo.Within, Contains, Intersects or DWithin of a geometry of each)");
+                            _spatial = null;
+                            if (rest is null) break;
+                            cond = rest;
+                        }
+                        _tree.Filter = And(_tree.Filter, cond);
+                    }
                     break;
                 }
                 case "Select":
@@ -254,11 +282,19 @@ internal static class Translator
                         outer = true;
                         body = d.Arguments[0];
                     }
-                    if (Resolve(body, Env(collection, _shape)) is not PendingJoin pending)
-                        throw No("from .. in .. other than a join's group (join .. into g from x in g.DefaultIfEmpty())");
-                    pending.Source.Join = outer ? QuerySource.Types.Join.Left : QuerySource.Types.Join.Inner;
-                    _tree.Sources.Add(pending.Source);
-                    var joined = new SourceShape(pending.Source.Alias, pending.Entity);
+                    SourceShape joined;
+                    if (Spatial(body, collection, m, outer) is { } spatial)
+                    {
+                        joined = spatial;
+                    }
+                    else
+                    {
+                        if (Resolve(body, Env(collection, _shape)) is not PendingJoin pending)
+                            throw No("from .. in .. other than a join's group (join .. into g from x in g.DefaultIfEmpty()) or a source tied by a Geo condition");
+                        pending.Source.Join = outer ? QuerySource.Types.Join.Left : QuerySource.Types.Join.Inner;
+                        _tree.Sources.Add(pending.Source);
+                        joined = new SourceShape(pending.Source.Alias, pending.Entity);
+                    }
                     if (m.Arguments.Count == 3)
                     {
                         var result = Lambda(m.Arguments[2]);
@@ -283,6 +319,7 @@ internal static class Translator
                     foreach (var v in Leaves(key))
                     {
                         if (v.IsAggregate) throw No("a group by an aggregate");
+                        if (v.Term?.Geo is not null) throw No($"a group by a Geo term ({keyL.Body}): group by an id or another column");
                         var c = v.Column ?? v.LabelOf!;
                         if (!_tree.GroupBy.Contains(c)) _tree.GroupBy.Add(c);
                     }
@@ -303,6 +340,7 @@ internal static class Translator
                     var v = Resolve(l.Body, Env(l, _shape)) as ValueShape
                             ?? throw No($"order by {l.Body}: a column or an aggregate");
                     if (v.Term is null) throw No("an order by a label");
+                    if (GeometryValued(v)) throw No($"order by {l.Body}: a geometry is not ordered (order by a distance, an area or a length)");
                     _tree.Order.Add(new QueryOrder { Term = v.Term, Desc = name.EndsWith("Descending", StringComparison.Ordinal) });
                     break;
                 }
@@ -316,6 +354,7 @@ internal static class Translator
 
         public (Celobus.V1.Query, List<(string, QueryTerm)>) FinishView(Type row)
         {
+            NoPendingSpatial();
             if (_tree.Order.Count > 0 || _tree.Limit > 0) throw No("an order or a limit in a view: order and limit its reads");
             if (_shape is not RecordShape { Build: { } build } record || build.Type != row)
                 throw No($"a view's rows other than select new {row.Name}(..) of its columns");
@@ -331,6 +370,7 @@ internal static class Translator
 
         public (Celobus.V1.Query, List<(string, QueryTerm)>) FinishLoad()
         {
+            NoPendingSpatial();
             if (_tree.Order.Count > 0 || _tree.Limit > 0) throw No("an order or a limit in a load");
             if (_shape is not RecordShape { Build: not null } record)
                 throw No("a load's rows other than select new { .. } of the entity's columns");
@@ -346,6 +386,7 @@ internal static class Translator
 
         public Translated Finish(Type element)
         {
+            NoPendingSpatial();
             if (_shape is SourceShape hist && hist.Entity == element && Schema.IsHistoryRow(element)
                 && hist.Alias == _tree.Sources[0].Alias)
             {
@@ -379,6 +420,7 @@ internal static class Translator
                     { LabelOf: { } c } => new QuerySelect { Label = c },
                     { Term.Column: { } c } => new QuerySelect { Column = c },
                     { Term.Aggregate: { } a } => new QuerySelect { Aggregate = a },
+                    { Term.Geo: not null } => new QuerySelect { Term = v.Term },
                     _ => throw No("an empty select item"),
                 });
             }
@@ -509,6 +551,7 @@ internal static class Translator
         /// <summary>A label, a bucket, a parsed text, a relative day, or an aggregate of a group.</summary>
         private Shape? Call(MethodCallExpression m, Dictionary<ParameterExpression, Shape> env)
         {
+            if (m.Method.DeclaringType == typeof(Geo.Geo)) return GeoTerm(m, env);
             if (m.Method.DeclaringType == typeof(Linq.Query) && m.Method.Name == nameof(Linq.Query.Label))
             {
                 var c = Column(Resolve(m.Arguments[0], env), "a label");
@@ -692,6 +735,11 @@ internal static class Translator
 
         private QueryExpr CallCond(MethodCallExpression m, Dictionary<ParameterExpression, Shape> env, bool having)
         {
+            if (m.Method.DeclaringType == typeof(Geo.Geo))
+            {
+                if (having) throw No($"{m}: a Geo condition after group by (put it in the where before the group)");
+                return new QueryExpr { Spatial = SpatialCond(m, env) };
+            }
             // full-text search
             if (m.Method.DeclaringType == typeof(Linq.Query) && m.Method.Name == nameof(Linq.Query.Search))
             {
@@ -751,6 +799,219 @@ internal static class Translator
             if (m.Type == typeof(bool) && Term(m, env) is { Term: { } b })
                 return Compared(b, DbCondition.Types.Op.Eq, [true], false);
             throw No($"{m.Method.DeclaringType?.Name}.{m.Method.Name} in a condition");
+        }
+
+        // --- spatial ------------------------------------------------------------------------------------------------
+
+        /// <summary>
+        /// A second <c>from</c> of a source (a spatial join): <c>from d in X</c>, its tie in the next <c>where</c>; or
+        /// <c>from d in X.Where(d =&gt; Geo..)</c> (with <c>.DefaultIfEmpty()</c>: a left join), its tie on the source.
+        /// Null when the collection is not a source (a join's group).
+        /// </summary>
+        private SourceShape? Spatial(Expression body, LambdaExpression collection, MethodCallExpression m, bool outer)
+        {
+            LambdaExpression? on = null;
+            if (body is MethodCallExpression { Method.Name: "Where" } w && w.Method.DeclaringType == typeof(Queryable)
+                && RootOf(w.Arguments[0]) is not null)
+            {
+                on = Lambda(w.Arguments[1]);
+                body = w.Arguments[0];
+            }
+            if (RootOf(body) is null) return null;
+            var root = Root(body)!;
+            if (root.History) throw No("a second from of a history: a history is the root of its query");
+            var name = on?.Parameters[0].Name
+                       ?? (m.Arguments.Count == 3 ? Lambda(m.Arguments[2]).Parameters[1].Name : null);
+            var alias = AliasFor(root.Entity, name);
+            var source = new QuerySource
+            {
+                Entity = Canonical(root.Entity),
+                Alias = alias,
+                Join = outer ? QuerySource.Types.Join.Left : QuerySource.Types.Join.Inner,
+            };
+            var shape = new SourceShape(alias, root.Entity);
+            if (on is not null)
+            {
+                var env = new Dictionary<ParameterExpression, Shape>(Env(collection, _shape)) { [on.Parameters[0]] = shape };
+                var cond = Cond(on.Body, env, false);
+                var (tie, rest) = Lift(cond, alias);
+                if (tie is null || rest is not null)
+                    throw No($"from {name} in {Canonical(root.Entity)}.Where({on.Body}): a source's Where holds one Geo condition between it and an earlier source (Geo.Within, Contains, Intersects or DWithin of a geometry of each), its join's; filter in the where after it");
+                source.SpatialOn = tie;
+            }
+            else if (outer)
+            {
+                throw No($"from {name} in {Canonical(root.Entity)}.DefaultIfEmpty(): a left spatial join puts its Geo condition on the source, from x in X.Where(x => Geo.Within(..)).DefaultIfEmpty()");
+            }
+            else
+            {
+                _spatial = source;
+            }
+            _tree.Sources.Add(source);
+            return shape;
+        }
+
+        /// <summary>
+        /// The first spatial condition among a condition's top-level <c>&amp;&amp;</c> that ties <paramref name="alias"/>
+        /// to an earlier source (a geometry of each), and what is left of the condition without it (null: nothing).
+        /// </summary>
+        private static (QuerySpatial? Tie, QueryExpr? Left) Lift(QueryExpr e, string alias)
+        {
+            if (e.Spatial is { } s && Ties(s, alias)) return (s, null);
+            if (e.And is { } and)
+            {
+                for (var i = 0; i < and.Items.Count; i++)
+                {
+                    var (tie, rest) = Lift(and.Items[i], alias);
+                    if (tie is null) continue;
+                    var items = and.Items.ToList();
+                    if (rest is null) items.RemoveAt(i);
+                    else items[i] = rest;
+                    return (tie, items.Count switch
+                    {
+                        0 => null,
+                        1 => items[0],
+                        _ => new QueryExpr { And = new QueryExprs { Items = { items } } },
+                    });
+                }
+            }
+            return (null, e);
+        }
+
+        /// <summary>Whether a spatial condition compares a geometry of <paramref name="alias"/> with one of another source.</summary>
+        private static bool Ties(QuerySpatial s, string alias)
+        {
+            var other = s.TestCase switch
+            {
+                QuerySpatial.TestOneofCase.Intersects => s.Intersects,
+                QuerySpatial.TestOneofCase.Contains => s.Contains,
+                QuerySpatial.TestOneofCase.Within => s.Within,
+                QuerySpatial.TestOneofCase.Dwithin => s.Dwithin.Other,
+                _ => null,
+            };
+            if (other?.Term is null) return false;
+            var a = Aliases(s.Subject);
+            var b = Aliases(other.Term);
+            return (a.Contains(alias) && b.Count > 0 && !b.Contains(alias)) || (b.Contains(alias) && a.Count > 0 && !a.Contains(alias));
+        }
+
+        private static HashSet<string> Aliases(QueryTerm t)
+        {
+            var found = new HashSet<string>();
+            void Walk(QueryTerm x)
+            {
+                switch (x.KindCase)
+                {
+                    case QueryTerm.KindOneofCase.Column:
+                        found.Add(x.Column.Source);
+                        break;
+                    case QueryTerm.KindOneofCase.Aggregate when x.Aggregate.Column is { } c:
+                        found.Add(c.Source);
+                        break;
+                    case QueryTerm.KindOneofCase.Geo:
+                        Walk(x.Geo.Subject);
+                        if (x.Geo.Distance?.Term is { } d) Walk(d);
+                        break;
+                }
+            }
+            Walk(t);
+            return found;
+        }
+
+        /// <summary>Whether a value of a row is a geometry: a geometry column, or a Geo term that is one.</summary>
+        private static bool GeometryValued(ValueShape v) => v.Term switch
+        {
+            { Column: not null } => (Nullable.GetUnderlyingType(v.Type) ?? v.Type) == typeof(Geometry),
+            { Geo: { } g } => g.FnCase is QueryGeo.FnOneofCase.Centroid or QueryGeo.FnOneofCase.Bbox or QueryGeo.FnOneofCase.Simplify,
+            _ => false,
+        };
+
+        /// <summary>The geometry a Geo call is of: a geometry column of a source, or a Geo term that is a geometry.</summary>
+        private QueryTerm GeoSubject(MethodCallExpression m, Expression e, Dictionary<ParameterExpression, Shape> env)
+        {
+            while (e is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } u) e = u.Operand;
+            if (Resolve(e, env) is not ValueShape { Term: { } term } v || v.IsAggregate || !GeometryValued(v))
+                throw No($"Geo.{m.Method.Name} of {e}: a Geo condition or term is of a geometry column (a Geometry member) or of a Geo term that is a geometry (Centroid, Bbox, Simplify)");
+            return term;
+        }
+
+        /// <summary>The other geometry of a Geo call: a geometry of the rows (a column, a term), or a value sent as its GeoJSON.</summary>
+        private GeoOperand GeoOther(MethodCallExpression m, Expression e, Dictionary<ParameterExpression, Shape> env)
+        {
+            if (HasParameter(e)) return new GeoOperand { Term = GeoSubject(m, e, env) };
+            return Evaluate(e) switch
+            {
+                Geometry g => new GeoOperand { Literal = new DbValue { GeometryGeojson = g.ToGeoJson() } },
+                null => throw No($"Geo.{m.Method.Name} with no geometry ({e} is null)"),
+                var x => throw No($"Geo.{m.Method.Name} with {x.GetType().Name}: a Geometry"),
+            };
+        }
+
+        private static double Number(Expression e) => Convert.ToDouble(Evaluate(e), CultureInfo.InvariantCulture);
+
+        /// <summary>A spatial condition: Geo.Within, Contains, Intersects, DWithin, InBox.</summary>
+        private QuerySpatial SpatialCond(MethodCallExpression m, Dictionary<ParameterExpression, Shape> env)
+        {
+            var name = m.Method.Name;
+            if (name is not (nameof(Geo.Geo.Within) or nameof(Geo.Geo.Contains) or nameof(Geo.Geo.Intersects)
+                or nameof(Geo.Geo.DWithin) or nameof(Geo.Geo.InBox)))
+                throw No($"Geo.{name} as a condition (Within, Contains, Intersects, DWithin, InBox; compare a distance, an area or a length)");
+            if (name == nameof(Geo.Geo.InBox))
+            {
+                return new QuerySpatial
+                {
+                    Subject = GeoSubject(m, m.Arguments[0], env),
+                    InBox = new GeoBox
+                    {
+                        West = Number(m.Arguments[1]), South = Number(m.Arguments[2]),
+                        East = Number(m.Arguments[3]), North = Number(m.Arguments[4]),
+                    },
+                };
+            }
+            var (a, b) = (m.Arguments[0], m.Arguments[1]);
+            // a value first (Geo.Contains(area, p.Geom)): the rows' geometry is the subject, the test turned around
+            if (!HasParameter(a) && HasParameter(b))
+            {
+                (a, b) = (b, a);
+                name = name switch
+                {
+                    nameof(Geo.Geo.Within) => nameof(Geo.Geo.Contains),
+                    nameof(Geo.Geo.Contains) => nameof(Geo.Geo.Within),
+                    _ => name,
+                };
+            }
+            var s = new QuerySpatial { Subject = GeoSubject(m, a, env) };
+            var other = GeoOther(m, b, env);
+            switch (name)
+            {
+                case nameof(Geo.Geo.Within): s.Within = other; break;
+                case nameof(Geo.Geo.Contains): s.Contains = other; break;
+                case nameof(Geo.Geo.Intersects): s.Intersects = other; break;
+                default: s.Dwithin = new GeoDistance { Other = other, Metres = Number(m.Arguments[2]) }; break;
+            }
+            return s;
+        }
+
+        /// <summary>A spatial term: Geo.Distance, Area, Length (numbers), Centroid, Bbox, Simplify (geometries).</summary>
+        private ValueShape GeoTerm(MethodCallExpression m, Dictionary<ParameterExpression, Shape> env)
+        {
+            var g = new QueryGeo { Subject = GeoSubject(m, m.Arguments[0], env) };
+            switch (m.Method.Name)
+            {
+                case nameof(Geo.Geo.Distance):
+                    if (!HasParameter(m.Arguments[0]))
+                        throw No($"{m}: the distance of a value (put the rows' geometry first)");
+                    g.Distance = GeoOther(m, m.Arguments[1], env);
+                    break;
+                case nameof(Geo.Geo.Area): g.Area = new GeoUnit(); break;
+                case nameof(Geo.Geo.Length): g.Length = new GeoUnit(); break;
+                case nameof(Geo.Geo.Centroid): g.Centroid = new GeoUnit(); break;
+                case nameof(Geo.Geo.Bbox): g.Bbox = new GeoUnit(); break;
+                case nameof(Geo.Geo.Simplify): g.Simplify = Number(m.Arguments[1]); break;
+                default:
+                    throw No($"Geo.{m.Method.Name} as a value (Distance, Area, Length, Centroid, Bbox, Simplify; Within .. InBox are conditions)");
+            }
+            return new ValueShape(new QueryTerm { Geo = g }, null, m.Type);
         }
 
         // --- values -------------------------------------------------------------------------------------------------

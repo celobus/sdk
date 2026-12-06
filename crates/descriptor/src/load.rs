@@ -80,6 +80,7 @@ impl Load {
             group_by: self.group_by.clone(),
             having: self.having.clone(),
             columns: self.columns.clone(),
+            analytic_only: false,
         }
     }
 
@@ -169,6 +170,10 @@ fn code(c: &'static str) -> &'static str {
         "E_VIEW_MESSAGE" => "E_LOAD_ENTITY",
         "E_VIEW_GROUP" => "E_LOAD_GROUP",
         "E_VIEW_PARSE" => "E_LOAD_PARSE",
+        "E_VIEW_SPATIAL_TYPE" => "E_LOAD_SPATIAL_TYPE",
+        "E_VIEW_SPATIAL_JOIN" => "E_LOAD_SPATIAL_JOIN",
+        "E_VIEW_SPATIAL_VALUE" => "E_LOAD_SPATIAL_VALUE",
+        "E_VIEW_GEOMETRY_GROUP" => "E_LOAD_GEOMETRY_GROUP",
         _ => "E_LOAD",
     }
 }
@@ -361,6 +366,17 @@ fn entities(d: &Descriptor, errors: &mut Vec<Error>) {
                     format!("{p}.olap_key"),
                     format!("{k} is named twice in the key of {}", e.name),
                 );
+            }
+            if ColumnType::of(d, f) == Some(ColumnType::Geometry) {
+                err(
+                    "E_OLAP_KEY",
+                    format!("{p}.olap_key"),
+                    format!(
+                        "{}.{k} is a geometry: a geometry cannot key a row (it is not compared exactly); key by an id",
+                        e.name
+                    ),
+                );
+                continue;
             }
             let plain = !f.repeated
                 && !f.encrypted

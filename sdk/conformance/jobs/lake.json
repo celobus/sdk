@@ -1,5 +1,5 @@
 {
-  "about": "The lake calls of jobsdemo, the same from every SDK: each step is a request (`endpoint`, `body`) or a job's run (`job`, `run`, `attempt`, `payload`) a fake platform sends, and what the plugin must send and answer (`expect`): its answer, each LakeWrite chunk (its members, its rows counted, the first and last row as JSON, a text over 64 bytes as its length), each query (`query/lake.json`: the shared tree) and each LakeRefresh (its table and partition filter). The fake answers a chunk with write 41 and the rows so far, commits with `last`, skips an append keyed `seen` and refuses one keyed `busy` with lake_busy and one keyed `partitions` with lake_partitions_limit; it answers a refresh of partitions with 2 stale partitions; it answers a refresh of task_hours, budget_copy and a whole open_by_day, refuses a refresh whose filter names no partition (invalid), and refuses the others each with a code of its own (lake_model_rows_limit, lake_model_parse, lake_model_changed, unavailable); it answers a history read with two changes of a task as objects; it answers a request for loads with the ticket t-1, pending, and follows a ticket by its id (t-1 is building until it is asked twice, then done; rows, time, dup, invalid, failed and blank failed with that code or none; busy and gone are refused), each request and ticket's state listed under `loads`; a step's `refuse` is the code the fake refuses its request for loads and its queries with. sdk/conformance/jobs/rust/tests/lake.rs runs it.",
+  "about": "The lake calls of jobsdemo, the same from every SDK: each step is a request (`endpoint`, `body`) or a job's run (`job`, `run`, `attempt`, `payload`) a fake platform sends, and what the plugin must send and answer (`expect`): its answer, each LakeWrite chunk (its members, its rows counted, the first and last row as JSON, a text over 64 bytes as its length), each query (`query/lake.json` and `query/geo_near.json`: the shared trees) and each LakeRefresh (its table and partition filter). The fake answers a chunk with write 41 and the rows so far, commits with `last`, skips an append keyed `seen` and refuses one keyed `busy` with lake_busy and one keyed `partitions` with lake_partitions_limit; it answers a refresh of partitions with 2 stale partitions; it answers a refresh of task_hours, budget_copy and a whole open_by_day, refuses a refresh whose filter names no partition (invalid), and refuses the others each with a code of its own (lake_model_rows_limit, lake_model_parse, lake_model_changed, unavailable); it answers a history read with two changes of a task as objects and a query of poi with two pharmacies (an id, a GeoJSON point, metres); it answers a request for loads with the ticket t-1, pending, and follows a ticket by its id (t-1 is building until it is asked twice, then done; rows, time, dup, invalid, failed and blank failed with that code or none; busy and gone are refused), each request and ticket's state listed under `loads`; a step's `refuse` is the code the fake refuses its request for loads and its queries with. sdk/conformance/jobs/rust/tests/lake.rs runs it.",
   "steps": [
     {
       "body": {
@@ -353,12 +353,45 @@
       "endpoint": "LoadTasks",
       "expect": {
         "answer": {
-          "code": "bulk_limit",
-          "status": 422
+          "body": {
+            "rows": "1",
+            "skipped": false
+          },
+          "status": 200
         },
-        "writes": []
+        "writes": [
+          {
+            "filter": {
+              "condition": {
+                "field": "loaded_on",
+                "op": "EQ",
+                "values": [
+                  {
+                    "stringValue": "2026-11-20"
+                  }
+                ]
+              }
+            },
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "<5242882 bytes>"
+            },
+            "key": "",
+            "last": true,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "<5242882 bytes>"
+            },
+            "mode": "REPLACE",
+            "rows": 1,
+            "table": "task_load",
+            "write": "0"
+          }
+        ]
       },
-      "name": "a row over 4 MiB is refused before sending"
+      "name": "a row over 4 MiB goes alone in its chunk"
     },
     {
       "body": {
@@ -1449,6 +1482,119 @@
         "writes": []
       },
       "name": "a refresh of partitions naming none sends an empty filter: refused, 400 invalid"
+    },
+    {
+      "body": {
+        "rows": 3
+      },
+      "endpoint": "LoadDistricts",
+      "expect": {
+        "answer": {
+          "body": {
+            "rows": "3"
+          },
+          "status": 200
+        },
+        "writes": [
+          {
+            "first": {
+              "geom": {
+                "coordinates": [
+                  [
+                    [
+                      44.705,
+                      41.705
+                    ],
+                    [
+                      44.715,
+                      41.705
+                    ],
+                    [
+                      44.715,
+                      41.715
+                    ],
+                    [
+                      44.705,
+                      41.715
+                    ],
+                    [
+                      44.705,
+                      41.705
+                    ]
+                  ]
+                ],
+                "type": "Polygon"
+              },
+              "level": 6,
+              "name": "d0",
+              "osmId": "1000"
+            },
+            "key": "",
+            "last": true,
+            "lastRow": {
+              "geom": {
+                "coordinates": [
+                  [
+                    [
+                      44.725,
+                      41.705
+                    ],
+                    [
+                      44.735,
+                      41.705
+                    ],
+                    [
+                      44.735,
+                      41.715
+                    ],
+                    [
+                      44.725,
+                      41.715
+                    ],
+                    [
+                      44.725,
+                      41.705
+                    ]
+                  ]
+                ],
+                "type": "Polygon"
+              },
+              "level": 6,
+              "name": "d2",
+              "osmId": "1002"
+            },
+            "mode": "MERGE",
+            "rows": 3,
+            "table": "district",
+            "write": "0"
+          }
+        ]
+      },
+      "name": "a write of districts carries their boundaries as GeoJSON"
+    },
+    {
+      "body": {},
+      "endpoint": "NearPharmacies",
+      "expect": {
+        "answer": {
+          "body": {
+            "lon": 44.7925,
+            "metres": 48.25,
+            "nearest": "1001",
+            "rows": 2
+          },
+          "status": 200
+        },
+        "queries": [
+          {
+            "engine": "LAKE",
+            "mode": "ALL",
+            "query": "query/geo_near.json"
+          }
+        ],
+        "writes": []
+      },
+      "name": "the nearest pharmacies: a spatial lake query, geometries and distances read back"
     }
   ]
 }

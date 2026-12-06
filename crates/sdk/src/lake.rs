@@ -108,7 +108,7 @@ use crate::{
     error::{Error, Result},
     message::Message,
     query::{
-        Alias, ColCmp, Columns, Comparable, Cond, JoinRef, Nullity, Query, Queryable, View,
+        Alias, Columns, Comparable, Cond, JoinOn, JoinRef, Nullity, Query, Queryable, View,
         ViewValue,
     },
     types::Timestamp,
@@ -316,17 +316,21 @@ impl<T: LakeTable + Send + 'static> IntoFuture for Append<T> {
     }
 }
 
-/// The rows as chunks of at most [`CHUNK_ROWS`] rows and [`CHUNK_BYTES`] bytes.
+/// The largest row of a write: alone in its chunk, within a session's message (a geometry may be up to 64 MiB).
+const ROW_BYTES: usize = crate::session::MAX_MESSAGE - (1 << 20);
+
+/// The rows as chunks of at most [`CHUNK_ROWS`] rows and [`CHUNK_BYTES`] bytes; a row larger than [`CHUNK_BYTES`]
+/// (a large geometry) goes alone in a chunk of its own.
 pub(crate) fn chunks<T: Message>(rows: impl IntoIterator<Item = T>) -> Result<Vec<Vec<Bytes>>> {
     let mut out: Vec<Vec<Bytes>> = vec![vec![]];
     let (mut size, mut n) = (0usize, 0u64);
     for r in rows {
         let b = Bytes::from(serde_json::to_vec(&r.to_json())?);
-        if b.len() > CHUNK_BYTES {
+        if b.len() > ROW_BYTES {
             return Err(Error::new(
                 422,
                 "bulk_limit",
-                format!("a row of {} is over {} MiB", T::NAME, CHUNK_BYTES >> 20),
+                format!("a row of {} is over {} MiB", T::NAME, ROW_BYTES >> 20),
             ));
         }
         n += 1;
@@ -338,7 +342,7 @@ pub(crate) fn chunks<T: Message>(rows: impl IntoIterator<Item = T>) -> Result<Ve
             ));
         }
         let last = out.last_mut().expect("a chunk");
-        if last.len() == CHUNK_ROWS || size + b.len() > CHUNK_BYTES {
+        if !last.is_empty() && (last.len() == CHUNK_ROWS || size + b.len() > CHUNK_BYTES) {
             out.push(vec![]);
             size = 0;
         }
@@ -548,15 +552,16 @@ impl<T: LakeTable> Model<T> {
         }
     }
 
-    /// Joins `S` on two equal columns (`Stock::sku.eq_col(Product::sku)`).
-    pub fn join_on<S: Queryable>(self, on: ColCmp) -> Self {
+    /// Joins `S` on two equal columns (`Stock::sku.eq_col(Product::sku)`), or on a spatial condition (a spatial join,
+    /// computed in batches of the containing side: `Poi::geom.within(District::geom)`).
+    pub fn join_on<S: Queryable>(self, on: impl JoinOn) -> Self {
         Model {
             view: self.view.join_on::<S>(on),
             ..self
         }
     }
 
-    pub fn left_join_on<S: Queryable>(self, on: ColCmp) -> Self {
+    pub fn left_join_on<S: Queryable>(self, on: impl JoinOn) -> Self {
         Model {
             view: self.view.left_join_on::<S>(on),
             ..self
@@ -732,14 +737,15 @@ impl<E: crate::message::Entity + Queryable + Message> Load<E> {
         }
     }
 
-    /// Joins `S` on two equal columns (`Stock::sku.eq_col(Price::sku)`).
-    pub fn join_on<S: Queryable>(self, on: ColCmp) -> Self {
+    /// Joins `S` on two equal columns (`Stock::sku.eq_col(Price::sku)`), or on a spatial condition (a spatial join,
+    /// computed in batches of the containing side).
+    pub fn join_on<S: Queryable>(self, on: impl JoinOn) -> Self {
         Load {
             view: self.view.join_on::<S>(on),
         }
     }
 
-    pub fn left_join_on<S: Queryable>(self, on: ColCmp) -> Self {
+    pub fn left_join_on<S: Queryable>(self, on: impl JoinOn) -> Self {
         Load {
             view: self.view.left_join_on::<S>(on),
         }

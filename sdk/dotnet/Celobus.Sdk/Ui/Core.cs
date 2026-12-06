@@ -190,6 +190,7 @@ internal static class UiJson
             FieldKind.Date => "date",
             FieldKind.Bytes => "bytes",
             FieldKind.Json => "json",
+            FieldKind.Geometry => "geometry",
             FieldKind.File => "file",
             FieldKind.Secret => "secret",
             FieldKind.Message => $"message:{element.Name}",

@@ -34,6 +34,7 @@
     <None Include="../../conformance/query/weekly.json" Link="conformance/weekly.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../conformance/texts/vectors.json" Link="conformance/texts-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../conformance/query/estimates.json" Link="conformance/estimates.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../conformance/query/geo_near.json" Link="conformance/geo_near.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <!-- locales/de.yaml for LocaleTests: embedded by the line a project that references the SDK's sources writes -->

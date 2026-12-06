@@ -92,6 +92,7 @@
 //! # Ok(()) }
 //! ```
 
+mod geo;
 mod select;
 mod terms;
 
@@ -109,6 +110,9 @@ use crate::types::{Id, Timestamp};
 
 mod view;
 
+pub use geo::{
+    Fixed, GeoArg, GeoCond, GeoExpr, GeoFn, GeoValue, JoinOn, Measure, On, Spatial, Src,
+};
 pub use select::{Cons, Free, Has, Here, Item, Nil, One, Selection, There};
 pub use terms::{
     ACol, Agg, Alias, Averaged, Bucket, Bucketable, ColCmp, Column, ColumnCompare, Columns,
@@ -227,7 +231,7 @@ impl<R: Queryable, S> Query<R, S> {
         add_join(&mut self.tree, &mut self.error, entity, alias, left, on)
     }
 
-    fn add_join_on(&mut self, entity: String, alias: String, left: bool, on: ColCmp) {
+    fn add_join_on(&mut self, entity: String, alias: String, left: bool, on: On) {
         add_join_on(&mut self.tree, &mut self.error, entity, alias, left, on)
     }
 
@@ -246,14 +250,16 @@ impl<R: Queryable, S> Query<R, S> {
     }
 
     /// Joins `T` on two columns of one entity's keys (`Invoice::customer_id.eq_col(Order::customer_id)`): one a
-    /// column of `T`, the other of an entity of the query.
-    pub fn join_on<T: Queryable>(mut self, on: ColCmp) -> Query<R, Cons<T, Req, S>> {
-        self.add_join_on(canonical::<T>(), default_alias::<T>(), false, on);
+    /// column of `T`, the other of an entity of the query; or (a spatial join, on the lake and the analytic copy) on a
+    /// spatial condition between a geometry of `T` and one of an earlier source
+    /// (`join_on::<District>(Poi::geom.within(District::geom))`).
+    pub fn join_on<T: Queryable>(mut self, on: impl JoinOn) -> Query<R, Cons<T, Req, S>> {
+        self.add_join_on(canonical::<T>(), default_alias::<T>(), false, on.join_on());
         self.retype()
     }
 
-    pub fn left_join_on<T: Queryable>(mut self, on: ColCmp) -> Query<R, Cons<T, Opt, S>> {
-        self.add_join_on(canonical::<T>(), default_alias::<T>(), true, on);
+    pub fn left_join_on<T: Queryable>(mut self, on: impl JoinOn) -> Query<R, Cons<T, Opt, S>> {
+        self.add_join_on(canonical::<T>(), default_alias::<T>(), true, on.join_on());
         self.retype()
     }
 
@@ -268,8 +274,12 @@ impl<R: Queryable, S> Query<R, S> {
         self
     }
 
-    pub fn join_on_as<T: Queryable, N: Nullity>(mut self, a: &Alias<T, N>, on: ColCmp) -> Self {
-        self.add_join_on(canonical::<T>(), a.name.clone(), N::LEFT, on);
+    pub fn join_on_as<T: Queryable, N: Nullity>(
+        mut self,
+        a: &Alias<T, N>,
+        on: impl JoinOn,
+    ) -> Self {
+        self.add_join_on(canonical::<T>(), a.name.clone(), N::LEFT, on.join_on());
         self
     }
 
@@ -417,15 +427,28 @@ fn push_join(
     });
 }
 
-/// Joins `entity` on two equal columns, one of it and one of a source of the tree.
+/// Joins `entity` on two equal columns, one of it and one of a source of the tree, or on a spatial condition.
 pub(crate) fn add_join_on(
     tree: &mut pb::Query,
     error: &mut Option<String>,
     entity: String,
     alias: String,
     left: bool,
-    on: ColCmp,
+    on: On,
 ) {
+    let on = match on {
+        On::Columns(c) => c,
+        On::Spatial(spatial) => {
+            tree.sources.push(pb::QuerySource {
+                entity,
+                alias,
+                join: if left { Join::Left } else { Join::Inner } as i32,
+                spatial_on: Some(spatial),
+                ..Default::default()
+            });
+            return;
+        }
+    };
     let Some(right) = on.right_column().cloned().filter(|_| on.op == Op::Eq) else {
         fail(
             error,
@@ -722,5 +745,7 @@ impl Ctx {
     }
 }
 
+#[cfg(test)]
+mod geo_tests;
 #[cfg(test)]
 mod tests;

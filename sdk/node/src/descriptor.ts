@@ -43,7 +43,7 @@ const LAKE_NAME = /^[a-z][a-z0-9_]{0,31}$/;
 const HISTORY_COLUMNS = ["valid_from", "valid_to", "change", "changed_by", "changed_by_kind", "changed_by_plugin", "day", "seq"];
 
 /** The scalar types a lake column holds. */
-const LAKE_SCALARS = ["string", "bool", "int32", "int64", "double", "decimal", "uuid", "timestamp", "date", "bytes", "json"];
+const LAKE_SCALARS = ["string", "bool", "int32", "int64", "double", "decimal", "uuid", "timestamp", "date", "bytes", "json", "geometry"];
 
 /** Whether a field is of a type a lake column holds: a single scalar, enum or ref (never a list or a message). */
 function lakeType(f: DescriptorField): boolean {

@@ -197,6 +197,36 @@
         "write"
       ],
       "timeout_ms": 30000
+    },
+    {
+      "auth": "user",
+      "description": "Writes districts with their boundaries to the lake.",
+      "idempotency": "off",
+      "input": "LoadDistrictsRequest",
+      "name": "LoadDistricts",
+      "output": "LoadDistrictsReply",
+      "roles": [
+        "member"
+      ],
+      "scopes": [
+        "write"
+      ],
+      "timeout_ms": 30000
+    },
+    {
+      "auth": "user",
+      "description": "Reads the pharmacies nearest a point.",
+      "idempotency": "off",
+      "input": "NearPharmaciesRequest",
+      "name": "NearPharmacies",
+      "output": "NearPharmaciesReply",
+      "roles": [
+        "member"
+      ],
+      "scopes": [
+        "write"
+      ],
+      "timeout_ms": 30000
     }
   ],
   "entities": [
@@ -570,6 +600,76 @@
       "soft_delete": false,
       "storage": "olap",
       "version": false
+    },
+    {
+      "append_only": false,
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:jobsdemo.place"
+        },
+        {
+          "description": "",
+          "name": "name",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "location",
+          "number": 3,
+          "optional": true,
+          "repeated": false,
+          "type": "geometry"
+        }
+      ],
+      "key": "uuid",
+      "label": "name",
+      "message": "Place",
+      "name": "place",
+      "soft_delete": false,
+      "version": false
+    },
+    {
+      "append_only": false,
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:jobsdemo.zone"
+        },
+        {
+          "description": "",
+          "name": "name",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "area",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "geometry"
+        }
+      ],
+      "key": "uuid",
+      "label": "name",
+      "message": "Zone",
+      "name": "zone",
+      "soft_delete": false,
+      "version": false
     }
   ],
   "enums": [],
@@ -881,6 +981,145 @@
         }
       ],
       "table": "open_by_day"
+    },
+    {
+      "columns": [
+        {
+          "name": "district",
+          "value": {
+            "column": {
+              "field": "osm_id",
+              "source": "district"
+            }
+          }
+        },
+        {
+          "name": "category",
+          "value": {
+            "column": {
+              "field": "category",
+              "source": "poi"
+            }
+          }
+        },
+        {
+          "name": "n",
+          "value": {
+            "aggregate": {
+              "fn": "count"
+            }
+          }
+        }
+      ],
+      "filter": {
+        "compare": {
+          "left": {
+            "column": {
+              "field": "level",
+              "source": "district"
+            }
+          },
+          "op": "eq",
+          "values": [
+            6
+          ]
+        }
+      },
+      "group_by": [
+        {
+          "field": "osm_id",
+          "source": "district"
+        },
+        {
+          "field": "category",
+          "source": "poi"
+        }
+      ],
+      "sources": [
+        {
+          "alias": "poi",
+          "entity": "poi"
+        },
+        {
+          "alias": "district",
+          "entity": "district",
+          "join": "inner",
+          "spatial_on": {
+            "subject": {
+              "column": {
+                "field": "geom",
+                "source": "poi"
+              }
+            },
+            "within": {
+              "term": {
+                "column": {
+                  "field": "geom",
+                  "source": "district"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "table": "poi_per_district"
+    },
+    {
+      "columns": [
+        {
+          "name": "osm_id",
+          "value": {
+            "column": {
+              "field": "osm_id",
+              "source": "district"
+            }
+          }
+        },
+        {
+          "name": "name",
+          "value": {
+            "column": {
+              "field": "name",
+              "source": "district"
+            }
+          }
+        },
+        {
+          "name": "area",
+          "value": {
+            "geo": {
+              "area": {},
+              "subject": {
+                "column": {
+                  "field": "geom",
+                  "source": "district"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "shape",
+          "value": {
+            "geo": {
+              "simplify": 200,
+              "subject": {
+                "column": {
+                  "field": "geom",
+                  "source": "district"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "sources": [
+        {
+          "alias": "district",
+          "entity": "district"
+        }
+      ],
+      "table": "district_shape"
     }
   ],
   "lake_tables": [
@@ -957,6 +1196,50 @@
       "read": [
         "member"
       ]
+    },
+    {
+      "description": "Administrative boundaries, by level.",
+      "key": [
+        "osm_id"
+      ],
+      "layer": "geo",
+      "message": "District",
+      "name": "district",
+      "partition": [
+        "level"
+      ],
+      "read": [
+        "member"
+      ],
+      "system_read": true
+    },
+    {
+      "description": "Points of interest.",
+      "key": [
+        "osm_id"
+      ],
+      "layer": "geo",
+      "message": "Poi",
+      "name": "poi",
+      "read": [
+        "member"
+      ],
+      "system_read": true
+    },
+    {
+      "description": "The points of interest per district of level 6 and category: computed by a spatial join.",
+      "layer": "geo",
+      "message": "PoiPerDistrict",
+      "name": "poi_per_district"
+    },
+    {
+      "description": "Each district's area and its shape simplified for a map.",
+      "key": [
+        "osm_id"
+      ],
+      "layer": "geo",
+      "message": "DistrictShape",
+      "name": "district_shape"
     }
   ],
   "layers": [
@@ -971,6 +1254,10 @@
     {
       "name": "audit",
       "title": "History of records"
+    },
+    {
+      "name": "geo",
+      "title": "Geodata"
     }
   ],
   "loads": [
@@ -1567,6 +1854,81 @@
       "fields": [
         {
           "description": "",
+          "name": "rows",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "int32"
+        }
+      ],
+      "kind": "message",
+      "name": "LoadDistrictsRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "rows",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "int64"
+        }
+      ],
+      "kind": "message",
+      "name": "LoadDistrictsReply"
+    },
+    {
+      "description": "",
+      "fields": [],
+      "kind": "message",
+      "name": "NearPharmaciesRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "rows",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "int32"
+        },
+        {
+          "description": "",
+          "name": "nearest",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "int64"
+        },
+        {
+          "description": "",
+          "name": "metres",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "double"
+        },
+        {
+          "description": "",
+          "name": "lon",
+          "number": 4,
+          "optional": false,
+          "repeated": false,
+          "type": "double"
+        }
+      ],
+      "kind": "message",
+      "name": "NearPharmaciesReply"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
           "name": "id",
           "number": 1,
           "optional": false,
@@ -1789,6 +2151,68 @@
       "name": "StageDay"
     },
     {
+      "description": "A place, where it is known.",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:jobsdemo.place"
+        },
+        {
+          "description": "",
+          "name": "name",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "location",
+          "number": 3,
+          "optional": true,
+          "repeated": false,
+          "type": "geometry"
+        }
+      ],
+      "kind": "message",
+      "name": "Place"
+    },
+    {
+      "description": "A zone of service.",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:jobsdemo.zone"
+        },
+        {
+          "description": "",
+          "name": "name",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "area",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "geometry"
+        }
+      ],
+      "kind": "message",
+      "name": "Zone"
+    },
+    {
       "description": "",
       "fields": [
         {
@@ -1968,6 +2392,29 @@
       ],
       "kind": "message",
       "name": "LongEstimate"
+    },
+    {
+      "description": "The places in each zone.",
+      "fields": [
+        {
+          "description": "",
+          "name": "zone",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "places",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "int64"
+        }
+      ],
+      "kind": "message",
+      "name": "PlaceZone"
     },
     {
       "description": "Tasks as an outside tracker sends them, a load a day.",
@@ -2185,6 +2632,154 @@
       ],
       "kind": "message",
       "name": "OpenByDay"
+    },
+    {
+      "description": "Administrative boundaries, by level.",
+      "fields": [
+        {
+          "description": "",
+          "name": "osm_id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "int64"
+        },
+        {
+          "description": "",
+          "name": "name",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "level",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "int32"
+        },
+        {
+          "description": "",
+          "name": "geom",
+          "number": 4,
+          "optional": false,
+          "repeated": false,
+          "type": "geometry"
+        }
+      ],
+      "kind": "message",
+      "name": "District"
+    },
+    {
+      "description": "Points of interest.",
+      "fields": [
+        {
+          "description": "",
+          "name": "osm_id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "int64"
+        },
+        {
+          "description": "",
+          "name": "category",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "name",
+          "number": 3,
+          "optional": true,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "geom",
+          "number": 4,
+          "optional": false,
+          "repeated": false,
+          "type": "geometry"
+        }
+      ],
+      "kind": "message",
+      "name": "Poi"
+    },
+    {
+      "description": "The points of interest per district of level 6 and category: computed by a spatial join.",
+      "fields": [
+        {
+          "description": "",
+          "name": "district",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "int64"
+        },
+        {
+          "description": "",
+          "name": "category",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "n",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "int64"
+        }
+      ],
+      "kind": "message",
+      "name": "PoiPerDistrict"
+    },
+    {
+      "description": "Each district's area and its shape simplified for a map.",
+      "fields": [
+        {
+          "description": "",
+          "name": "osm_id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "int64"
+        },
+        {
+          "description": "",
+          "name": "name",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "area",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "double"
+        },
+        {
+          "description": "",
+          "name": "shape",
+          "number": 4,
+          "optional": false,
+          "repeated": false,
+          "type": "geometry"
+        }
+      ],
+      "kind": "message",
+      "name": "DistrictShape"
     }
   ],
   "permissions": [],
@@ -2397,6 +2992,64 @@
         {
           "alias": "estimate",
           "entity": "estimate"
+        }
+      ]
+    },
+    {
+      "analytic_only": true,
+      "columns": [
+        {
+          "name": "zone",
+          "value": {
+            "column": {
+              "field": "name",
+              "source": "zone"
+            }
+          }
+        },
+        {
+          "name": "places",
+          "value": {
+            "aggregate": {
+              "fn": "count"
+            }
+          }
+        }
+      ],
+      "description": "The places in each zone.",
+      "group_by": [
+        {
+          "field": "name",
+          "source": "zone"
+        }
+      ],
+      "message": "PlaceZone",
+      "name": "place_zone",
+      "sources": [
+        {
+          "alias": "place",
+          "entity": "place"
+        },
+        {
+          "alias": "zone",
+          "entity": "zone",
+          "join": "inner",
+          "spatial_on": {
+            "subject": {
+              "column": {
+                "field": "location",
+                "source": "place"
+              }
+            },
+            "within": {
+              "term": {
+                "column": {
+                  "field": "area",
+                  "source": "zone"
+                }
+              }
+            }
+          }
         }
       ]
     }

@@ -39,8 +39,8 @@ const sorted = (v) => JSON.parse(JSON.stringify(v, (_, x) => (x && typeof x === 
 test("the jobsdemo views are the conformance descriptor's", () => {
   const expected = JSON.parse(readFileSync(new URL("../../conformance/jobs/descriptor.json", import.meta.url), "utf8"));
   assert.deepEqual(sorted(described.views), expected.views);
-  const rows = described.messages.slice(-3);
-  const names = rows.map((m) => m.name);
+  const names = described.views.map((v) => v.message);
+  const rows = described.messages.filter((m) => names.includes(m.name));
   assert.deepEqual(sorted(rows), expected.messages.filter((m) => names.includes(m.name)));
 });
 

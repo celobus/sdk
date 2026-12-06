@@ -6,6 +6,8 @@ import { count } from "../../dist/query.js";
 export const task = entity({ columns: { title: t.text(), status: t.text() } });
 export const stage = entity({ columns: { name: t.text(), title: t.text() } });
 export const estimate = entity({ columns: { title: t.text(), hours: t.decimal() } });
+export const place = entity({ columns: { name: t.text(), location: t.geometry().optional() } });
+export const zone = entity({ columns: { name: t.text(), area: t.geometry() } });
 
 export const recentTask = view({
   description: "The titled tasks of the last 30 days, a row each, with the title of their stage.",
@@ -39,11 +41,22 @@ export const longEstimate = view({
       .columns({ title: estimate.f.title, hours: estimate.f.hours }),
 });
 
+export const placeZone = view({
+  description: "The places in each zone.",
+  columns: { zone: t.text(), places: t.bigint() },
+  query: (q) =>
+    q
+      .from(place)
+      .join(zone, place.f.location.within(zone.f.area))
+      .groupBy(zone.f.name)
+      .columns({ zone: zone.f.name, places: count() }),
+});
+
 export default plugin({
   id: "jobsdemo",
   version: "0.1.0",
-  entities: { task, stage, estimate },
-  views: { recentTask, tasksByWeek, longEstimate },
+  entities: { task, stage, estimate, place, zone },
+  views: { recentTask, tasksByWeek, longEstimate, placeZone },
 });
 
 const r = recentTask.f;

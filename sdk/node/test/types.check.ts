@@ -722,3 +722,80 @@ const tag: string = inSpanish.locale;
 // @ts-expect-error an argument is a string, a number, a bigint, a boolean or nothing
 inSpanish.text(leads, { when: new Date() });
 void caption, byKey, tag;
+
+// geometry: a GeoJSON geometry column; spatial conditions and terms only on geometry columns and terms
+import { geometry, point, type Geometry } from '@celobus/sdk';
+const geoLayer = layer({ title: 'Geodata' });
+const district = lakeTable({
+  layer: geoLayer, name: 'district', partition: ['level'], key: ['osmId'],
+  columns: { osmId: t.bigint(), name: t.text(), level: t.int(), geom: t.geometry() },
+});
+const poi = lakeTable({
+  layer: geoLayer, name: 'poi', key: ['osmId'],
+  columns: { osmId: t.bigint(), category: t.text(), name: t.text().optional(), geom: t.geometry() },
+});
+lakeTable({
+  layer: geoLayer, name: 'poi_per_district',
+  columns: { district: t.bigint(), category: t.text(), n: t.bigint() },
+  model: (m) => m.from(poi)
+    .join(district, poi.f.geom.within(district.f.geom))
+    .where(district.f.level.eq(6))
+    .groupBy(district.f.osmId, poi.f.category)
+    .columns({ district: district.f.osmId, category: poi.f.category, n: count() }),
+});
+lakeTable({
+  layer: geoLayer, name: 'district_shape', key: ['osmId'],
+  columns: { osmId: t.bigint(), name: t.text(), area: t.double(), shape: t.geometry() },
+  // @ts-expect-error an area is a number, not a geometry column
+  model: (m) => m.from(district).columns({ osmId: district.f.osmId, name: district.f.name, area: district.f.geom.area(), shape: district.f.geom.area() }),
+});
+endpoint({
+  input: {},
+  output: { n: t.int() },
+  async handler(ctx) {
+    const here: Geometry = point(44.793, 41.6938);
+    const g: Geometry = geometry('{"type":"Point","coordinates":[1,2]}');
+    const near = await ctx.lake().query(poi)
+      .where(poi.f.category.eq('pharmacy').and(poi.f.geom.dwithin(here, 5000)))
+      .select({ id: poi.f.osmId, geom: poi.f.geom, metres: poi.f.geom.distance(here), mid: poi.f.geom.centroid().distance(g) })
+      .orderBy(poi.f.geom.distance(here).asc())
+      .limit(10)
+      .all();
+    const metres: number = near[0]!.metres;
+    const geom: Geometry = near[0]!.geom;
+    const shapes = await ctx.lake().query(district)
+      .where(district.f.level.eq(6), district.f.geom.inBox(44, 41, 45, 42))
+      .select({ id: district.f.osmId, shape: district.f.geom.simplify(200) })
+      .all();
+    const shape: Geometry = shapes[0]!.shape;
+    const joined = await ctx.lake().query(poi)
+      .leftJoin(district, poi.f.geom.within(district.f.geom))
+      .select({ poi: poi.f.osmId, district: district.f.name, area: district.f.geom.area() })
+      .all();
+    // @ts-expect-error a left-joined source's term may be undefined
+    const area: number = joined[0]!.area;
+    // @ts-expect-error within is a geometry column's
+    poi.f.category.within(here);
+    // @ts-expect-error dwithin is a geometry column's
+    poi.f.osmId.dwithin(here, 10);
+    // @ts-expect-error distance is a geometry column's
+    district.f.level.distance(here);
+    // @ts-expect-error simplify is a geometry column's
+    poi.f.name.simplify(10);
+    // @ts-expect-error an area is a number: it is not tested as a geometry
+    district.f.geom.area().within(here);
+    // @ts-expect-error a geometry is not ordered
+    district.f.geom.centroid().asc();
+    // @ts-expect-error a geometry is not compared
+    district.f.geom.centroid().lt(1);
+    const big = district.f.geom.area().gt(1e6);
+    // @ts-expect-error contains of a text takes a text
+    poi.f.category.contains(here);
+    // @ts-expect-error a value of a geometry column is a geometry
+    await ctx.lake().table(poi).merge([{ osmId: 1n, category: 'x', geom: 'POINT(1 2)' }]);
+    await ctx.lake().table(poi).merge([{ osmId: 1n, category: 'x', geom: here }]);
+    const text = poi.f.category.contains('ph');
+    void [metres, geom, shape, area, text, big];
+    return { n: near.length };
+  },
+});

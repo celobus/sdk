@@ -427,6 +427,14 @@ fn write_canonical(value: &Value, indent: usize, out: &mut String) {
             pad(indent, out);
             out.push(']');
         }
+        // a whole double prints as an integer (`200`, not `200.0`), as the other SDKs print it
+        Value::Number(n)
+            if n.is_f64()
+                && n.as_f64()
+                    .is_some_and(|f| f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0) =>
+        {
+            out.push_str(&format!("{}", n.as_f64().unwrap_or_default() as i64));
+        }
         other => out.push_str(&other.to_string()),
     }
 }

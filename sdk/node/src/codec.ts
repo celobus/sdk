@@ -11,6 +11,7 @@
 import { Decimal } from "./decimal.js";
 import { jsonName, snake } from "./names.js";
 import { Secret } from "./secret.js";
+import { geometryProblem } from "./geo.js";
 import { EntityDef, Field, MessageDef, PlatformEntity, type AnyField, type KeyType, type LakeSource, type RefTarget, type ViewDef } from "./schema.js";
 
 /** What has fields the codec reads and writes: a message, an entity's message, a view's or a lake table's row. */
@@ -231,6 +232,19 @@ function decodeValue(field: AnyField, raw: unknown, path: string, errors: FieldE
       return raw;
     case "file":
       return decodeFile(raw, path, errors);
+    case "geometry": {
+      // a GeoJSON geometry object (its text is read too)
+      let g = raw;
+      if (typeof raw === "string") {
+        try {
+          g = JSON.parse(raw);
+        } catch {
+          return fail("expected a GeoJSON geometry");
+        }
+      }
+      const problem = geometryProblem(g);
+      return problem ? fail(problem) : g;
+    }
   }
 }
 
@@ -394,6 +408,10 @@ function encodeValue(field: AnyField, v: unknown, path: string): unknown {
         return fail("expected a File whose size is a number of bytes");
       }
       return { id: v.id, name: String(v.name ?? ""), type: String(v.type ?? ""), size: String(size) };
+    }
+    case "geometry": {
+      const problem = geometryProblem(v);
+      return problem ? fail(`${problem} (point(lon, lat), geometry(text | bytes))`) : v;
     }
   }
 }

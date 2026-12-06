@@ -72,6 +72,7 @@ pub(crate) const DB_REFUSALS: &[(&str, u16)] = &[
     ("row_locked", 409),
     ("append_only", 400),
     ("invalid", 400),
+    ("spatial_engine", 400),
     ("query_rows_limit", 422),
     ("bulk_limit", 422),
     ("transaction_timeout", 504),
@@ -111,6 +112,10 @@ fn db_refusal(error: &str, details: Option<&pb::DbErrorDetails>) -> Option<Error
         }
         if *code == "unique_conflict" {
             e = e.detail("column", d.column.clone());
+        }
+        // an invalid value of a write (a geometry): its row, from 1, and its column
+        if *code == "invalid" && d.row > 0 {
+            e = e.detail("row", d.row).detail("column", d.column.clone());
         }
     }
     Some(e)
@@ -1271,6 +1276,7 @@ mod denial_tests {
         let details = celobus_proto::DbErrorDetails {
             current_version: 7,
             column: "number".into(),
+            row: 0,
         };
         let e = super::db_refusal("version_conflict: at version 7", Some(&details)).unwrap();
         assert_eq!(
@@ -1280,6 +1286,24 @@ mod denial_tests {
         assert_eq!(e.details()["current"], 7);
         let e = super::db_refusal("unique_conflict: taken", Some(&details)).unwrap();
         assert_eq!(e.details()["column"], "number");
+        let invalid = celobus_proto::DbErrorDetails {
+            current_version: 0,
+            column: "geom".into(),
+            row: 1834,
+        };
+        let e = super::db_refusal(
+            "invalid: row 1834: geom: ring 0 crosses itself near 44.80312 41.69384",
+            Some(&invalid),
+        )
+        .unwrap();
+        assert_eq!((e.status(), e.details()["row"].clone()), (400, 1834.into()));
+        assert_eq!(e.details()["column"], "geom");
+        let e = super::db_refusal(
+            "spatial_engine: a spatial condition runs on the analytic copy or the lake",
+            None,
+        )
+        .unwrap();
+        assert_eq!((e.status(), e.code()), (400, "spatial_engine"));
         for (error, status) in [
             ("not_found: no note 1", 404),
             ("query_rows_limit: more", 422),

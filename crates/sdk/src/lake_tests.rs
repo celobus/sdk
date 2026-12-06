@@ -327,6 +327,20 @@ fn rows_past_a_million_are_refused_before_anything_is_sent() {
     });
     let chunks = crate::lake::chunks(rows).unwrap();
     assert_eq!(chunks.iter().map(Vec::len).collect::<Vec<_>>(), [3, 3, 3]);
+    // a row over a chunk's bytes (a large geometry) goes alone in a chunk; one over the session's message is refused
+    let row = |n: usize| StockFileRow {
+        loaded_on: day("2026-01-01"),
+        sku: "x".repeat(n),
+        on_hand: String::new(),
+    };
+    let sizes = [10, 5 << 20, 10, 10, 6 << 20];
+    let chunks = crate::lake::chunks(sizes.map(row)).unwrap();
+    assert_eq!(
+        chunks.iter().map(Vec::len).collect::<Vec<_>>(),
+        [1, 1, 2, 1]
+    );
+    let err = crate::lake::chunks([row(68 << 20)]).unwrap_err();
+    assert_eq!(err.code(), "bulk_limit");
 }
 
 #[tokio::test]

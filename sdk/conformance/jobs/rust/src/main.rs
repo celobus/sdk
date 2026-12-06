@@ -12,6 +12,7 @@ use std::time::Duration;
 use celobus_sdk::prelude::*;
 use celobus_sdk::query::count;
 
+mod geo;
 mod lake;
 
 use lake::AUDIT;
@@ -474,7 +475,7 @@ pub fn plugin() -> Plugin {
         .view(recent_tasks())
         .view(tasks_by_week())
         .view(long_estimates());
-    lake::declare(p)
+    geo::declare(lake::declare(p))
 }
 
 fn main() {

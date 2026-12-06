@@ -92,6 +92,8 @@ pub enum ColumnType {
     Date,
     Bytes,
     Json,
+    /// a geometry (WGS84, GeoJSON in and out)
+    Geometry,
     /// an enum's value by its name
     Enum(Vec<String>),
     /// a ref's key, as its text (`ref:<plugin>.<entity>` in the descriptor)
@@ -118,6 +120,7 @@ impl ColumnType {
                 "date" => ColumnType::Date,
                 "bytes" => ColumnType::Bytes,
                 "json" => ColumnType::Json,
+                "geometry" => ColumnType::Geometry,
                 _ => return None,
             },
             FieldType::Enum(e) => ColumnType::Enum(
@@ -363,6 +366,14 @@ pub fn validate(d: &Descriptor) -> Vec<Error> {
                         code,
                         at,
                         format!("{name} is optional: a {what} column always has a value"),
+                    ),
+                    Some(c) if c.ty == ColumnType::Geometry => err(
+                        code,
+                        at,
+                        format!(
+                            "{name} is a geometry: a geometry cannot be a {what} column (it is not compared \
+                             exactly); {what} by an id or a region's code"
+                        ),
                     ),
                     Some(c) if !fits(&c.ty) => err(
                         code,

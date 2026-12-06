@@ -59,7 +59,7 @@ internal static class Names
 /// <summary>The descriptor type of a field (or of a repeated field's element).</summary>
 internal enum FieldKind
 {
-    String, Bool, Int32, Int64, Double, Decimal, Uuid, Timestamp, Date, Bytes, Json, Message, Enum, Ref, File, Secret, Invalid,
+    String, Bool, Int32, Int64, Double, Decimal, Uuid, Timestamp, Date, Bytes, Json, Geometry, Message, Enum, Ref, File, Secret, Invalid,
 }
 
 internal enum CollectionKind { None, Array, List }
@@ -105,6 +105,7 @@ internal sealed class FieldSchema
         FieldKind.Date => "date",
         FieldKind.Bytes => "bytes",
         FieldKind.Json => "json",
+        FieldKind.Geometry => "geometry",
         FieldKind.File => "file",
         FieldKind.Secret => "secret",
         FieldKind.Message => $"message:{ElementType.Name}",
@@ -352,6 +353,7 @@ internal static partial class Schema
         if (t == typeof(DateOnly)) return FieldKind.Date;
         if (t == typeof(byte[])) return FieldKind.Bytes;
         if (t == typeof(JsonElement) || t == typeof(JsonNode) || t == typeof(JsonObject)) return FieldKind.Json;
+        if (t == typeof(Geo.Geometry)) return FieldKind.Geometry;
         if (t == typeof(File)) return FieldKind.File;
         if (t == typeof(Secret)) return FieldKind.Secret;
         if (t.IsEnum) return FieldKind.Enum;

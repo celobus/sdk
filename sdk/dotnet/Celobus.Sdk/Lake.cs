@@ -26,8 +26,8 @@
 // Writes. A plugin writes only its own tables. Each write is one commit: its rows are all there, or none, and a reader
 // never sees half of it. A write holds at most 1,000,000 rows (422 `lake_rows_limit`, refused before anything is
 // sent; larger loads go partition by partition) in at most 1,000 partitions (422 `lake_partitions_limit`: write fewer
-// partitions at a time); the SDK sends them in chunks of at most 10,000 rows and 4 MiB (a row
-// over 4 MiB is 422 `bulk_limit`). The writes of one table run one at a time across the workspace (one that waits more
+// partitions at a time); the SDK sends them in chunks of at most 10,000 rows and 4 MiB (a row over 4 MiB, a large
+// geometry, goes alone in its chunk; one over 67 MiB is 422 `bulk_limit`). The writes of one table run one at a time across the workspace (one that waits more
 // than 60 s is 503 `lake_busy`); a plugin commits at most 120 writes a minute (`lake_busy` past them: write fewer,
 // larger ones) and stages at most two at once; a commit runs at most 50 s (422 `lake_time_limit`, nothing written).
 //  * ReplaceAsync(filter, rows) swaps the partitions the filter names for the rows: the filter compares partition
@@ -207,6 +207,9 @@ public sealed class LakeWriter<T> where T : class
     public const int ChunkRows = 10_000;
     public const int ChunkBytes = 4 << 20;
 
+    /// <summary>The largest row of a write: alone in its chunk, within a session's message (a geometry may be up to 64 MiB).</summary>
+    internal const int RowBytes = Runtime.MaxMessage - (1 << 20);
+
     private readonly Ctx _ctx;
 
     internal LakeWriter(Ctx ctx) => _ctx = ctx;
@@ -237,7 +240,10 @@ public sealed class LakeWriter<T> where T : class
         return Send(LakeWrite.Types.Mode.Append, null, key, rows);
     }
 
-    /// <summary>The rows as chunks of at most <see cref="ChunkRows"/> rows and <see cref="ChunkBytes"/> bytes, each row its JSON.</summary>
+    /// <summary>
+    /// The rows as chunks of at most <see cref="ChunkRows"/> rows and <see cref="ChunkBytes"/> bytes, each row its JSON; a
+    /// row larger than <see cref="ChunkBytes"/> (a large geometry) goes alone in a chunk of its own.
+    /// </summary>
     internal static List<List<ByteString>> Chunks(IEnumerable<T> rows)
     {
         var out_ = new List<List<ByteString>> { new() };
@@ -245,12 +251,12 @@ public sealed class LakeWriter<T> where T : class
         foreach (var r in rows)
         {
             var b = ByteString.CopyFrom(RowJson(JsonSerializer.SerializeToUtf8Bytes(r, CelobusJson.Options)));
-            if (b.Length > ChunkBytes)
-                throw new PluginError(422, "bulk_limit", $"a row of {typeof(T).Name} is over {ChunkBytes >> 20} MiB");
+            if (b.Length > RowBytes)
+                throw new PluginError(422, "bulk_limit", $"a row of {typeof(T).Name} is over {RowBytes >> 20} MiB");
             n++;
             if (n > WriteRows)
                 throw new PluginError(422, "lake_rows_limit", $"a write holds at most {WriteRows} rows: write the rest in another write");
-            if (out_[^1].Count == ChunkRows || size + b.Length > ChunkBytes)
+            if (out_[^1].Count > 0 && (out_[^1].Count == ChunkRows || size + b.Length > ChunkBytes))
             {
                 out_.Add([]);
                 size = 0;

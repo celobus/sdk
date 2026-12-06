@@ -1,0 +1,99 @@
+{
+  "filter": {
+    "and": {
+      "items": [
+        {
+          "compare": {
+            "left": {
+              "column": {
+                "field": "category",
+                "source": "poi"
+              }
+            },
+            "op": "EQ",
+            "values": [
+              {
+                "stringValue": "pharmacy"
+              }
+            ]
+          }
+        },
+        {
+          "spatial": {
+            "dwithin": {
+              "metres": 5000,
+              "other": {
+                "literal": {
+                  "geometryGeojson": "{\"type\":\"Point\",\"coordinates\":[44.793,41.6938]}"
+                }
+              }
+            },
+            "subject": {
+              "column": {
+                "field": "geom",
+                "source": "poi"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "limit": 10,
+  "order": [
+    {
+      "term": {
+        "geo": {
+          "distance": {
+            "literal": {
+              "geometryGeojson": "{\"type\":\"Point\",\"coordinates\":[44.793,41.6938]}"
+            }
+          },
+          "subject": {
+            "column": {
+              "field": "geom",
+              "source": "poi"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "select": [
+    {
+      "column": {
+        "field": "osm_id",
+        "source": "poi"
+      }
+    },
+    {
+      "column": {
+        "field": "geom",
+        "source": "poi"
+      }
+    },
+    {
+      "term": {
+        "geo": {
+          "distance": {
+            "literal": {
+              "geometryGeojson": "{\"type\":\"Point\",\"coordinates\":[44.793,41.6938]}"
+            }
+          },
+          "subject": {
+            "column": {
+              "field": "geom",
+              "source": "poi"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "sources": [
+    {
+      "alias": "poi",
+      "entity": "poi"
+    }
+  ]
+}

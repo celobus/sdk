@@ -570,7 +570,7 @@ public sealed class Ctx
     private static readonly Dictionary<string, int> DbRefusals = new()
     {
         ["not_found"] = 404, ["version_conflict"] = 409, ["unique_conflict"] = 409, ["transaction_conflict"] = 409,
-        ["append_only"] = 400, ["invalid"] = 400, ["query_rows_limit"] = 422, ["bulk_limit"] = 422,
+        ["append_only"] = 400, ["invalid"] = 400, ["spatial_engine"] = 400, ["query_rows_limit"] = 422, ["bulk_limit"] = 422,
         ["transaction_timeout"] = 504, ["permission_denied"] = 403, ["guard_denied"] = 403,
         ["capability_missing"] = 403, ["row_locked"] = 409, ["query_invalid"] = 500, ["query_size_limit"] = 422,
         ["query_join_limit"] = 422, ["query_response_limit"] = 422, ["analytic_time_limit"] = 422,
@@ -595,6 +595,10 @@ public sealed class Ctx
             {
                 ("version_conflict", not null) => new JsonObject { ["current"] = details.CurrentVersion },
                 ("unique_conflict", not null) => new JsonObject { ["column"] = details.Column },
+                // an invalid value of a write (a geometry): its row (from 1) and column
+                ("invalid", { Column.Length: > 0 }) => details.Row > 0
+                    ? new JsonObject { ["column"] = details.Column, ["row"] = details.Row }
+                    : new JsonObject { ["column"] = details.Column },
                 _ => null,
             };
             return new PluginError(db, code, error[(i + 2)..], d);

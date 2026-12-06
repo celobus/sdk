@@ -3947,14 +3947,16 @@ impl<'a> Check<'a> {
             _ if field.repeated => false,
             RoleType::Number => matches!(ty, "double" | "decimal" | "int32" | "int64"),
             RoleType::Bool => ty == "bool",
-            RoleType::Shape => matches!(ty, "json" | "string"),
+            RoleType::Shape => matches!(ty, "json" | "string" | "geometry"),
             RoleType::File => field.is_file(),
         };
         if !ok {
             let need = match want {
                 RoleType::Number => "a number (double, decimal, int32 or int64)",
                 RoleType::Bool => "a bool",
-                RoleType::Shape => "a GeoJSON geometry: a json field, or a string holding its text",
+                RoleType::Shape => {
+                    "a GeoJSON geometry: a geometry field, a json field, or a string holding its text"
+                }
                 RoleType::File => "a single file",
                 RoleType::Any => "",
             };

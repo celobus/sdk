@@ -28,8 +28,8 @@
 // Writes. A plugin writes only its own tables. Each write is one commit: its rows are all there, or none, and a reader
 // never sees half of it. A write holds at most 1,000,000 rows (422 `lake_rows_limit`, refused before anything is
 // sent; larger loads go partition by partition) in at most 1,000 partitions (422 `lake_partitions_limit`: write fewer
-// partitions at a time); the SDK sends them in chunks of at most 10,000 rows and 4 MiB (a row
-// over 4 MiB is 422 `bulk_limit`). The writes of one table run one at a time across the workspace (one that waits
+// partitions at a time); the SDK sends them in chunks of at most 10,000 rows and 4 MiB (a row over 4 MiB, a large
+// geometry, goes alone in its chunk; one over 67 MiB is 422 `bulk_limit`). The writes of one table run one at a time across the workspace (one that waits
 // more than 60 s is 503 `lake_busy`); a plugin commits at most 120 writes a minute (`lake_busy` past them: write fewer,
 // larger ones) and stages at most two at once; a commit runs at most 50 s (422 `lake_time_limit`, nothing written).
 //  * `replace(filter, rows)` swaps the partitions the filter names for `rows`: the filter compares partition columns
@@ -346,22 +346,28 @@ export class LakeWriter<C extends Shape, InRun extends boolean = boolean> {
   }
 }
 
-/** @internal The rows as chunks of at most `CHUNK_ROWS` rows and `CHUNK_BYTES` bytes, each row its JSON. */
+/** The largest row of a write: alone in its chunk, within a session's message (a geometry may be up to 64 MiB). */
+export const ROW_BYTES = (68 << 20) - (1 << 20);
+
+/**
+ * @internal The rows as chunks of at most `CHUNK_ROWS` rows and `CHUNK_BYTES` bytes, each row its JSON; a row larger
+ * than `CHUNK_BYTES` (a large geometry) goes alone in a chunk of its own.
+ */
 export function chunks(table: LakeTableDef<any, any>, rows: Iterable<unknown>): Buffer[][] {
   const out: Buffer[][] = [[]];
   let size = 0;
   let n = 0;
   for (const r of rows) {
     const b = Buffer.from(stringify(encodeMessage(table, r)));
-    if (b.length > CHUNK_BYTES) {
-      throw new RpcError(422, "bulk_limit", `a row of ${table.messageName()} is over ${CHUNK_BYTES >> 20} MiB`);
+    if (b.length > ROW_BYTES) {
+      throw new RpcError(422, "bulk_limit", `a row of ${table.messageName()} is over ${ROW_BYTES >> 20} MiB`);
     }
     n += 1;
     if (n > WRITE_ROWS) {
       throw new RpcError(422, "lake_rows_limit", `a write holds at most ${WRITE_ROWS} rows: write the rest in another write`);
     }
     const last = out[out.length - 1]!;
-    if (last.length === CHUNK_ROWS || size + b.length > CHUNK_BYTES) {
+    if (last.length > 0 && (last.length === CHUNK_ROWS || size + b.length > CHUNK_BYTES)) {
       out.push([]);
       size = 0;
     }

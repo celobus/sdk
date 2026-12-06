@@ -33,7 +33,7 @@ let noTexts: Catalogs | undefined;
 export interface SyscallResult extends DbResult, FilesResult {
   id: string;
   error: string;
-  errorDetails?: { currentVersion: string | number; column: string } | null;
+  errorDetails?: { currentVersion: string | number; column: string; row?: number } | null;
   result?: string;
   invokeResponse?: { status: number; headers: { name: string; value: string }[]; body: Buffer } | null;
   membersPage?: { members: WireMember[]; nextPageToken: string } | null;
@@ -101,7 +101,7 @@ interface WireRun {
 export class SyscallError extends Error {
   constructor(
     message: string,
-    readonly details?: { currentVersion: string | number; column: string } | null,
+    readonly details?: { currentVersion: string | number; column: string; row?: number } | null,
   ) {
     super(message);
     this.name = "SyscallError";
@@ -412,7 +412,8 @@ const NOTIFY_REFUSALS = new Map([
 
 /**
  * What the platform refuses a `Db*` or `Tx*` syscall with, and the status each code answers; `version_conflict` carries
- * `details.current`, `unique_conflict` `details.column`.
+ * `details.current`, `unique_conflict` `details.column`, an invalid value of a write (a geometry) `details.row` (from 1)
+ * and `details.column`.
  */
 const DB_REFUSALS = new Map([
   ["not_found", 404],
@@ -421,6 +422,7 @@ const DB_REFUSALS = new Map([
   ["transaction_conflict", 409],
   ["append_only", 400],
   ["invalid", 400],
+  ["spatial_engine", 400],
   ["query_rows_limit", 422],
   ["bulk_limit", 422],
   ["row_locked", 409],
@@ -467,6 +469,10 @@ export function syscallFailed(e: unknown): unknown {
     const details: Record<string, unknown> = {};
     if (code === "version_conflict" && e.details) details.current = Number(e.details.currentVersion);
     if (code === "unique_conflict" && e.details) details.column = e.details.column;
+    if (code === "invalid" && e.details?.column) {
+      details.column = e.details.column;
+      if (e.details.row) details.row = Number(e.details.row);
+    }
     return new RpcError(db, code, message, details);
   }
   return unavailable(e.message);

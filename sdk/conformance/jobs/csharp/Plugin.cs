@@ -4,7 +4,8 @@
 // job fails its first attempt and succeeds on the second; a doomed job fails for good; a slow job works in steps of
 // a second and stops when it is aborted (its timeout is 10 s); an admin starts those three (Run now). Files: a document keeps the files it was given (a
 // field with a size limit and accepted types), its first file is imported by a job that reads it line by line, and an
-// export answers a file it writes. Its `--describe` must equal ../descriptor.json.
+// export answers a file it writes. Geodata (Geo.cs): lake tables, models, entities and a view with geometry. Its
+// `--describe` must equal ../descriptor.json.
 using Celobus.Sdk;
 using Celobus.Sdk.Linq;
 
@@ -14,7 +15,7 @@ public static class JobsdemoPlugin
 {
     public static readonly Role Member = new("member") { Title = "Member", DefaultFor = RoleDefault.Member };
 
-    public static Plugin Define() => Plugin.Create("jobsdemo")
+    public static Plugin Define() => Geodata.Declare(Plugin.Create("jobsdemo")
         .Title("Jobs demo")
         .Describe("The SDK conformance plugin of background jobs.")
         // the api connection of its dependency `tracker` its code may read (`ctx.Connection("tracker.api")`)
@@ -99,7 +100,7 @@ public static class JobsdemoPlugin
         .HistoryRead<Budget>(Member)
         .Entity<StageDay>()
         .Access<StageDay>(a => a.Read(Member))
-        .Load<StageDay>(LakeRows.StageDayLoad);
+        .Load<StageDay>(LakeRows.StageDayLoad));
 
     /// <summary>A task's day, its title and its stage's title (the stage joined on its name, a plain column).</summary>
     public static readonly IQueryable<RecentTask> RecentTasks =

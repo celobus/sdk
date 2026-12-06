@@ -187,15 +187,19 @@ public class LakeTests
     }
 
     [Fact]
-    public async Task RowsPastAMillionAreRefusedBeforeAnythingIsSentAndChunksKeepUnder4MiB()
+    public async Task RowsPastAMillionAreRefusedBeforeAnythingIsSentAndChunksKeepUnder4MiBButALargeRow()
     {
         var many = Enumerable.Range(0, LakeWriter<StockFileRow>.WriteRows + 1).Select(_ => new StockFileRow(Day, "", ""));
         Assert.Equal("lake_rows_limit", Assert.Throws<PluginError>(() => LakeWriter<StockFileRow>.Chunks(many)).Code);
         var big = new string('x', 1 << 20);
         var sized = LakeWriter<StockFileRow>.Chunks(Enumerable.Range(0, 9).Select(_ => new StockFileRow(Day, big, "")));
         Assert.Equal([3, 3, 3], sized.Select(c => c.Count));
+        // a row over 4 MiB (a large geometry) goes alone in its chunk; one over the largest row is refused
+        var small = new StockFileRow(Day, "a", "");
+        var large = new StockFileRow(Day, new string('x', LakeWriter<StockFileRow>.ChunkBytes), "");
+        Assert.Equal([1, 1, 1], LakeWriter<StockFileRow>.Chunks([small, large, small]).Select(c => c.Count));
         Assert.Equal("bulk_limit", Assert.Throws<PluginError>(() =>
-            LakeWriter<StockFileRow>.Chunks([new StockFileRow(Day, new string('x', LakeWriter<StockFileRow>.ChunkBytes), "")])).Code);
+            LakeWriter<StockFileRow>.Chunks([new StockFileRow(Day, new string('x', LakeWriter<StockFileRow>.RowBytes), "")])).Code);
         var (ctx, platform) = LakeCtx();
         Assert.Equal(422, (await Assert.ThrowsAsync<PluginError>(() => ctx.Lake().Table<StockFileRow>().MergeAsync(many))).Status);
         Assert.Empty(platform.Calls);

@@ -65,6 +65,7 @@ impl LakeModel {
             group_by: self.group_by.clone(),
             having: self.having.clone(),
             columns: self.columns.clone(),
+            analytic_only: false,
         }
     }
 
@@ -148,7 +149,7 @@ fn exists<'a>(e: &'a Expr, out: &mut Vec<&'a str>) {
     match e {
         Expr::And(l) | Expr::Or(l) => l.iter().for_each(|x| exists(x, out)),
         Expr::Not(x) => exists(x, out),
-        Expr::Compare(_) => {}
+        Expr::Compare(_) | Expr::Spatial(_) => {}
         Expr::Exists(x) => {
             out.push(&x.entity);
             if let Some(f) = &x.filter {
@@ -245,6 +246,18 @@ fn named<'a>(
             Term::Column(c) => out.push(c),
             Term::Aggregate(a) => out.extend(a.column.as_ref()),
             Term::DaysAgo(_) => {}
+            Term::Geo(g) => {
+                term(&g.subject, out);
+                if let Some(view::GeoOperand::Term(t)) = &g.distance {
+                    term(t, out);
+                }
+            }
+        }
+    }
+    fn spatial<'a>(s: &'a view::Spatial, out: &mut Vec<&'a Column>) {
+        term(&s.subject, out);
+        if let Some(view::GeoOperand::Term(t)) = s.operand() {
+            term(t, out);
         }
     }
     fn expr<'a>(e: &'a Expr, out: &mut Vec<&'a Column>) {
@@ -262,12 +275,16 @@ fn named<'a>(
                     expr(f, out);
                 }
             }
+            Expr::Spatial(x) => spatial(x, out),
         }
     }
     let mut out = vec![];
     for s in sources {
         out.extend(s.left.as_ref());
         out.extend(s.right.as_ref());
+        if let Some(x) = &s.spatial_on {
+            spatial(x, &mut out);
+        }
     }
     for e in [filter, having].into_iter().flatten() {
         expr(e, &mut out);
@@ -289,7 +306,7 @@ fn aliases<'a>(
         match e {
             Expr::And(l) | Expr::Or(l) => l.iter().for_each(|x| walk(x, out)),
             Expr::Not(x) => walk(x, out),
-            Expr::Compare(_) => {}
+            Expr::Compare(_) | Expr::Spatial(_) => {}
             Expr::Exists(x) => {
                 out.insert(&x.alias, &x.entity);
                 if let Some(f) = &x.filter {
@@ -318,7 +335,7 @@ pub(crate) fn twice(
         match e {
             Expr::And(l) | Expr::Or(l) => l.iter().for_each(|x| walk(x, out)),
             Expr::Not(x) => walk(x, out),
-            Expr::Compare(_) => {}
+            Expr::Compare(_) | Expr::Spatial(_) => {}
             Expr::Exists(x) => {
                 out.push(&x.alias);
                 if let Some(f) = &x.filter {
@@ -451,6 +468,10 @@ fn code(c: &'static str) -> &'static str {
         "E_VIEW_MESSAGE" => "E_LAKE_MODEL_TABLE",
         "E_VIEW_GROUP" => "E_LAKE_MODEL_GROUP",
         "E_VIEW_PARSE" => "E_LAKE_MODEL_PARSE",
+        "E_VIEW_SPATIAL_TYPE" => "E_LAKE_MODEL_SPATIAL_TYPE",
+        "E_VIEW_SPATIAL_JOIN" => "E_LAKE_MODEL_SPATIAL_JOIN",
+        "E_VIEW_SPATIAL_VALUE" => "E_LAKE_MODEL_SPATIAL_VALUE",
+        "E_VIEW_GEOMETRY_GROUP" => "E_LAKE_MODEL_GEOMETRY_GROUP",
         _ => "E_LAKE_MODEL",
     }
 }

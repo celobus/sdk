@@ -3,9 +3,11 @@
 # no scopes; a scheduled job that starts its agent for a member; a public endpoint and a public raw endpoint with GET and POST), `notify` (notifications;
 # api connections: each OAuth grant with scopes and an audience, a base URL, one without OAuth, their roles),
 # `jobsdemo` (background jobs with and without roles, analytic views and the Data Lakehouse, a dependency's api connection
-# in uses_connections, in sdk/conformance/jobs), `prefs` (settings, in sdk/conformance/settings; with
-# `--form` it lays its settings form out by hand, with catalog texts (a UI of texts only), and checks each change,
-# and must equal descriptor-form.json there) and
+# in uses_connections; geodata: a layer `geo` with the lake tables `district` and `poi` of geometry columns, the models
+# `poi_per_district` (a spatial join) and `district_shape` (area and simplify), the entities `place` and `zone` with
+# geometry fields and the analytic-only view `place_zone` over a spatial join; in sdk/conformance/jobs),
+# `prefs` (settings, in sdk/conformance/settings; with `--form` it lays its settings form out by hand, with catalog
+# texts (a UI of texts only), and checks each change, and must equal descriptor-form.json there) and
 # `atlas` (catalog revision 4: time travel with every read, control, grain and option, compare on charts and maps,
 # every map layer type, a maps connection; a sessions screen: a sidebar split, a rich list, a state with a phone
 # default, a composer's recipients, an assistant in delegated mode with scopes and call scopes that a new session
@@ -22,11 +24,15 @@
 # (sdk/conformance/query/revenue.json) and must send that tree, from the analytic engine (`engine = ANALYTIC`) too, and
 # the conformance queries over jobsdemo's views on the analytic engine: `recent_task` with a time bucket and a relative
 # day (sdk/conformance/query/weekly.json), `long_estimate` with a decimal column compared with a fractional value, sent
-# as its text (sdk/conformance/query/estimates.json; the view itself compares one in its declaration). The lake leg: a
+# as its text (sdk/conformance/query/estimates.json; the view itself compares one in its declaration), and the spatial
+# lake query over jobsdemo's `poi` (sdk/conformance/query/geo_near.json: pharmacies within 5 km of a point, with their
+# distance in metres, nearest first, the point sent as its GeoJSON text). The lake leg: a
 # fake platform (sdk/conformance/jobs/rust/tests/lake.rs) runs each SDK's jobsdemo as a process, sends it the requests
 # and job runs of sdk/conformance/jobs/lake.json and checks every lake write chunk (table, mode, filter, key, write,
 # last, rows), the answers, the lake query (engine LAKE, the tree of sdk/conformance/query/lake.json), the refreshes of
-# the models (table, partition filter, the refusals' statuses) and the history reads (whole and per day); it needs
+# the models (table, partition filter, the refusals' statuses), the history reads (whole and per day), a write of
+# districts with GeoJSON boundaries and the spatial lake query of sdk/conformance/query/geo_near.json (the nearest
+# pharmacies, read back as ids, GeoJSON points and metres); it needs
 # cargo for every language. jobsdemo's descriptor holds a model of each kind of source, two histories and an entity
 # stored in OLAP with its load; the leg also requests the load, follows its ticket (a status, a wait) and maps every
 # refusal and failure code of loads.
@@ -121,6 +127,7 @@ for lang in "${LANGS[@]}"; do
       query rust-view-query '1 passed' cargo test -q -p celobus-conformance-jobs the_conformance_view_query_is_the_shared_tree
       query rust-decimal-query '1 passed' cargo test -q -p celobus-conformance-jobs the_conformance_decimal_query_is_the_shared_tree
       query rust-lake-query '1 passed' cargo test -q -p celobus-conformance-jobs the_conformance_lake_query_is_the_shared_tree
+      query rust-geo-query '1 passed' cargo test -q -p celobus-conformance-jobs the_conformance_geo_query_is_the_shared_tree
       lake rust-lake "$PWD/target/debug/jobsdemo"
       texts rust-texts "$PWD/target/debug/hello"
       query rust-text-vectors '1 passed' cargo test -q -p celobus-sdk --lib ctx_text_matches_the_shared_vectors
@@ -149,6 +156,7 @@ for lang in "${LANGS[@]}"; do
         query ts-analytic 'pass 1$' node --test --test-name-pattern "the conformance query reads the analytic engine" sdk/node/test/query.test.mjs
         query ts-view-query 'pass 1$' node --test --test-name-pattern "the conformance view query is the shared tree" sdk/node/test/views.test.mjs
         query ts-decimal-query 'pass 1$' node --test --test-name-pattern "the conformance decimal query is the shared tree" sdk/node/test/views.test.mjs
+        query ts-geo-query 'pass 1$' node --test --test-name-pattern "the conformance geo query is the shared tree" sdk/node/test/geo.test.mjs
         lake ts-lake node "$PWD/sdk/conformance/jobs/ts/dist/main.js"
         texts ts-texts node "$PWD/sdk/conformance/hello/ts/dist/main.js"
         query ts-text-vectors 'pass 1$' node --test --test-name-pattern "ctx.text matches the shared vectors" sdk/node/test/texts.test.mjs
@@ -183,6 +191,8 @@ for lang in "${LANGS[@]}"; do
           --filter FullyQualifiedName~ViewTests.TheConformanceViewQueryIsTheSharedTreeOnTheAnalyticEngine
         query csharp-decimal-query 'Passed: +1,' dotnet test --nologo -v q sdk/dotnet/Celobus.Sdk.Tests \
           --filter FullyQualifiedName~ViewTests.TheConformanceDecimalQueryIsTheSharedTreeOnTheAnalyticEngine
+        query csharp-geo-query 'Passed: +1,' dotnet test --nologo -v q sdk/dotnet/Celobus.Sdk.Tests \
+          --filter FullyQualifiedName~GeoTests.TheNearestPharmaciesAreTheSharedTree
         lake csharp-lake dotnet "$PWD/sdk/conformance/jobs/csharp/bin/Release/net10.0/Jobsdemo.dll"
         texts csharp-texts dotnet "$PWD/sdk/conformance/hello/csharp/bin/Release/net10.0/Hello.dll"
         query csharp-text-vectors 'Passed: +1,' dotnet test --nologo -v q sdk/dotnet/Celobus.Sdk.Tests \

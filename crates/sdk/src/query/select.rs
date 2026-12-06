@@ -63,6 +63,11 @@ fn select(kind: query_select::Kind) -> pb::QuerySelect {
     pb::QuerySelect { kind: Some(kind) }
 }
 
+/// A select item of a term (a spatial term).
+pub(crate) fn select_term(t: pb::QueryTerm) -> pb::QuerySelect {
+    select(query_select::Kind::Term(t))
+}
+
 impl<S, I, E: Queryable, T: Nullable> Item<S, I> for Field<E, T>
 where
     S: Has<E, I>,

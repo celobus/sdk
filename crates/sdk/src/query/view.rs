@@ -67,8 +67,9 @@ use celobus_descriptor::view as dv;
 use celobus_proto as pb;
 use pb::{db_condition::Op, query_aggregate::Fn as AggFn, query_expr::Node, query_term};
 
+use super::geo::JoinOn;
 use super::terms::{
-    Agg, Alias, ColCmp, Column, Columns, Comparable, Cond, JoinRef, Nullity, Queryable, canonical,
+    Agg, Alias, Column, Columns, Comparable, Cond, JoinRef, Nullity, Queryable, canonical,
     default_alias,
 };
 use crate::message::Message;
@@ -162,27 +163,27 @@ impl<V: Queryable + Message> View<V> {
     }
 
     /// Joins `T` on two equal columns (`Product::sku.eq_col(OrderLine::sku)`): one entity's keys, or two plain
-    /// columns of one type.
-    pub fn join_on<T: Queryable>(mut self, on: ColCmp) -> Self {
+    /// columns of one type; or on a spatial condition (a spatial join: `Customer::location.within(Region::area)`).
+    pub fn join_on<T: Queryable>(mut self, on: impl JoinOn) -> Self {
         super::add_join_on(
             &mut self.tree,
             &mut self.error,
             canonical::<T>(),
             default_alias::<T>(),
             false,
-            on,
+            on.join_on(),
         );
         self
     }
 
-    pub fn left_join_on<T: Queryable>(mut self, on: ColCmp) -> Self {
+    pub fn left_join_on<T: Queryable>(mut self, on: impl JoinOn) -> Self {
         super::add_join_on(
             &mut self.tree,
             &mut self.error,
             canonical::<T>(),
             default_alias::<T>(),
             true,
-            on,
+            on.join_on(),
         );
         self
     }
@@ -252,27 +253,30 @@ impl<V: Queryable + Message> View<V> {
             return Err(e.clone());
         }
         let tree = &self.tree;
-        Ok(dv::View {
+        let mut view = dv::View {
             name: V::SOURCE.to_string(),
             message: <V as Message>::NAME.to_string(),
             description,
             sources: tree
                 .sources
                 .iter()
-                .map(|s| dv::ViewSource {
-                    entity: s.entity.clone(),
-                    alias: s.alias.clone(),
-                    join: match pb::query_source::Join::try_from(s.join) {
-                        Ok(pb::query_source::Join::Left) => "left".into(),
-                        Ok(pb::query_source::Join::Inner) => "inner".into(),
-                        _ => String::new(),
-                    },
-                    left: s.left.as_ref().map(column),
-                    right: s.right.as_ref().map(column),
-                    history: s.history || s.each_day,
-                    each_day: s.each_day,
+                .map(|s| {
+                    Ok(dv::ViewSource {
+                        entity: s.entity.clone(),
+                        alias: s.alias.clone(),
+                        join: match pb::query_source::Join::try_from(s.join) {
+                            Ok(pb::query_source::Join::Left) => "left".into(),
+                            Ok(pb::query_source::Join::Inner) => "inner".into(),
+                            _ => String::new(),
+                        },
+                        left: s.left.as_ref().map(column),
+                        right: s.right.as_ref().map(column),
+                        history: s.history || s.each_day,
+                        each_day: s.each_day,
+                        spatial_on: s.spatial_on.as_ref().map(spatial).transpose()?,
+                    })
                 })
-                .collect(),
+                .collect::<Result<_, String>>()?,
             filter: tree.filter.as_ref().map(expr).transpose()?,
             group_by: tree.group_by.iter().map(column).collect(),
             having: tree.having.as_ref().map(expr).transpose()?,
@@ -287,12 +291,17 @@ impl<V: Queryable + Message> View<V> {
                             Some(pb::query_select::Kind::Aggregate(a)) => {
                                 dv::Term::Aggregate(aggregate(a))
                             }
+                            Some(pb::query_select::Kind::Term(t)) => term(t)?,
                             _ => return Err(format!("{name}: not a column")),
                         },
                     })
                 })
                 .collect::<Result<_, String>>()?,
-        })
+            analytic_only: false,
+        };
+        // derived: a view with a spatial node lives in the analytic copy only
+        view.analytic_only = view.spatial();
+        Ok(view)
     }
 }
 
@@ -345,6 +354,7 @@ fn term(t: &pb::QueryTerm) -> Result<dv::Term, String> {
         Some(query_term::Kind::Column(c)) => dv::Term::Column(column(c)),
         Some(query_term::Kind::Aggregate(a)) => dv::Term::Aggregate(aggregate(a)),
         Some(query_term::Kind::DaysAgo(n)) => dv::Term::DaysAgo(*n),
+        Some(query_term::Kind::Geo(g)) => dv::Term::Geo(Box::new(geo(g)?)),
         None => return Err("a term is missing".into()),
     })
 }
@@ -397,6 +407,95 @@ fn expr(e: &pb::QueryExpr) -> Result<dv::Expr, String> {
                 filter: x.filter.as_deref().map(expr).transpose()?.map(Box::new),
             })
         }
+        Some(Node::Spatial(x)) => dv::Expr::Spatial(spatial(x)?),
         None => dv::Expr::And(vec![]),
     })
+}
+
+fn geo_operand(o: &pb::GeoOperand) -> Result<dv::GeoOperand, String> {
+    use pb::db_value::Kind as V;
+    use pb::geo_operand::Kind;
+    Ok(match &o.kind {
+        Some(Kind::Term(t)) => dv::GeoOperand::Term(term(t)?),
+        Some(Kind::Literal(pb::DbValue {
+            kind: Some(V::GeometryGeojson(text)),
+        })) => dv::GeoOperand::Literal(dv::GeoLiteral::Geojson(
+            serde_json::from_str(text).map_err(|e| format!("a geometry is not GeoJSON: {e}"))?,
+        )),
+        Some(Kind::Literal(pb::DbValue {
+            kind: Some(V::GeometryWkb(b)),
+        })) => {
+            use base64::Engine as _;
+            dv::GeoOperand::Literal(dv::GeoLiteral::Wkb(
+                base64::engine::general_purpose::STANDARD.encode(b),
+            ))
+        }
+        _ => return Err("a spatial node's other geometry is a geometry column or value".into()),
+    })
+}
+
+fn geo(g: &pb::QueryGeo) -> Result<dv::Geo, String> {
+    use pb::query_geo::Fn;
+    let subject = term(
+        g.subject
+            .as_deref()
+            .ok_or("a spatial term has no subject")?,
+    )?;
+    let mut out = dv::Geo {
+        subject,
+        distance: None,
+        area: None,
+        length: None,
+        centroid: None,
+        bbox: None,
+        simplify: None,
+    };
+    match &g.r#fn {
+        Some(Fn::Distance(o)) => out.distance = Some(geo_operand(o)?),
+        Some(Fn::Area(_)) => out.area = Some(dv::GeoUnit {}),
+        Some(Fn::Length(_)) => out.length = Some(dv::GeoUnit {}),
+        Some(Fn::Centroid(_)) => out.centroid = Some(dv::GeoUnit {}),
+        Some(Fn::Bbox(_)) => out.bbox = Some(dv::GeoUnit {}),
+        Some(Fn::Simplify(m)) => out.simplify = Some(*m),
+        None => return Err("a spatial term has no function".into()),
+    }
+    Ok(out)
+}
+
+fn spatial(x: &pb::QuerySpatial) -> Result<dv::Spatial, String> {
+    use pb::query_spatial::Test;
+    let subject = term(
+        x.subject
+            .as_ref()
+            .ok_or("a spatial condition has no subject")?,
+    )?;
+    let mut out = dv::Spatial {
+        subject,
+        intersects: None,
+        contains: None,
+        within: None,
+        dwithin: None,
+        in_box: None,
+    };
+    match &x.test {
+        Some(Test::Intersects(o)) => out.intersects = Some(geo_operand(o)?),
+        Some(Test::Contains(o)) => out.contains = Some(geo_operand(o)?),
+        Some(Test::Within(o)) => out.within = Some(geo_operand(o)?),
+        Some(Test::Dwithin(d)) => {
+            out.dwithin = Some(dv::GeoDistance {
+                other: geo_operand(d.other.as_ref().ok_or("dwithin has no other geometry")?)?,
+                metres: d.metres,
+            })
+        }
+        Some(Test::InBox(b)) => {
+            out.in_box = Some(dv::GeoBox {
+                west: b.west,
+                south: b.south,
+                east: b.east,
+                north: b.north,
+            })
+        }
+        None => return Err("a spatial condition has no test".into()),
+    }
+    Ok(out)
 }

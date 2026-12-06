@@ -30,6 +30,10 @@ fn proto_type(f: &Field) -> (String, Option<String>) {
             "date" => ("string".into(), Some("date, YYYY-MM-DD".into())),
             "timestamp" => ("google.protobuf.Timestamp".into(), None),
             "json" => ("google.protobuf.Value".into(), None),
+            "geometry" => (
+                "google.protobuf.Value".into(),
+                Some("geometry: a GeoJSON geometry, WGS84".into()),
+            ),
             "file" => (
                 "celobus.v1.File".into(),
                 Some("file: id, name, type, size".into()),
@@ -79,7 +83,7 @@ pub fn to_proto(d: &Descriptor, lock: Option<&Lock>) -> String {
     let (mut ts, mut json) = (false, false);
     for f in all_fields {
         ts |= f.ty == "timestamp";
-        json |= f.ty == "json";
+        json |= f.ty == "json" || f.ty == "geometry";
     }
     if ts {
         out.push_str("import \"google/protobuf/timestamp.proto\";\n");

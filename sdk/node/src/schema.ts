@@ -8,6 +8,7 @@ import type { Secret } from "./secret.js";
 import { snake } from "./names.js";
 import type { RoleLike } from "./ctx.js";
 import type { LayerDef } from "./lake.js";
+import { geojsonText, isGeometry, type Geometry } from "./geo.js";
 
 /** The descriptor's scalar types. */
 export type ScalarType =
@@ -23,7 +24,8 @@ export type ScalarType =
   | "bytes"
   | "json"
   | "file"
-  | "secret";
+  | "secret"
+  | "geometry";
 
 export type KeyType = "uuid" | "i64" | "string";
 
@@ -472,8 +474,61 @@ export class FieldRef<M, T, R = unknown, O extends boolean = boolean> {
     return new Filter<M>({ condition: { field: this.name, op: "SEARCH", values: [{ stringValue: words }] } }, this.owner);
   }
   /** A case-insensitive substring of a text column, taken literally (`%` and `_` are no wildcards). */
-  contains(this: FieldRef<M, string, any, any>, part: string): Filter<M> {
+  contains(this: FieldRef<M, string, any, any>, part: string): Filter<M>;
+  /** A geometry column: the geometry holds the other whole (a spatial condition). */
+  contains(this: FieldRef<M, Geometry, any, any>, other: GeoOperand): SpatialCond;
+  contains(part: unknown): Filter<M> | SpatialCond {
+    if (this.field.spec.kind === "scalar" && this.field.spec.scalar === "geometry") {
+      return geo.spatial(this.geoSubject("contains"), "contains", part as GeoOperand);
+    }
+    if (typeof part !== "string") throw new TypeError(`contains: ${this.name} is a text column: a text is given`);
     return new Filter<M>({ condition: { field: this.name, op: "CONTAINS", values: [{ stringValue: part }] } }, this.owner);
+  }
+
+  // --- spatial conditions and terms of a geometry column (a lake or analytic query, a view, a model, a load) ---
+
+  private geoSubject(what: string): WTerm {
+    return geoSubject(this, what);
+  }
+  /** The geometry and the other share any point. */
+  intersects(this: FieldRef<M, Geometry, R, O>, other: GeoOperand): SpatialCond {
+    return geo.spatial(this.geoSubject("intersects"), "intersects", other);
+  }
+  /** The geometry lies whole inside the other (`poi.f.geom.within(district.f.geom)`). */
+  within(this: FieldRef<M, Geometry, R, O>, other: GeoOperand): SpatialCond {
+    return geo.spatial(this.geoSubject("within"), "within", other);
+  }
+  /** The geometry is within `metres` (> 0, at most 20,037,509) of the other (`geom.dwithin(point(lon, lat), 5000)`). */
+  dwithin(this: FieldRef<M, Geometry, R, O>, other: GeoOperand, metres: number): SpatialCond {
+    return geo.dwithin(this.geoSubject("dwithin"), other, metres);
+  }
+  /** The geometry meets the box of longitudes and latitudes (`west` > `east`: a box across ±180). */
+  inBox(this: FieldRef<M, Geometry, R, O>, west: number, south: number, east: number, north: number): SpatialCond {
+    return geo.inBox(this.geoSubject("inBox"), west, south, east, north);
+  }
+  /** The shortest distance to the other, in metres: selected, or ordered by (`.asc()` for the nearest first). */
+  distance(this: FieldRef<M, Geometry, R, O>, other: GeoOperand): GeoTerm<M, number, O> {
+    return geo.distance(this.geoSubject("distance"), other, this.field.isOptional);
+  }
+  /** The area, in square metres. */
+  area(this: FieldRef<M, Geometry, R, O>): GeoTerm<M, number, O> {
+    return geo.term(this.geoSubject("area"), { area: {} }, false, this.field.isOptional);
+  }
+  /** The length, in metres. */
+  length(this: FieldRef<M, Geometry, R, O>): GeoTerm<M, number, O> {
+    return geo.term(this.geoSubject("length"), { length: {} }, false, this.field.isOptional);
+  }
+  /** The centre of mass, a point. */
+  centroid(this: FieldRef<M, Geometry, R, O>): GeoTerm<M, Geometry, O> {
+    return geo.term(this.geoSubject("centroid"), { centroid: {} }, true, this.field.isOptional);
+  }
+  /** The bounding box, a polygon. */
+  bbox(this: FieldRef<M, Geometry, R, O>): GeoTerm<M, Geometry, O> {
+    return geo.term(this.geoSubject("bbox"), { bbox: {} }, true, this.field.isOptional);
+  }
+  /** Simplified to a tolerance in metres (> 0), for drawing (a map's boundaries). */
+  simplify(this: FieldRef<M, Geometry, R, O>, metres: number): GeoTerm<M, Geometry, O> {
+    return geo.simplify(this.geoSubject("simplify"), metres, this.field.isOptional);
   }
   asc(): Order<M> {
     return new Order<M>(this.name, false, this.owner);
@@ -576,20 +631,276 @@ export function daysAgo(n: number): DaysAgo {
 
 // --- query conditions and orders beyond one entity's filter ----------------------------------------------------
 
-/** @internal A query's term as the session carries it: a column, an aggregate, a relative day. */
-export type WTerm = { column?: WColumn; aggregate?: { fn: string; column?: WColumn }; daysAgo?: number };
+/** @internal A query's term as the session carries it: a column, an aggregate, a relative day, a spatial term. */
+export type WTerm = { column?: WColumn; aggregate?: { fn: string; column?: WColumn }; daysAgo?: number; geo?: WGeo };
+/** @internal What a spatial node compares or measures against: a geometry term, or a geometry written out. */
+export type WGeoOperand = { term: WTerm } | { literal: { geometryGeojson: string } };
+/** @internal A spatial condition (`QuerySpatial`): its subject and exactly one test. */
+export type WSpatial = {
+  subject: WTerm;
+  intersects?: WGeoOperand;
+  contains?: WGeoOperand;
+  within?: WGeoOperand;
+  dwithin?: { other: WGeoOperand; metres: number };
+  inBox?: { west: number; south: number; east: number; north: number };
+};
+/** @internal A spatial term (`QueryGeo`): its subject and exactly one function. */
+export type WGeo = {
+  subject: WTerm;
+  distance?: WGeoOperand;
+  area?: Record<string, never>;
+  length?: Record<string, never>;
+  centroid?: Record<string, never>;
+  bbox?: Record<string, never>;
+  simplify?: number;
+};
 /** @internal A query's condition as the session carries it. */
 export type WExpr =
   | { and: { items: WExpr[] } }
   | { or: { items: WExpr[] } }
   | { not: WExpr }
   | { compare: { left: WTerm; op: string; values?: Record<string, unknown>[]; right?: WTerm } }
-  | { exists: { source: { entity: string; alias: string }; filter?: WExpr } };
+  | { exists: { source: { entity: string; alias: string }; filter?: WExpr } }
+  | { spatial: WSpatial };
+
+/** @internal A filter of an entity's field handles as a query's condition, its columns under `alias`. */
+export function filterExpr(alias: string, f: WireFilter): WExpr {
+  if ("and" in f) return { and: { items: f.and.items.map((i) => filterExpr(alias, i)) } };
+  if ("or" in f) return { or: { items: f.or.items.map((i) => filterExpr(alias, i)) } };
+  if ("not" in f) return { not: filterExpr(alias, f.not) };
+  const c = f.condition;
+  return { compare: { left: { column: { source: alias, field: c.field } }, op: c.op, values: c.values } };
+}
+
+/** @internal A column of a query: a field handle's (under its entity's alias), or another column's. */
+export function columnWire(c: FieldRef<any, any, any, any> | ColumnLike): WColumn {
+  if (c instanceof FieldRef) {
+    if (!c.owner) throw new TypeError(`query: the column ${c.name} is not an entity's`);
+    return { source: defaultAlias(c.owner), field: c.name };
+  }
+  return c.queryColumn();
+}
+
+/** @internal A condition of a query as the session carries it (`undefined`: every row). */
+export function condExpr(c: Filter<any> | ColCmp | QCond): WExpr | undefined {
+  if (c instanceof QCond) return c.expr;
+  if (c instanceof ColCmp) {
+    const right: WTerm = c.right instanceof DaysAgo ? { daysAgo: c.right.days } : { column: columnWire(c.right) };
+    return { compare: { left: { column: columnWire(c.left) }, op: c.op, right } };
+  }
+  if (c.node === undefined) return undefined;
+  if (!c.source) throw new TypeError("query: a filter that is not of an entity's field handles");
+  return filterExpr(defaultAlias(c.source), c.node);
+}
+
+/** All of the conditions, as a query's condition. */
+function allOf(conds: (Filter<any> | ColCmp | QCond)[]): QCond {
+  const items = conds.map(condExpr).filter((e): e is WExpr => e !== undefined);
+  if (items.length === 0) return new QCond(undefined);
+  return new QCond(items.length === 1 ? items[0] : { and: { items } });
+}
+
+/** Any of the conditions, as a query's condition. */
+function anyOf(conds: (Filter<any> | ColCmp | QCond)[]): QCond {
+  const items = conds.map(condExpr);
+  if (items.some((e) => e === undefined)) return new QCond(undefined);
+  return new QCond(items.length === 1 ? items[0] : { or: { items: items as WExpr[] } });
+}
 
 /** A condition of a query beyond one entity's filter: `exists`, a column against a column, an aggregate's comparison,
- * a bucket's, and the `and`, `or`, `not` of conditions of any entities. */
+ * a bucket's, a spatial condition, and the `and`, `or`, `not` of conditions of any entities. */
 export class QCond {
   constructor(/** @internal */ readonly expr: WExpr | undefined) {}
+
+  /** This and every other condition (of any entities of the query). */
+  and(...others: (Filter<any> | ColCmp | QCond)[]): QCond {
+    return allOf([this, ...others]);
+  }
+
+  /** This or any other condition. */
+  or(...others: (Filter<any> | ColCmp | QCond)[]): QCond {
+    return anyOf([this, ...others]);
+  }
+
+  /** Not this condition. */
+  not(): QCond {
+    return new QCond(this.expr === undefined ? { or: { items: [] } } : { not: this.expr });
+  }
+}
+
+// --- spatial conditions and terms (the Data Lakehouse and the analytic copy only) -----------------------------
+
+/**
+ * What a spatial condition or term compares or measures against: a geometry (`point(lon, lat)`, a `Geometry`), a
+ * geometry column of any source of the query, or a geometry-valued term (`geom.centroid()`, `geom.simplify(m)`).
+ */
+export type GeoOperand = Geometry | FieldRef<any, Geometry, any, any> | (ColumnLike & { readonly __value: Geometry }) | GeoTerm<any, Geometry, any>;
+
+/** @internal Whether a field holds one geometry. */
+function isGeometryField(f: AnyField): boolean {
+  return f.spec.kind === "scalar" && f.spec.scalar === "geometry";
+}
+
+/** @internal The term of a geometry column or a geometry-valued term; `what` names it in an error. */
+export function geoSubject(c: FieldRef<any, any, any, any> | ColumnLike | GeoTerm<any, any, any>, what: string): WTerm {
+  if (c instanceof GeoTerm) {
+    if (!c.geometryValued) throw new TypeError(`${what}: a distance, an area or a length is a number, not a geometry`);
+    return { geo: c.wire };
+  }
+  const name = c instanceof FieldRef ? c.name : columnWire(c).field;
+  if (!isGeometryField(c.field)) throw new TypeError(`${what}: ${name} is not a geometry column`);
+  return { column: columnWire(c) };
+}
+
+/** @internal An operand on the wire: a term, or a geometry as its GeoJSON text. */
+export function geoOperand(o: GeoOperand, what: string): WGeoOperand {
+  if (o instanceof FieldRef || o instanceof GeoTerm) return { term: geoSubject(o, what) };
+  if (typeof (o as ColumnLike).queryColumn === "function") return { term: geoSubject(o as ColumnLike, what) };
+  if (!isGeometry(o)) throw new TypeError(`${what}: expected a geometry (point(lon, lat), a GeoJSON geometry), a geometry column or term`);
+  return { literal: { geometryGeojson: geojsonText(o) } };
+}
+
+function metresOf(what: string, m: number): number {
+  if (typeof m !== "number" || !Number.isFinite(m) || m <= 0) throw new TypeError(`${what}: metres > 0, not ${m}`);
+  return m;
+}
+
+/** @internal The spatial conditions and terms of a geometry subject (a column, an alias's column, a term). */
+export const geo = {
+  spatial(subject: WTerm, test: "intersects" | "contains" | "within", other: GeoOperand): SpatialCond {
+    return new SpatialCond({ subject, [test]: geoOperand(other, test) });
+  },
+  dwithin(subject: WTerm, other: GeoOperand, metres: number): SpatialCond {
+    return new SpatialCond({ subject, dwithin: { other: geoOperand(other, "dwithin"), metres: metresOf("dwithin", metres) } });
+  },
+  inBox(subject: WTerm, west: number, south: number, east: number, north: number): SpatialCond {
+    for (const v of [west, south, east, north]) {
+      if (typeof v !== "number" || !Number.isFinite(v)) throw new TypeError(`inBox(${west}, ${south}, ${east}, ${north}): finite degrees`);
+    }
+    return new SpatialCond({ subject, inBox: { west, south, east, north } });
+  },
+  term<M, V, O extends boolean>(subject: WTerm, fn: Omit<WGeo, "subject">, valued: boolean, optional: boolean): GeoTerm<M, V, O> {
+    return new GeoTerm<M, V, O>({ subject, ...fn }, valued, optional);
+  },
+  distance<M, O extends boolean>(subject: WTerm, other: GeoOperand, optional: boolean): GeoTerm<M, number, O> {
+    return geo.term(subject, { distance: geoOperand(other, "distance") }, false, optional);
+  },
+  simplify<M, O extends boolean>(subject: WTerm, metres: number, optional: boolean): GeoTerm<M, Geometry, O> {
+    return geo.term(subject, { simplify: metresOf("simplify", metres) }, true, optional);
+  },
+};
+
+/**
+ * A spatial condition (`geom.within(other)`, `geom.dwithin(p, 5000)`, `geom.inBox(w, s, e, n)`): in `where` and
+ * `having` of a lake or analytic query, a view, a model or a load, combined with others by `and`, `or`, `not`; and what
+ * `join(source, cond)` joins on (a spatial join: a geometry of the joined source against one of an earlier source).
+ */
+export class SpatialCond extends QCond {
+  constructor(/** @internal */ readonly spatial: WSpatial) {
+    super({ spatial });
+  }
+}
+
+/**
+ * A spatial term of a geometry: `distance(other)` (metres), `area()` (m²), `length()` (metres) are numbers, selected
+ * and ordered by (`.asc()`, `.desc()`); `centroid()`, `bbox()`, `simplify(m)` are geometries, selected and tested or
+ * measured further (`geom.centroid().distance(p)`). Distances, areas and lengths are on the ellipsoid; `simplify`'s
+ * tolerance is in metres, for drawing.
+ */
+export class GeoTerm<M, V, O extends boolean = boolean> {
+  declare readonly __message: (m: M) => M;
+  declare readonly __value: V;
+  declare readonly __optional: O;
+  /** @internal what its value is read as: a double or a geometry */
+  readonly field: AnyField;
+
+  constructor(
+    /** @internal */ readonly wire: WGeo,
+    /** @internal whether its value is a geometry */ readonly geometryValued: boolean,
+    optional: boolean,
+  ) {
+    const f = new Field<V, false>({ kind: "scalar", scalar: geometryValued ? "geometry" : "double" });
+    this.field = optional ? f.optional() : f;
+  }
+
+  private subject(what: string): WTerm {
+    return geoSubject(this, what);
+  }
+
+  private compare(op: string, v: number): QCond {
+    if (this.geometryValued) throw new TypeError(`${op.toLowerCase()}: a geometry is not compared: compare a distance, an area or a length`);
+    if (typeof v !== "number" || !Number.isFinite(v)) throw new TypeError(`${op.toLowerCase()}: a finite number, not ${v}`);
+    return new QCond({ compare: { left: { geo: this.wire }, op, values: [{ doubleValue: v }] } });
+  }
+  /** This distance, area or length is under `v` (metres, square metres). */
+  lt(this: GeoTerm<M, number, O>, v: number): QCond {
+    return this.compare("LT", v);
+  }
+  le(this: GeoTerm<M, number, O>, v: number): QCond {
+    return this.compare("LE", v);
+  }
+  gt(this: GeoTerm<M, number, O>, v: number): QCond {
+    return this.compare("GT", v);
+  }
+  ge(this: GeoTerm<M, number, O>, v: number): QCond {
+    return this.compare("GE", v);
+  }
+
+  /** Orders by this distance, area or length, smallest first (then by the keys). */
+  asc(this: GeoTerm<M, number, O>): QOrder {
+    if (this.geometryValued) throw new TypeError("asc: a geometry is not ordered: order by a distance, an area or a length");
+    return new QOrder({ term: { geo: this.wire }, desc: false });
+  }
+  /** Largest first. */
+  desc(this: GeoTerm<M, number, O>): QOrder {
+    if (this.geometryValued) throw new TypeError("desc: a geometry is not ordered: order by a distance, an area or a length");
+    return new QOrder({ term: { geo: this.wire }, desc: true });
+  }
+
+  /** The geometry and the other share any point. */
+  intersects(this: GeoTerm<M, Geometry, O>, other: GeoOperand): SpatialCond {
+    return geo.spatial(this.subject("intersects"), "intersects", other);
+  }
+  /** The geometry holds the other whole. */
+  contains(this: GeoTerm<M, Geometry, O>, other: GeoOperand): SpatialCond {
+    return geo.spatial(this.subject("contains"), "contains", other);
+  }
+  /** The geometry lies whole inside the other. */
+  within(this: GeoTerm<M, Geometry, O>, other: GeoOperand): SpatialCond {
+    return geo.spatial(this.subject("within"), "within", other);
+  }
+  /** The geometry is within `metres` (> 0, at most 20,037,509) of the other. */
+  dwithin(this: GeoTerm<M, Geometry, O>, other: GeoOperand, metres: number): SpatialCond {
+    return geo.dwithin(this.subject("dwithin"), other, metres);
+  }
+  /** The geometry meets the box of longitudes and latitudes (`west` > `east`: a box across ±180). */
+  inBox(this: GeoTerm<M, Geometry, O>, west: number, south: number, east: number, north: number): SpatialCond {
+    return geo.inBox(this.subject("inBox"), west, south, east, north);
+  }
+  /** The shortest distance to the other, in metres. */
+  distance(this: GeoTerm<M, Geometry, O>, other: GeoOperand): GeoTerm<M, number, O> {
+    return geo.distance(this.subject("distance"), other, this.field.isOptional);
+  }
+  /** The area, in square metres. */
+  area(this: GeoTerm<M, Geometry, O>): GeoTerm<M, number, O> {
+    return geo.term(this.subject("area"), { area: {} }, false, this.field.isOptional);
+  }
+  /** The length, in metres. */
+  length(this: GeoTerm<M, Geometry, O>): GeoTerm<M, number, O> {
+    return geo.term(this.subject("length"), { length: {} }, false, this.field.isOptional);
+  }
+  /** The centre of mass, a point. */
+  centroid(this: GeoTerm<M, Geometry, O>): GeoTerm<M, Geometry, O> {
+    return geo.term(this.subject("centroid"), { centroid: {} }, true, this.field.isOptional);
+  }
+  /** The bounding box, a polygon. */
+  bbox(this: GeoTerm<M, Geometry, O>): GeoTerm<M, Geometry, O> {
+    return geo.term(this.subject("bbox"), { bbox: {} }, true, this.field.isOptional);
+  }
+  /** Simplified to a tolerance in metres (> 0), for drawing. */
+  simplify(this: GeoTerm<M, Geometry, O>, metres: number): GeoTerm<M, Geometry, O> {
+    return geo.simplify(this.subject("simplify"), metres, this.field.isOptional);
+  }
 }
 
 /** An order of a query: a field handle's (`order.f.total.desc()`), an alias column's, a bucket's, an aggregate's. */
@@ -822,12 +1133,25 @@ export class Filter<M> {
     return new Filter<M>(undefined);
   }
 
-  and(...others: Filter<M>[]): Filter<M> {
-    return and(this, ...others);
+  /** Whether the others are filters of this one's entity (or of none). */
+  private sameSource(others: unknown[]): boolean {
+    return others.every((o) => o instanceof Filter && (!o.source || !this.source || o.source === this.source));
   }
 
-  or(...others: Filter<M>[]): Filter<M> {
-    return or(this, ...others);
+  /** This and the other filters; with a query's condition (a spatial one, a comparison of columns), a `QCond`. */
+  and(...others: Filter<M>[]): Filter<M>;
+  and(...others: (Filter<any> | ColCmp | QCond)[]): QCond;
+  and(...others: (Filter<any> | ColCmp | QCond)[]): Filter<M> | QCond {
+    if (this.sameSource(others)) return and(this, ...(others as Filter<M>[]));
+    return allOf([this, ...others]);
+  }
+
+  /** This or the other filters; with a query's condition, a `QCond`. */
+  or(...others: Filter<M>[]): Filter<M>;
+  or(...others: (Filter<any> | ColCmp | QCond)[]): QCond;
+  or(...others: (Filter<any> | ColCmp | QCond)[]): Filter<M> | QCond {
+    if (this.sameSource(others)) return or(this, ...(others as Filter<M>[]));
+    return anyOf([this, ...others]);
   }
 
   not(): Filter<M> {
@@ -1338,6 +1662,13 @@ export const t = {
    * field of the settings message (`kind: 'settings'`) is one; it has no default.
    */
   secret: () => scalar<Secret>("secret"),
+  /**
+   * geometry: a GeoJSON geometry object (`Geometry`; WGS84, longitude first), the object itself on the wire; at most
+   * 64 MiB as GeoJSON text. Spatial conditions and terms on it (`within`, `dwithin`, `distance`, `simplify`, ..) run
+   * in the Data Lakehouse and the analytic copy only; a geometry is never a key, a partition, a group or a plain
+   * order: group by an id, order by a distance, an area or a length.
+   */
+  geometry: () => scalar<Geometry>("geometry"),
   /** `t.enum('Name', [...values])` declares an enum; `t.enum(def)` is a field of it. */
   enum: enumBuilder,
 };

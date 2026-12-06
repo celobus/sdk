@@ -47,6 +47,10 @@
 // `ctx.lake().history(ticket)` (`historyOf(ticket).f.validFrom`, `.eachDay()`). An entity stored in OLAP
 // (`entity({ storage: 'olap', olapKey: [..], load: (l) => l.from(mart)..columns({..}) })`) is filled when the plugin
 // asks (`ctx.analytics().snapshot().load(e).request()` → a `Ticket`) and read with `ctx.analytics().query(e)`.
+// Geodata: a `t.geometry()` column holds a GeoJSON geometry (`point(lon, lat)`, `geometry(text | bytes)`); lake and
+// analytic queries, views, models and loads test it (`geom.within(..)`, `.dwithin(p, 5000)`, `.inBox(w, s, e, n)`),
+// measure it (`.distance(p)`, `.area()`, `.simplify(m)`) and join on it (`join(district, poi.f.geom.within(
+// district.f.geom))`).
 //
 // Locales: the text written in code is English (`ui.text('orders.title', 'Orders')`); each other locale is registered
 // with `plugin({ i18n: { defaultLocale: 'en', locales: ['en', 'es'] } })` and its texts are read from
@@ -70,6 +74,8 @@ export {
   Bucket,
   DaysAgo,
   Parsed,
+  GeoTerm,
+  SpatialCond,
   ViewDef,
   daysAgo,
   entity,
@@ -111,7 +117,21 @@ export {
   type MessageKind,
   type MessageOptions,
   type SettingBound,
+  type GeoOperand,
 } from "./schema.js";
+export {
+  geometry,
+  point,
+  type Geometry,
+  type GeometryCollection,
+  type LineString,
+  type MultiLineString,
+  type MultiPoint,
+  type MultiPolygon,
+  type Point,
+  type Polygon,
+  type Position,
+} from "./geo.js";
 export { Secret } from "./secret.js";
 export { SettingsDef, settingsDef, type SettingsChange, type SettingsOptions } from "./settings.js";
 export type { I18nOptions } from "./i18n.js";

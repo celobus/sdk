@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Caller, Ctx, JobCtx, NO_RUN, SyscallError } from "../dist/ctx.js";
 import { Decimal, Filter, lakeTable, layer, plugin, role, t } from "../dist/index.js";
-import { CHUNK_BYTES, WRITE_ROWS, chunks } from "../dist/lake.js";
+import { CHUNK_BYTES, ROW_BYTES, WRITE_ROWS, chunks } from "../dist/lake.js";
 import { sum } from "../dist/query.js";
 
 const analyst = role({ title: "Analyst" });
@@ -191,7 +191,12 @@ test("rows past a million are refused before anything is sent, and chunks keep u
   const big = "x".repeat(1 << 20);
   const sized = chunks(stockFile, Array.from({ length: 9 }, () => ({ loadedOn: "2026-01-01", sku: big, onHand: "" })));
   assert.deepEqual(sized.map((c) => c.length), [3, 3, 3]);
-  assert.throws(() => chunks(stockFile, [{ loadedOn: "2026-01-01", sku: "x".repeat(CHUNK_BYTES), onHand: "" }]), { code: "bulk_limit" });
+  // a row over 4 MiB goes alone in its chunk; one over the session's message is refused
+  const huge = { loadedOn: "2026-01-01", sku: "x".repeat(CHUNK_BYTES), onHand: "" };
+  const small = { loadedOn: "2026-01-01", sku: "a", onHand: "" };
+  assert.deepEqual(chunks(stockFile, [small, huge, small]).map((c) => c.length), [1, 1, 1]);
+  assert.deepEqual(chunks(stockFile, [huge]).map((c) => c.length), [1]);
+  assert.throws(() => chunks(stockFile, [{ loadedOn: "2026-01-01", sku: "x".repeat(ROW_BYTES), onHand: "" }]), { code: "bulk_limit" });
   const { ctx, seen } = lakeCtx();
   await assert.rejects(ctx.lake().table(stockFile).merge(many), { code: "lake_rows_limit" });
   assert.equal(seen.length, 0);

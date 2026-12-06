@@ -7,6 +7,7 @@
 pub mod access;
 pub mod agent_files;
 pub mod cron;
+pub mod geo;
 pub mod history;
 pub mod i18n;
 pub mod lake;
@@ -1180,6 +1181,7 @@ pub const SCALARS: &[&str] = &[
     "json",
     "file",
     "secret",
+    "geometry",
 ];
 
 impl FieldType {
@@ -1472,6 +1474,8 @@ pub fn plugin_id_errors(id: &str, path: &str) -> Vec<Error> {
     validate::plugin_id(id, path)
 }
 
+#[cfg(test)]
+mod geo_tests;
 #[cfg(test)]
 mod history_tests;
 #[cfg(test)]

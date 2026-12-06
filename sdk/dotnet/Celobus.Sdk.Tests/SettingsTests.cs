@@ -246,7 +246,7 @@ public class SettingsTests
     {
         var d = Describe(Chat(o => o.Form(KeyedForm)));
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""
-            {"catalog":5,"texts":{"en":{"settings.agents":"Agents","settings.hours":"Hours with its agent",
+            {"catalog":6,"texts":{"en":{"settings.agents":"Agents","settings.hours":"Hours with its agent",
              "settings.hours_help":"After this many hours a thread is free","settings.url_hint":"https://"}}}
             """), d["ui"]), d["ui"]?.ToJsonString());
         var sections = d["settings"]!["form"]!["sections"]!;

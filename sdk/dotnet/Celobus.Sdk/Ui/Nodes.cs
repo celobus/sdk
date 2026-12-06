@@ -60,7 +60,7 @@ public static class NodeExtensions
     }
 }
 
-/// <summary>A field item, a metric, a text, a chart, a card's trailing value or a board card's field: what takes a format (<see cref="Formats"/>).</summary>
+/// <summary>A field item, a metric, a text, a chart, a card's trailing value, a board card's field or a file store's column or detail: what takes a format (<see cref="Formats"/>).</summary>
 public interface IFormatted;
 
 /// <summary>Formats of a field item, a metric, a text, a chart or a card's trailing value (normative semantics in the proposal §4.6).</summary>
@@ -79,6 +79,7 @@ public static class Formats
             case FieldItem f: f.Obj["format"] = format; break;
             case CardNode c: c.Body["trailing_format"] = format; break;
             case KanbanCardField k: k.Obj["format"] = format; break;
+            case FilesField ff: ff.Obj["format"] = format; break;
             case Node n: n.Body["format"] = format; break;
         }
         return x;

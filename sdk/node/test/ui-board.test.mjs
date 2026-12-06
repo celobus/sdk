@@ -176,7 +176,7 @@ const children = () => pipeline.describe().ui.screens[0].layout.stack.children;
 test("a board from queries describes as the contract writes it", () => {
   assert.deepEqual(pipeline.check(), []);
   const d = pipeline.describe();
-  assert.equal(d.ui.catalog, 5);
+  assert.equal(d.ui.catalog, 6);
   assert.equal(d.ui.texts.en["deals.quote"], "Needs a signed quote.");
   assert.deepEqual(children()[0], {
     kanban: {

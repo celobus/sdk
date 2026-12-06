@@ -527,3 +527,62 @@ ui.screen('pipeline', (s) => {
     ),
   ]);
 });
+
+// catalog 6: a file store
+const fileDoc = t.message('FileDoc', { id: t.uuid(), name: t.text(), file: t.file().optional(), files: t.array(t.file()), isFolder: t.bool(), items: t.int(), location: t.text(), canEdit: t.bool() });
+const fileCrumb = t.message('FileCrumb', { id: t.uuid(), name: t.text() });
+const fileDocsReq = t.message('FileDocsRequest', { folder: t.uuid(), q: t.text() });
+const fileDocsResp = t.message('FileDocs', { docs: t.array(fileDoc), path: t.array(fileCrumb), title: t.text() });
+const fileFolder = t.message('FileFolder', { id: t.uuid(), name: t.text(), size: t.int() });
+const fileFoldersResp = t.message('FileFolders', { folders: t.array(fileFolder) });
+const fileEvent = t.message('FileEvent', { actor: t.text(), what: t.text(), at: t.bigint(), n: t.int() });
+const fileEventsResp = t.message('FileEvents', { events: t.array(fileEvent) });
+const addDocsReq = t.message('AddDocsRequest', { files: t.array(t.file()), folder: t.uuid(), note: t.text() });
+const listDocs = endpoint({ input: fileDocsReq, output: fileDocsResp, readOnly: true, handler: () => ({ docs: [], path: [], title: '' }) });
+const listFolders = endpoint({ input: fileDocsReq, output: fileFoldersResp, readOnly: true, handler: () => ({ folders: [] }) });
+const listEvents = endpoint({ input: orderKey, output: fileEventsResp, readOnly: true, handler: () => ({ events: [] }) });
+const addDocs = endpoint({ input: addDocsReq, output: orderKey, handler: () => ({ id: '' }) });
+
+ui.screen('documents', (s) => {
+  const docs = s.query('docs', ui.call(listDocs, {}).rows(fileDocsResp.f.docs));
+  const folders = s.query('folders', ui.call(listFolders, {}).rows(fileFoldersResp.f.folders));
+  const events = s.query('events', ui.call(listEvents, {}).rows(fileEventsResp.f.events));
+  const add = s.action('add', (a) => a.call(addDocs, { folder: ui.moved.folder() }));
+  const store = ui
+    .files(docs, fileDoc.f.id, fileDoc.f.name)
+    .file(fileDoc.f.file)
+    .folder(fileDoc.f.isFolder, fileDocsReq.f.folder, fileDocsResp.f.path)
+    .count(fileDoc.f.items)
+    .column(fileDoc.f.location, 'Where')
+    .columnAs(fileDoc.f.items, 'Items', 'number', { decimals: 0 })
+    .detailAs(fileDoc.f.location, 'Where', 'mono')
+    .upload(add, addDocsReq.f.files)
+    .moves(add)
+    .picker(folders, fileDocsReq.f.folder, fileFolder.f.id, fileFolder.f.name)
+    .actions((r) => [ui.fileAction('Rename…', add).icon('pencil').shortcut('F2').when(r.get(fileDoc.f.canEdit).eq(true))])
+    .history(events, orderKey.f.id, fileEvent.f.actor, fileEvent.f.what, fileEvent.f.at)
+    .search(fileDocsReq.f.q, fileDoc.f.location)
+    .views(['grid', 'list'])
+    .rowEditable(fileDoc.f.canEdit);
+  // @ts-expect-error a store's name is a string field
+  ui.files(docs, fileDoc.f.id, fileDoc.f.isFolder);
+  // @ts-expect-error a store's file is a single file
+  ui.files(docs, fileDoc.f.id, fileDoc.f.name).file(fileDoc.f.files);
+  // @ts-expect-error the folder mark is a bool field
+  ui.files(docs, fileDoc.f.id, fileDoc.f.name).folder(fileDoc.f.name, fileDocsReq.f.folder, fileDocsResp.f.path);
+  // @ts-expect-error the crumbs are a list field of the answer
+  ui.files(docs, fileDoc.f.id, fileDoc.f.name).folder(fileDoc.f.isFolder, fileDocsReq.f.folder, fileDocsResp.f.title);
+  // @ts-expect-error a count is an int field
+  ui.files(docs, fileDoc.f.id, fileDoc.f.name).folder(fileDoc.f.isFolder, fileDocsReq.f.folder, fileDocsResp.f.path).count(fileDoc.f.name);
+  // @ts-expect-error uploads go into a file field
+  ui.files(docs, fileDoc.f.id, fileDoc.f.name).upload(add, addDocsReq.f.note);
+  // @ts-expect-error a picker's name is a string field
+  ui.files(docs, fileDoc.f.id, fileDoc.f.name).picker(folders, fileDocsReq.f.folder, fileFolder.f.id, fileFolder.f.size);
+  // @ts-expect-error search text goes into a string field
+  ui.files(docs, fileDoc.f.id, fileDoc.f.name).search(fileDoc.f.items, fileDoc.f.location);
+  // @ts-expect-error a view is list or grid
+  ui.files(docs, fileDoc.f.id, fileDoc.f.name).views(['table']);
+  // @ts-expect-error row edit rights are a bool field
+  ui.files(docs, fileDoc.f.id, fileDoc.f.name).rowEditable(fileDoc.f.name);
+  return store;
+});

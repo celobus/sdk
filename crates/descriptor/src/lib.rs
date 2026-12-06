@@ -1487,6 +1487,8 @@ mod tests;
 #[cfg(test)]
 mod ui_board_tests;
 #[cfg(test)]
+mod ui_files_tests;
+#[cfg(test)]
 mod ui_tests;
 #[cfg(test)]
 mod view_tests;

@@ -22,11 +22,14 @@ use std::marker::PhantomData;
 use std::sync::Mutex;
 
 pub use celobus_descriptor::ui as doc;
+
+/// The catalog revision the SDK writes: the platform's newest, [`doc::CATALOG`] (6: the file store).
+pub(crate) const WRITES_CATALOG: u32 = 6;
 use celobus_descriptor::ui::{
-    Arg, ChartKind, Control, Direction, Emphasis, Format, Kind, Node, OverlayKind, Step, Text,
-    TextStyle, Value,
+    Arg, ChartKind, Control, Direction, Emphasis, Kind, Node, OverlayKind, Step, Text, TextStyle,
+    Value,
 };
-pub use celobus_descriptor::ui::{Gap, NoticeTone, Size, Tone};
+pub use celobus_descriptor::ui::{Format, Gap, NoticeTone, Size, Tone};
 use serde_json::Value as Json;
 /// JSON for the options of a chart: `viz::line::line().options(json!({"fmt": "money"}))`.
 pub use serde_json::json;
@@ -39,6 +42,8 @@ mod app;
 pub use app::*;
 mod board;
 pub use board::*;
+mod files;
+pub use files::*;
 
 // ---------------------------------------------------------------------------------------------- fields and values
 
@@ -411,7 +416,7 @@ pub(crate) fn settings_texts(ui: &mut Option<serde_json::Value>, sections: &[doc
     }
     let ui = ui.get_or_insert_with(|| {
         serde_json::to_value(doc::Ui {
-            catalog: doc::CATALOG,
+            catalog: WRITES_CATALOG,
             ..Default::default()
         })
         .expect("the UI serializes")
@@ -1123,13 +1128,29 @@ impl Scope {
             for f in &m.fields {
                 self.params.push(doc::Param {
                     name: f.name.to_string(),
-                    ty: f.ty.spelled(""),
+                    ty: f.ty.spelled(OWN_PLUGIN),
                     required: !f.ty.optional && !f.ty.repeated,
                     default: None,
                 });
             }
         }
     }
+}
+
+/// The plugin a param's or state's ref to the plugin's own entity names until the UI joins its plugin: a screen is
+/// built before it knows the plugin's id, and `Ui::finish` puts the id in its place (`ref:<plugin>.<entity>`).
+const OWN_PLUGIN: &str = "";
+
+/// Names the plugin in the refs to its own entities of `params` and `state` (spelled with [`OWN_PLUGIN`]).
+fn own_refs(params: &mut [doc::Param], state: &mut [doc::State], plugin: &str) {
+    let own = format!("ref:{OWN_PLUGIN}.");
+    let named = |ty: &mut String| {
+        if let Some(entity) = ty.strip_prefix(&own) {
+            *ty = format!("ref:{plugin}.{entity}");
+        }
+    };
+    params.iter_mut().for_each(|p| named(&mut p.ty));
+    state.iter_mut().for_each(|s| named(&mut s.ty));
 }
 
 /// The builder a screen's or overlay's closure gets.
@@ -1192,7 +1213,7 @@ impl<P: Message> S<P> {
     /// State with its default.
     pub fn state<T: FieldValue>(&mut self, name: &str, default: T) -> StateRef<T> {
         let mut reg = Registry::default();
-        let ty = T::field_type(&mut reg).spelled("");
+        let ty = T::field_type(&mut reg).spelled(OWN_PLUGIN);
         self.scope.state.push(doc::State {
             name: name.into(),
             ty,
@@ -4281,8 +4302,17 @@ impl Ui {
         self
     }
 
-    /// The document as the descriptor carries it.
-    pub(crate) fn finish(mut self) -> doc::Ui {
+    /// The document as the descriptor carries it, the refs to `plugin`'s own entities named.
+    pub(crate) fn finish(mut self, plugin: &str) -> doc::Ui {
+        for s in &mut self.doc.screens {
+            own_refs(&mut s.params, &mut s.state, plugin);
+            for o in &mut s.overlays {
+                own_refs(&mut o.params, &mut o.state, plugin);
+            }
+        }
+        for o in &mut self.doc.overlays {
+            own_refs(&mut o.params, &mut o.state, plugin);
+        }
         let en: BTreeMap<String, String> = TEXTS.lock().unwrap().clone();
         if !en.is_empty() {
             let cat = self.doc.texts.entry("en".into()).or_default();
@@ -4290,7 +4320,7 @@ impl Ui {
                 cat.entry(k).or_insert(v);
             }
         }
-        self.doc.catalog = doc::CATALOG;
+        self.doc.catalog = WRITES_CATALOG;
         self.doc
     }
 }

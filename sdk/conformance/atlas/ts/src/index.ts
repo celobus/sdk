@@ -13,8 +13,11 @@
 // holding `manager` or `workspace.admin`, each card as its row says, its menu item for managers), a board with listed
 // columns and fixed lanes (a tone, a collapsed column, a warning and a blocking limit, a column without add and with
 // its own rule) whose move opens a dialog, a record header with a cover, a gallery with every slot, editable as the
-// record says, and covers on a table, its compact row, a list and a map's popup. `--describe` must print
-// sdk/conformance/atlas/descriptor.json.
+// record says, and covers on a table, its compact row, a list and a map's popup. A documents screen of catalog
+// revision 6: a file store with every option (folders, crumbs and counts, list and grid, columns, upload and New
+// folder into the open folder, moves by drag and Move to, rename by dialog and a bulk Move to Trash, details and
+// history, search, a notice, editable as a query and each row say) over an entity of documents, and a client's
+// attachments as a flat, compact store. `--describe` must print sdk/conformance/atlas/descriptor.json.
 import { Decimal, endpoint, entity, plugin, role, t, ui, workspace } from '@celobus/sdk';
 import * as platform from '@celobus/sdk/platform';
 
@@ -214,6 +217,78 @@ export const LISTINGS = ui.screenKey('listings', listingsParams);
 export const whyMoveParams = t.message('WhyMoveParams', { id: t.text(), stage: listingStage });
 export const WHY_MOVE = ui.overlayKey('why_move', whyMoveParams);
 
+// A document of the firm (catalog 6): folders and files in one entity, a folder a row with `isFolder` set, each in
+// its parent folder (none: the root).
+export const document = entity({
+  key: 'uuid',
+  label: 'name',
+  columns: {
+    name: t.text(),
+    isFolder: t.bool(),
+    parent: t.ref(() => document).optional(),
+    file: t.file().optional(),
+    updatedBy: t.ref(platform.user),
+    client: t.text(),
+    tags: t.array(t.text()),
+  },
+});
+
+// An item of the file store as the documents query answers it: the stored document with what the store also shows
+// (a folder's count, when and by whom it changed, where a search found it, whether the caller may change it).
+export const documentRow = t.message('DocumentRow', {
+  id: t.ref(document),
+  name: t.text(),
+  isFolder: t.bool(),
+  file: t.file().optional(),
+  items: t.int(),
+  updatedAt: t.timestamp(),
+  updatedBy: t.ref(platform.user),
+  client: t.text(),
+  tags: t.array(t.text()),
+  location: t.text(),
+  canEdit: t.bool(),
+});
+// A folder by its key and name: a crumb of the path and a folder of Move to.
+export const crumb = t.message('Crumb', { id: t.ref(document), name: t.text() });
+export const documentsRequest = t.message('DocumentsRequest', {
+  folder: t.ref(document).optional(),
+  q: t.text(),
+  pageToken: t.text(),
+  pageSize: t.int(),
+});
+export const documentsReply = t.message('DocumentsReply', {
+  documents: t.array(documentRow),
+  path: t.array(crumb),
+  nextPageToken: t.text(),
+});
+export const foldersRequest = t.message('FoldersRequest', { parent: t.ref(document).optional() });
+export const foldersReply = t.message('FoldersReply', { folders: t.array(crumb) });
+// What happened to a document: who, what and when.
+export const documentEvent = t.message('DocumentEvent', { actor: t.ref(platform.user), what: t.text(), at: t.timestamp() });
+export const documentHistoryRequest = t.message('DocumentHistoryRequest', { id: t.ref(document) });
+export const documentHistoryReply = t.message('DocumentHistoryReply', { events: t.array(documentEvent) });
+export const folderInfoRequest = t.message('FolderInfoRequest', {});
+// Whether the caller may change the documents, and the line saying why not.
+export const folderInfo = t.message('FolderInfo', { notice: t.text(), canEdit: t.bool() });
+export const attachmentsRequest = t.message('AttachmentsRequest', { client: t.text() });
+export const attachmentsReply = t.message('AttachmentsReply', { attachments: t.array(documentRow) });
+export const addDocumentsRequest = t.message('AddDocumentsRequest', {
+  folder: t.ref(document).optional(),
+  client: t.text(),
+  files: t.array(t.file()),
+});
+export const newFolderRequest = t.message('NewFolderRequest', { parent: t.ref(document).optional() });
+export const moveDocumentRequest = t.message('MoveDocumentRequest', { id: t.ref(document), folder: t.ref(document).optional() });
+export const renameDocumentRequest = t.message('RenameDocumentRequest', { id: t.ref(document), name: t.text() });
+export const trashDocumentRequest = t.message('TrashDocumentRequest', { id: t.ref(document) });
+export const documentsParams = t.message('DocumentsParams', { client: t.text().optional() });
+
+export const DOCUMENTS = ui.screenKey('documents', documentsParams);
+
+// What the rename dialog gets: the item.
+export const renameParams = t.message('RenameParams', { id: t.ref(document) });
+export const RENAME = ui.overlayKey('rename', renameParams);
+
 
 // --- endpoints ------------------------------------------------------------------------------------
 
@@ -396,6 +471,86 @@ export const setCover = endpoint({
 export const deletePhoto = endpoint({
   description: 'Deletes a photo.',
   input: deletePhotoRequest,
+  output: done,
+  idempotency: 'optional',
+  handler: async () => ({ ok: true }),
+});
+
+export const documents = endpoint({
+  description: 'The documents of a folder, folders first, or those a search finds.',
+  input: documentsRequest,
+  output: documentsReply,
+  readOnly: true,
+  handler: async () => ({ documents: [], path: [], nextPageToken: '' }),
+});
+
+export const folders = endpoint({
+  description: 'The folders in a folder, for Move to.',
+  input: foldersRequest,
+  output: foldersReply,
+  readOnly: true,
+  handler: async () => ({ folders: [] }),
+});
+
+export const documentHistory = endpoint({
+  description: "A document's history, newest first.",
+  input: documentHistoryRequest,
+  output: documentHistoryReply,
+  readOnly: true,
+  handler: async () => ({ events: [] }),
+});
+
+export const folderInfoHead = endpoint({
+  description: 'Whether the caller may change the documents.',
+  input: folderInfoRequest,
+  output: folderInfo,
+  readOnly: true,
+  handler: async () => ({ notice: '', canEdit: false }),
+});
+
+export const attachments = endpoint({
+  description: "A client's attachments.",
+  input: attachmentsRequest,
+  output: attachmentsReply,
+  readOnly: true,
+  handler: async () => ({ attachments: [] }),
+});
+
+export const addDocuments = endpoint({
+  description: 'Adds uploaded files to a folder or to a client.',
+  input: addDocumentsRequest,
+  output: done,
+  idempotency: 'optional',
+  handler: async () => ({ ok: true }),
+});
+
+export const newFolder = endpoint({
+  description: 'Makes a folder in a folder.',
+  input: newFolderRequest,
+  output: done,
+  idempotency: 'optional',
+  handler: async () => ({ ok: true }),
+});
+
+export const moveDocument = endpoint({
+  description: 'Moves a document to a folder.',
+  input: moveDocumentRequest,
+  output: done,
+  idempotency: 'optional',
+  handler: async () => ({ ok: true }),
+});
+
+export const renameDocument = endpoint({
+  description: 'Renames a document.',
+  input: renameDocumentRequest,
+  output: done,
+  idempotency: 'optional',
+  handler: async () => ({ ok: true }),
+});
+
+export const trashDocument = endpoint({
+  description: 'Moves a document to the Trash.',
+  input: trashDocumentRequest,
   output: done,
   idempotency: 'optional',
   handler: async () => ({ ok: true }),
@@ -845,6 +1000,89 @@ export const listingsScreen = ui.screen(LISTINGS, (s) => {
   ]);
 });
 
+// The dialog of Rename: the new name, then the call.
+const renameDialog = ui.dialog(RENAME, (o) => {
+  const id = o.param(renameParams.f.id);
+  o.title('Rename');
+  return o.form(
+    renameDocument,
+    (f) => {
+      f.text(renameDocumentRequest.f.name, 'Name');
+      f.cancel('Cancel');
+    },
+    'Rename',
+    (a) => a.callForm(renameDocument, { id }).close(),
+  );
+});
+
+// Documents (catalog 6): a file store with every option (folders and their crumbs and counts, list and grid, columns,
+// uploads and New folder into the open folder, moves by drag and Move to, rename and a bulk Move to Trash, the details'
+// fields and history, search, editable as the folder info and each row say, with a notice), and a client's attachments:
+// a flat, compact store.
+const doc = documentRow.f;
+
+export const documentsScreen = ui.screen(DOCUMENTS, (s) => {
+  const client = s.param(documentsParams.f.client);
+  s.title('Documents');
+  const docs = s.query('documents', ui.call(documents, {}).rows(documentsReply.f.documents).paged());
+  const picker = s.query('folders', ui.call(folders, {}).rows(foldersReply.f.folders));
+  const history = s.query('document_history', ui.call(documentHistory, {}).rows(documentHistoryReply.f.events));
+  const info = s.query('folder_info', ui.call(folderInfoHead, {}));
+  const attached = s.query('attachments', ui.call(attachments, { client }).rows(attachmentsReply.f.attachments));
+  const upload = s.action('add_documents', (a) => a.call(addDocuments, { folder: ui.moved.folder(doc.id) }));
+  const folder = s.action('new_folder', (a) => a.call(newFolder, { parent: ui.moved.folder(doc.id) }));
+  const moves = s.rowAction('move_document', docs, (a, r) =>
+    a.call(moveDocument, { id: r.get(doc.id), folder: ui.moved.folder(doc.id) }).onError((e) => e.toastError()),
+  );
+  const renames = s.rowAction('rename_document', docs, (a, r) => a.open(RENAME, { id: r.get(doc.id) }));
+  s.overlay(renameDialog);
+  const trash = s.rowAction('trash_document', docs, (a, r) =>
+    a.confirm(ui.confirm.danger('Move to Trash?')).call(trashDocument, { id: r.get(doc.id) }),
+  );
+  const attach = s.action('add_attachments', (a) => a.call(addDocuments, { client }));
+  const detach = s.rowAction('remove_attachment', attached, (a, r) =>
+    a.confirm(ui.confirm.danger('Remove this attachment?')).call(trashDocument, { id: r.get(doc.id) }),
+  );
+  return ui.stack([
+    ui
+      .files(docs, doc.id, doc.name)
+      .file(doc.file)
+      .folder(doc.isFolder, documentsRequest.f.folder, documentsReply.f.path)
+      .count(doc.items)
+      .columnAs(doc.updatedAt, 'Modified', 'date')
+      .columnAs(doc.updatedBy, 'Modified by', 'member')
+      .upload(upload, addDocumentsRequest.f.files)
+      .uploadLabel('Upload')
+      .newFolder(folder)
+      .moves(moves)
+      .picker(picker, foldersRequest.f.parent, crumb.f.id, crumb.f.name)
+      .actions(() => [
+        ui.fileAction('Rename…', renames).icon('pencil').shortcut('F2'),
+        ui.fileAction('Move to Trash', trash).icon('trash-2').shortcut('Delete').danger().bulk(),
+      ])
+      .detail(doc.client, 'Client')
+      .detail(doc.tags, 'Tags')
+      .history(history, documentHistoryRequest.f.id, documentEvent.f.actor, documentEvent.f.what, documentEvent.f.at)
+      .search(documentsRequest.f.q, doc.location)
+      .views(['list', 'grid'])
+      .notice(info.field(folderInfo.f.notice))
+      .editable(info.field(folderInfo.f.canEdit))
+      .rowEditable(doc.canEdit)
+      .compact()
+      .empty('This folder is empty')
+      .help('Drop files here to upload them to this folder'),
+    ui
+      .files(attached, doc.id, doc.name)
+      .file(doc.file)
+      .columnAs(doc.updatedAt, 'Added', 'date')
+      .upload(attach, addDocumentsRequest.f.files)
+      .uploadLabel('Attach files')
+      .actions(() => [ui.fileAction('Remove', detach).icon('trash-2').danger()])
+      .compact()
+      .empty('No attachments yet'),
+  ]);
+});
+
 export default plugin({
   id: 'atlas', // the version is package.json's
   title: 'Atlas',
@@ -855,7 +1093,7 @@ export default plugin({
     [SENSITIVE]: { title: 'See commissions', sensitive: true },
   },
   dependencies: [{ plugin: 'crm', calls: ['UpdateLead'] }],
-  entities: { offer },
+  entities: { offer, document },
   connections: { maps: { kind: 'maps', title: 'Maps', description: 'The basemap of the deals.' } },
   agents: {
     [ASSISTANT]: {
@@ -890,6 +1128,16 @@ export default plugin({
     movePhoto: movePhoto.ui(),
     setCover: setCover.ui(),
     deletePhoto: deletePhoto.ui(),
+    documents: documents.ui(),
+    folders: folders.ui(),
+    documentHistory: documentHistory.ui(),
+    folderInfo: folderInfoHead.ui(),
+    attachments: attachments.ui(),
+    addDocuments: addDocuments.ui(),
+    newFolder: newFolder.ui(),
+    moveDocument: moveDocument.ui(),
+    renameDocument: renameDocument.ui(),
+    trashDocument: trashDocument.ui(),
   },
-  ui: ui.define({ screens: [atlasScreen, sessionsScreen, listingsScreen] }),
+  ui: ui.define({ screens: [atlasScreen, sessionsScreen, listingsScreen, documentsScreen] }),
 });

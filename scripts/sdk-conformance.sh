@@ -13,7 +13,9 @@
 # guard's rule and a mask; an endpoint calling the dependency `crm`, whose write the assistant's scopes leave out;
 # catalog revision 5: a listings screen with two kanban boards (columns and lanes from queries and listed, rules,
 # totals, pages, a card; editable by the viewer's roles and per card, a move by dialog), a gallery with every slot,
-# editable as its record says, covers on a record header, a table, a list and a map's popup)
+# editable as its record says, covers on a record header, a table, a list and a map's popup; catalog revision 6: a
+# documents screen with a file store of every option over an entity of documents, and a flat, compact store of a
+# client's attachments)
 # are declared the same way in every SDK (sdk/conformance/<plugin>/<lang>/);
 # each is built, run with --describe, and its output, canonicalized (object keys sorted by `jq -S .`, arrays as
 # printed), must equal sdk/conformance/<plugin>/descriptor.json. Each SDK's unit tests then build the conformance query

@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
-/// The catalog revision this crate knows. Every primitive, option and step kind of revisions 1 to 4 is below
+/// The catalog revision this crate knows. Every primitive, option and step kind of revisions 1 to 6 is below
 /// (revision 2 added `viz`, the charts and figures of the charts catalogue, and `board`, the dashboard layout;
 /// revision 3 the app-like primitives `stream`, `post`, `process`, `strip`, `composer`, `header`, the `pick` input,
 /// options of `split`, `list`, `icon_button`, `agent_run` and state, the steps `draft`, `reply_to`, `scroll_to`,
@@ -21,8 +21,9 @@ use serde_json::Value as Json;
 /// `span`; it deprecated `chat`; revision 4 time travel in a `viz`, `time`, and maps, the family `geo`; revision 5
 /// the board `kanban`, the `gallery`, the values `{move: …}`, `{column: …}` and `{role: […]}`, `editable` on a
 /// board, its card and a gallery, moves by dialog, and covers: `cover` and `cover_fallback` on a record header, a
-/// table's first column, a list, a row view and a card, the map `points` role `cover` and its `popup`).
-pub const CATALOG: u32 = 5;
+/// table's first column, a list, a row view and a card, the map `points` role `cover` and its `popup`; revision 6 the
+/// file store `files` and the value `{move: folder}`).
+pub const CATALOG: u32 = 6;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
@@ -105,7 +106,8 @@ pub enum Value {
     /// Inside `on_error`: what failed.
     Error(ErrorField),
     /// Where a card or an image was dropped (catalog 5): in a board's `move` (and `column`, `lane` in its `add` and
-    /// its rules), in a gallery's `reorder` (`before`, `after`, `index`).
+    /// its rules), in a gallery's `reorder` (`before`, `after`, `index`); where items go in a file store (catalog 6):
+    /// `folder` in its `move`, its upload's action and its `new_folder`.
     Move(MoveField),
     /// A field of the target column's row, in a board's rules when its columns come from a query (catalog 5).
     Column(String),
@@ -130,6 +132,9 @@ pub enum MoveField {
     After,
     /// Its 0-based place among the loaded cards (or images) there.
     Index,
+    /// The key of the target folder of a file store (catalog 6): the folder row or crumb items were dropped on, the
+    /// one chosen in Move to, or (uploads, a new folder) the open folder; empty at the root.
+    Folder,
 }
 
 impl MoveField {
@@ -140,6 +145,7 @@ impl MoveField {
             MoveField::Before => "before",
             MoveField::After => "after",
             MoveField::Index => "index",
+            MoveField::Folder => "folder",
         }
     }
 }
@@ -777,6 +783,8 @@ pub enum Kind {
     // catalog 5
     Kanban(Kanban),
     Gallery(Gallery),
+    // catalog 6
+    Files(Files),
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -3758,6 +3766,184 @@ pub struct MapPopup {
     pub cover_fallback: Option<CoverFallback>,
 }
 
+// ---------------------------------------------------------------------------------------------- catalog 6
+
+/// The most extra columns of a file store's list.
+pub const FILES_MAX_COLUMNS: usize = 4;
+/// The most actions of a file store.
+pub const FILES_MAX_ACTIONS: usize = 8;
+/// The most fields of a file store's details panel.
+pub const FILES_MAX_DETAILS: usize = 8;
+
+/// A file store (catalog 6): the rows of a query as files and folders, in a list or a grid, with the client's details
+/// panel, viewer, Download and Copy link, its gestures (selection, drag, keyboard, Move to) and the plugin's own
+/// actions. Folders are the plugin's rows; the client writes nothing by itself.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Files {
+    /// A `read_only` query with `rows`: the open folder's items, folders first, in the plugin's order. It takes the
+    /// open folder in `folder.arg` and the search text in `search.arg`.
+    pub query: String,
+    /// The row field naming an item (live re-reads merge by it; `{move: folder}` is one).
+    pub key: String,
+    /// A string row field: the item's name.
+    pub name: String,
+    /// A single `File` row field: the item's file (empty on folder rows).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// Folders; without them the store is flat (a record's attachments).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<FilesFolder>,
+    /// Extra columns of the list (and the grid tile's meta line).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<FilesField>,
+    /// Uploads, as a gallery's: the action may read `{move: folder}`, the folder the files go to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload: Option<GalleryUpload>,
+    /// The New folder button runs this; it may read `{move: folder}`, the open folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_folder: Option<String>,
+    /// What a drop of items on a folder row or a crumb, or the client's Move to, runs: once per item, `{row}` and
+    /// `{move: folder}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#move: Option<String>,
+    /// The Move to dialog's folders; without it Move to is not offered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picker: Option<FilesPicker>,
+    /// The plugin's actions on an item (`{row}`): the row menu, the details' `…`, with `bulk` the selection bar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<FilesAction>,
+    /// The details panel's fields, under the client's preview or file card.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub details: Vec<FilesField>,
+    /// The details panel's history: a query of an item's events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<FilesHistory>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<FilesSearch>,
+    /// The views offered, the first the default. Absent: the list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub views: Option<Vec<FilesView>>,
+    /// A line under the title, with a lock, when the store is not editable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<Text>,
+    /// Whether the member may change the store (a bool value, as a board's `editable`): unless it is true, no
+    /// upload, new folder, drag or Move to, and only the actions that call and open nothing. Absent: editable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editable: Option<Value>,
+    /// A bool row field: whether the member may change this item (as a card's `editable`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row_editable: Option<String>,
+    #[serde(default, skip_serializing_if = "FilesDensity::is_page")]
+    pub density: FilesDensity,
+    /// What an empty folder says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empty: Option<Text>,
+    /// The foot hint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help: Option<Text>,
+}
+
+/// A file store's folders: `field` a bool row field marking folder rows, `arg` the request field of the store's query
+/// that gets the open folder's key (absent: the root), `path` a field of the query's answer (not of a row) listing
+/// the folders below the root (`{id, name}`; the client draws the root's crumb), `count` an int row field of folder
+/// rows ("N files").
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FilesFolder {
+    pub field: String,
+    pub arg: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<String>,
+}
+
+/// A row field shown with its label: a column of the list or a field of the details panel.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FilesField {
+    pub field: String,
+    pub label: Text,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<Format>,
+}
+
+/// The Move to dialog's folders: a `read_only` query of folders by parent (`arg` gets the parent's key; absent: the
+/// root), and its rows' `key` and `name`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FilesPicker {
+    pub query: String,
+    pub arg: String,
+    pub key: String,
+    pub name: String,
+}
+
+/// An action on an item: a menu item with a keyboard `shortcut` (`F2`, `Delete`, `Enter` or a letter) and `bulk`
+/// (also on the selection bar, run once per selected item).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FilesAction {
+    pub label: Text,
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub danger: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bulk: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<Cond>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<Cond>,
+}
+
+/// An item's history: a `read_only` query with `rows` whose request field `arg` gets the item's key; each row's
+/// `member` (who), `text` (what) and `at` (when).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FilesHistory {
+    pub query: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arg: Option<String>,
+    pub member: String,
+    pub text: String,
+    pub at: String,
+}
+
+/// Search: `arg` a string request field of the store's query that gets the text, `location` a string row field
+/// shown as the Location column while searching.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FilesSearch {
+    pub arg: String,
+    pub location: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FilesView {
+    List,
+    Grid,
+}
+
+/// `page`: rows with the type line (a screen of its own); `compact`: single-line rows (a section of a record).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FilesDensity {
+    #[default]
+    Page,
+    Compact,
+}
+
+impl FilesDensity {
+    fn is_page(&self) -> bool {
+        *self == FilesDensity::Page
+    }
+}
+
 impl Kind {
     /// The primitive's name in the document (`table`, `icon_button`).
     pub fn name(&self) -> &'static str {
@@ -3806,6 +3992,7 @@ impl Kind {
             Kind::Composer(_) => "composer",
             Kind::Kanban(_) => "kanban",
             Kind::Gallery(_) => "gallery",
+            Kind::Files(_) => "files",
         }
     }
 
@@ -3832,6 +4019,7 @@ impl Kind {
                 | Kind::Composer(_)
                 | Kind::Kanban(_)
                 | Kind::Gallery(_)
+                | Kind::Files(_)
         )
     }
 
@@ -3844,6 +4032,7 @@ impl Kind {
             )
         };
         match self {
+            Kind::Files(_) => 6,
             Kind::Kanban(_) | Kind::Gallery(_) => 5,
             Kind::RecordHeader(h) if h.cover.is_some() || h.cover_fallback.is_some() => 5,
             Kind::Table(t)

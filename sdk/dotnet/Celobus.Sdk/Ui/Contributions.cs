@@ -11,8 +11,8 @@ namespace Celobus.Sdk.Ui;
 /// </summary>
 public sealed class PluginUi
 {
-    /// <summary>The catalog revision the document is written for (2: charts and figures, <see cref="Viz"/>, and dashboards, <see cref="BoardNode"/>; 3: the app-like primitives; 4: time travel, <c>Time</c>, and maps, <c>Viz.Geo.Map()</c>; 5: the board <c>Ui.Kanban</c>, the <c>Ui.Gallery</c> and covers).</summary>
-    public const int Catalog = 5;
+    /// <summary>The catalog revision the document is written for (2: charts and figures, <see cref="Viz"/>, and dashboards, <see cref="BoardNode"/>; 3: the app-like primitives; 4: time travel, <c>Time</c>, and maps, <c>Viz.Geo.Map()</c>; 5: the board <c>Ui.Kanban</c>, the <c>Ui.Gallery</c> and covers; 6: the file store <c>Ui.Files</c>).</summary>
+    public const int Catalog = 6;
 
     private readonly List<object> _nav = [];
     private readonly List<object> _home = [];

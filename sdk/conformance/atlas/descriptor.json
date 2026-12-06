@@ -332,6 +332,151 @@
       ],
       "timeout_ms": 30000,
       "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "The documents of a folder, folders first, or those a search finds.",
+      "idempotency": "off",
+      "input": "DocumentsRequest",
+      "name": "Documents",
+      "output": "DocumentsReply",
+      "read_only": true,
+      "roles": [],
+      "scopes": [
+        "read"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "The folders in a folder, for Move to.",
+      "idempotency": "off",
+      "input": "FoldersRequest",
+      "name": "Folders",
+      "output": "FoldersReply",
+      "read_only": true,
+      "roles": [],
+      "scopes": [
+        "read"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "A document's history, newest first.",
+      "idempotency": "off",
+      "input": "DocumentHistoryRequest",
+      "name": "DocumentHistory",
+      "output": "DocumentHistoryReply",
+      "read_only": true,
+      "roles": [],
+      "scopes": [
+        "read"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "Whether the caller may change the documents.",
+      "idempotency": "off",
+      "input": "FolderInfoRequest",
+      "name": "FolderInfo",
+      "output": "FolderInfo",
+      "read_only": true,
+      "roles": [],
+      "scopes": [
+        "read"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "A client's attachments.",
+      "idempotency": "off",
+      "input": "AttachmentsRequest",
+      "name": "Attachments",
+      "output": "AttachmentsReply",
+      "read_only": true,
+      "roles": [],
+      "scopes": [
+        "read"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "Adds uploaded files to a folder or to a client.",
+      "idempotency": "optional",
+      "input": "AddDocumentsRequest",
+      "name": "AddDocuments",
+      "output": "Done",
+      "roles": [],
+      "scopes": [
+        "write"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "Makes a folder in a folder.",
+      "idempotency": "optional",
+      "input": "NewFolderRequest",
+      "name": "NewFolder",
+      "output": "Done",
+      "roles": [],
+      "scopes": [
+        "write"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "Moves a document to a folder.",
+      "idempotency": "optional",
+      "input": "MoveDocumentRequest",
+      "name": "MoveDocument",
+      "output": "Done",
+      "roles": [],
+      "scopes": [
+        "write"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "Renames a document.",
+      "idempotency": "optional",
+      "input": "RenameDocumentRequest",
+      "name": "RenameDocument",
+      "output": "Done",
+      "roles": [],
+      "scopes": [
+        "write"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
+    },
+    {
+      "auth": "user",
+      "description": "Moves a document to the Trash.",
+      "idempotency": "optional",
+      "input": "TrashDocumentRequest",
+      "name": "TrashDocument",
+      "output": "Done",
+      "roles": [],
+      "scopes": [
+        "write"
+      ],
+      "timeout_ms": 30000,
+      "ui": true
     }
   ],
   "entities": [
@@ -460,6 +605,81 @@
       "label": "name",
       "message": "Offer",
       "name": "offer",
+      "soft_delete": false,
+      "version": false
+    },
+    {
+      "append_only": false,
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:atlas.document"
+        },
+        {
+          "description": "",
+          "name": "name",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "is_folder",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        },
+        {
+          "description": "",
+          "name": "parent",
+          "number": 4,
+          "optional": true,
+          "repeated": false,
+          "type": "ref:atlas.document"
+        },
+        {
+          "description": "",
+          "name": "file",
+          "number": 5,
+          "optional": true,
+          "repeated": false,
+          "type": "file"
+        },
+        {
+          "description": "",
+          "name": "updated_by",
+          "number": 6,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:platform.user"
+        },
+        {
+          "description": "",
+          "name": "client",
+          "number": 7,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "tags",
+          "number": 8,
+          "optional": false,
+          "repeated": true,
+          "type": "string"
+        }
+      ],
+      "key": "uuid",
+      "label": "name",
+      "message": "Document",
+      "name": "document",
       "soft_delete": false,
       "version": false
     }
@@ -1786,6 +2006,451 @@
       "fields": [
         {
           "description": "",
+          "name": "folder",
+          "number": 1,
+          "optional": true,
+          "repeated": false,
+          "type": "ref:atlas.document"
+        },
+        {
+          "description": "",
+          "name": "q",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "page_token",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "page_size",
+          "number": 4,
+          "optional": false,
+          "repeated": false,
+          "type": "int32"
+        }
+      ],
+      "kind": "message",
+      "name": "DocumentsRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "documents",
+          "number": 1,
+          "optional": false,
+          "repeated": true,
+          "type": "message:DocumentRow"
+        },
+        {
+          "description": "",
+          "name": "path",
+          "number": 2,
+          "optional": false,
+          "repeated": true,
+          "type": "message:Crumb"
+        },
+        {
+          "description": "",
+          "name": "next_page_token",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "DocumentsReply"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:atlas.document"
+        },
+        {
+          "description": "",
+          "name": "name",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "is_folder",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        },
+        {
+          "description": "",
+          "name": "file",
+          "number": 4,
+          "optional": true,
+          "repeated": false,
+          "type": "file"
+        },
+        {
+          "description": "",
+          "name": "items",
+          "number": 5,
+          "optional": false,
+          "repeated": false,
+          "type": "int32"
+        },
+        {
+          "description": "",
+          "name": "updated_at",
+          "number": 6,
+          "optional": false,
+          "repeated": false,
+          "type": "timestamp"
+        },
+        {
+          "description": "",
+          "name": "updated_by",
+          "number": 7,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:platform.user"
+        },
+        {
+          "description": "",
+          "name": "client",
+          "number": 8,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "tags",
+          "number": 9,
+          "optional": false,
+          "repeated": true,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "location",
+          "number": 10,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "can_edit",
+          "number": 11,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        }
+      ],
+      "kind": "message",
+      "name": "DocumentRow"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:atlas.document"
+        },
+        {
+          "description": "",
+          "name": "name",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "Crumb"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "parent",
+          "number": 1,
+          "optional": true,
+          "repeated": false,
+          "type": "ref:atlas.document"
+        }
+      ],
+      "kind": "message",
+      "name": "FoldersRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "folders",
+          "number": 1,
+          "optional": false,
+          "repeated": true,
+          "type": "message:Crumb"
+        }
+      ],
+      "kind": "message",
+      "name": "FoldersReply"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:atlas.document"
+        }
+      ],
+      "kind": "message",
+      "name": "DocumentHistoryRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "events",
+          "number": 1,
+          "optional": false,
+          "repeated": true,
+          "type": "message:DocumentEvent"
+        }
+      ],
+      "kind": "message",
+      "name": "DocumentHistoryReply"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "actor",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:platform.user"
+        },
+        {
+          "description": "",
+          "name": "what",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "at",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "timestamp"
+        }
+      ],
+      "kind": "message",
+      "name": "DocumentEvent"
+    },
+    {
+      "description": "",
+      "fields": [],
+      "kind": "message",
+      "name": "FolderInfoRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "notice",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "can_edit",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        }
+      ],
+      "kind": "message",
+      "name": "FolderInfo"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "client",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "AttachmentsRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "attachments",
+          "number": 1,
+          "optional": false,
+          "repeated": true,
+          "type": "message:DocumentRow"
+        }
+      ],
+      "kind": "message",
+      "name": "AttachmentsReply"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "folder",
+          "number": 1,
+          "optional": true,
+          "repeated": false,
+          "type": "ref:atlas.document"
+        },
+        {
+          "description": "",
+          "name": "client",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "files",
+          "number": 3,
+          "optional": false,
+          "repeated": true,
+          "type": "file"
+        }
+      ],
+      "kind": "message",
+      "name": "AddDocumentsRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "parent",
+          "number": 1,
+          "optional": true,
+          "repeated": false,
+          "type": "ref:atlas.document"
+        }
+      ],
+      "kind": "message",
+      "name": "NewFolderRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:atlas.document"
+        },
+        {
+          "description": "",
+          "name": "folder",
+          "number": 2,
+          "optional": true,
+          "repeated": false,
+          "type": "ref:atlas.document"
+        }
+      ],
+      "kind": "message",
+      "name": "MoveDocumentRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:atlas.document"
+        },
+        {
+          "description": "",
+          "name": "name",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "RenameDocumentRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:atlas.document"
+        }
+      ],
+      "kind": "message",
+      "name": "TrashDocumentRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
           "name": "id",
           "number": 1,
           "optional": false,
@@ -1827,6 +2492,77 @@
       ],
       "kind": "message",
       "name": "Offer"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:atlas.document"
+        },
+        {
+          "description": "",
+          "name": "name",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "is_folder",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        },
+        {
+          "description": "",
+          "name": "parent",
+          "number": 4,
+          "optional": true,
+          "repeated": false,
+          "type": "ref:atlas.document"
+        },
+        {
+          "description": "",
+          "name": "file",
+          "number": 5,
+          "optional": true,
+          "repeated": false,
+          "type": "file"
+        },
+        {
+          "description": "",
+          "name": "updated_by",
+          "number": 6,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:platform.user"
+        },
+        {
+          "description": "",
+          "name": "client",
+          "number": 7,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "tags",
+          "number": 8,
+          "optional": false,
+          "repeated": true,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "Document"
     }
   ],
   "permissions": [],
@@ -1856,7 +2592,7 @@
   ],
   "title": "Atlas",
   "ui": {
-    "catalog": 5,
+    "catalog": 6,
     "screens": [
       {
         "id": "atlas",
@@ -3541,6 +4277,404 @@
           }
         ],
         "title": "Listings"
+      },
+      {
+        "actions": [
+          {
+            "name": "add_documents",
+            "steps": [
+              {
+                "call": {
+                  "args": [
+                    {
+                      "field": "folder",
+                      "value": {
+                        "move": "folder"
+                      }
+                    }
+                  ],
+                  "endpoint": "AddDocuments"
+                }
+              }
+            ]
+          },
+          {
+            "name": "new_folder",
+            "steps": [
+              {
+                "call": {
+                  "args": [
+                    {
+                      "field": "parent",
+                      "value": {
+                        "move": "folder"
+                      }
+                    }
+                  ],
+                  "endpoint": "NewFolder"
+                }
+              }
+            ]
+          },
+          {
+            "name": "move_document",
+            "on_error": [
+              {
+                "toast": {
+                  "error": true,
+                  "tone": "danger"
+                }
+              }
+            ],
+            "steps": [
+              {
+                "call": {
+                  "args": [
+                    {
+                      "field": "id",
+                      "value": {
+                        "row": "id"
+                      }
+                    },
+                    {
+                      "field": "folder",
+                      "value": {
+                        "move": "folder"
+                      }
+                    }
+                  ],
+                  "endpoint": "MoveDocument"
+                }
+              }
+            ]
+          },
+          {
+            "name": "rename_document",
+            "steps": [
+              {
+                "open": {
+                  "args": [
+                    {
+                      "field": "id",
+                      "value": {
+                        "row": "id"
+                      }
+                    }
+                  ],
+                  "overlay": "rename"
+                }
+              }
+            ]
+          },
+          {
+            "name": "trash_document",
+            "steps": [
+              {
+                "confirm": {
+                  "danger": true,
+                  "title": "Move to Trash?"
+                }
+              },
+              {
+                "call": {
+                  "args": [
+                    {
+                      "field": "id",
+                      "value": {
+                        "row": "id"
+                      }
+                    }
+                  ],
+                  "endpoint": "TrashDocument"
+                }
+              }
+            ]
+          },
+          {
+            "name": "add_attachments",
+            "steps": [
+              {
+                "call": {
+                  "args": [
+                    {
+                      "field": "client",
+                      "value": {
+                        "param": "client"
+                      }
+                    }
+                  ],
+                  "endpoint": "AddDocuments"
+                }
+              }
+            ]
+          },
+          {
+            "name": "remove_attachment",
+            "steps": [
+              {
+                "confirm": {
+                  "danger": true,
+                  "title": "Remove this attachment?"
+                }
+              },
+              {
+                "call": {
+                  "args": [
+                    {
+                      "field": "id",
+                      "value": {
+                        "row": "id"
+                      }
+                    }
+                  ],
+                  "endpoint": "TrashDocument"
+                }
+              }
+            ]
+          }
+        ],
+        "id": "documents",
+        "layout": {
+          "stack": {
+            "children": [
+              {
+                "files": {
+                  "actions": [
+                    {
+                      "action": "rename_document",
+                      "icon": "pencil",
+                      "label": "Rename…",
+                      "shortcut": "F2"
+                    },
+                    {
+                      "action": "trash_document",
+                      "bulk": true,
+                      "danger": true,
+                      "icon": "trash-2",
+                      "label": "Move to Trash",
+                      "shortcut": "Delete"
+                    }
+                  ],
+                  "columns": [
+                    {
+                      "field": "updated_at",
+                      "format": {
+                        "date": {}
+                      },
+                      "label": "Modified"
+                    },
+                    {
+                      "field": "updated_by",
+                      "format": {
+                        "member": {}
+                      },
+                      "label": "Modified by"
+                    }
+                  ],
+                  "density": "compact",
+                  "details": [
+                    {
+                      "field": "client",
+                      "label": "Client"
+                    },
+                    {
+                      "field": "tags",
+                      "label": "Tags"
+                    }
+                  ],
+                  "editable": {
+                    "data": {
+                      "field": "can_edit",
+                      "query": "folder_info"
+                    }
+                  },
+                  "empty": "This folder is empty",
+                  "file": "file",
+                  "folder": {
+                    "arg": "folder",
+                    "count": "items",
+                    "field": "is_folder",
+                    "path": "path"
+                  },
+                  "help": "Drop files here to upload them to this folder",
+                  "history": {
+                    "arg": "id",
+                    "at": "at",
+                    "member": "actor",
+                    "query": "document_history",
+                    "text": "what"
+                  },
+                  "key": "id",
+                  "move": "move_document",
+                  "name": "name",
+                  "new_folder": "new_folder",
+                  "notice": {
+                    "data": {
+                      "field": "notice",
+                      "query": "folder_info"
+                    }
+                  },
+                  "picker": {
+                    "arg": "parent",
+                    "key": "id",
+                    "name": "name",
+                    "query": "folders"
+                  },
+                  "query": "documents",
+                  "row_editable": "can_edit",
+                  "search": {
+                    "arg": "q",
+                    "location": "location"
+                  },
+                  "upload": {
+                    "action": "add_documents",
+                    "files": "files",
+                    "label": "Upload"
+                  },
+                  "views": [
+                    "list",
+                    "grid"
+                  ]
+                }
+              },
+              {
+                "files": {
+                  "actions": [
+                    {
+                      "action": "remove_attachment",
+                      "danger": true,
+                      "icon": "trash-2",
+                      "label": "Remove"
+                    }
+                  ],
+                  "columns": [
+                    {
+                      "field": "updated_at",
+                      "format": {
+                        "date": {}
+                      },
+                      "label": "Added"
+                    }
+                  ],
+                  "density": "compact",
+                  "empty": "No attachments yet",
+                  "file": "file",
+                  "key": "id",
+                  "name": "name",
+                  "query": "attachments",
+                  "upload": {
+                    "action": "add_attachments",
+                    "files": "files",
+                    "label": "Attach files"
+                  }
+                }
+              }
+            ],
+            "direction": "vertical",
+            "gap": "normal"
+          }
+        },
+        "overlays": [
+          {
+            "actions": [
+              {
+                "name": "submit_1",
+                "steps": [
+                  {
+                    "call": {
+                      "args": [
+                        {
+                          "field": "id",
+                          "value": {
+                            "param": "id"
+                          }
+                        }
+                      ],
+                      "endpoint": "RenameDocument",
+                      "form": true
+                    }
+                  },
+                  {
+                    "close": {}
+                  }
+                ]
+              }
+            ],
+            "id": "rename",
+            "kind": "dialog",
+            "layout": {
+              "form": {
+                "cancel_label": "Cancel",
+                "endpoint": "RenameDocument",
+                "sections": [
+                  {
+                    "inputs": [
+                      {
+                        "control": "text",
+                        "label": "Name",
+                        "name": "name"
+                      }
+                    ]
+                  }
+                ],
+                "submit": "submit_1",
+                "submit_label": "Rename"
+              }
+            },
+            "params": [
+              {
+                "name": "id",
+                "required": true,
+                "type": "ref:atlas.document"
+              }
+            ],
+            "size": "medium",
+            "title": "Rename"
+          }
+        ],
+        "params": [
+          {
+            "name": "client",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "queries": [
+          {
+            "endpoint": "Documents",
+            "name": "documents",
+            "paged": true,
+            "rows": "documents"
+          },
+          {
+            "endpoint": "Folders",
+            "name": "folders",
+            "rows": "folders"
+          },
+          {
+            "endpoint": "DocumentHistory",
+            "name": "document_history",
+            "rows": "events"
+          },
+          {
+            "endpoint": "FolderInfo",
+            "name": "folder_info"
+          },
+          {
+            "args": [
+              {
+                "field": "client",
+                "value": {
+                  "param": "client"
+                }
+              }
+            ],
+            "endpoint": "Attachments",
+            "name": "attachments",
+            "rows": "attachments"
+          }
+        ],
+        "title": "Documents"
       }
     ]
   },

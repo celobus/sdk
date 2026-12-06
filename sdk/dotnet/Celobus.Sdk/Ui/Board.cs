@@ -24,9 +24,10 @@ namespace Celobus.Sdk.Ui;
 // ---------------------------------------------------------------------------------------------- drop values
 
 /// <summary>
-/// Where a card or an image was dropped: values a board's <c>.Moves(..)</c> action reads (all five), its <c>.Add(..)</c>
-/// action and its rules (<c>Column</c>, <c>Lane</c>), and a gallery's <c>.Reorder(..)</c> action (<c>Before</c>,
-/// <c>After</c>, <c>Index</c>). The type argument is the type of the field the value goes into.
+/// Where a card, an image or a file was dropped: values a board's <c>.Moves(..)</c> action reads (the first five), its
+/// <c>.Add(..)</c> action and its rules (<c>Column</c>, <c>Lane</c>), a gallery's <c>.Reorder(..)</c> action
+/// (<c>Before</c>, <c>After</c>, <c>Index</c>) and a file store's move, upload and New folder actions (<c>Folder</c>).
+/// The type argument is the type of the field the value goes into.
 /// </summary>
 public static class Moved
 {
@@ -44,6 +45,13 @@ public static class Moved
 
     /// <summary>Its 0-based place among the loaded cards (or images) where it landed.</summary>
     public static Val<int> Index() => new("move", "index");
+
+    /// <summary>
+    /// The folder a file store's items go to (catalog 6): the target folder row's or crumb's key in its <c>.Moves(..)</c>
+    /// action (empty for the root), the open folder (or the folder the files were dropped on) in its upload and New
+    /// folder actions. <typeparamref name="T"/> is the type of the store's key.
+    /// </summary>
+    public static Val<T> Folder<T>() => new("move", "folder");
 }
 
 // ---------------------------------------------------------------------------------------------- covers

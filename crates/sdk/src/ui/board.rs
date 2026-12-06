@@ -28,8 +28,9 @@ use celobus_descriptor::ui as d;
 
 // ---------------------------------------------------------------------------------------------- drop values
 
-/// Where a card or an image was dropped: values a board's `move` (all five), its `add` and its rules (`column`,
-/// `lane`) and a gallery's `reorder` (`before`, `after`, `index`) read. Each takes the field whose type it has.
+/// Where a card, an image or a file was dropped: values a board's `move` (`column`, `lane`, `before`, `after`,
+/// `index`), its `add` and its rules (`column`, `lane`), a gallery's `reorder` (`before`, `after`, `index`) and a file
+/// store's `move`, `upload` and `new_folder` (`folder`) read. Each takes the field whose type it has.
 pub mod moved {
     use super::*;
 
@@ -56,6 +57,13 @@ pub mod moved {
     /// Its 0-based place among the loaded cards (or images) where it landed.
     pub fn index() -> Val<i32> {
         Val::raw(Value::Move(d::MoveField::Index))
+    }
+
+    /// A file store's target folder (catalog 6): the key of the folder row or crumb the items were dropped on or
+    /// Move to picked (`move`), the folder the files go to (`upload`) or the open folder (`new_folder`); empty for
+    /// the root. `key` is the store's key field (`moved::folder(Doc::id)`).
+    pub fn folder<R, T>(_key: Field<R, T>) -> Val<T> {
+        Val::raw(Value::Move(d::MoveField::Folder))
     }
 }
 

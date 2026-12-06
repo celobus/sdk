@@ -13,8 +13,11 @@
 // holding `manager` or `workspace.admin`, each card as its row says, its menu item for managers), a board with listed
 // columns and fixed lanes (a tone, a collapsed column, a warning and a blocking limit, a column without add and with
 // its own rule) whose move opens a dialog, a record header with a cover, a gallery with every slot, editable as the
-// record says, and covers on a table, its compact row, a list and a map's popup. Its `--describe` must equal
-// ../descriptor.json.
+// record says, and covers on a table, its compact row, a list and a map's popup. A documents screen of catalog
+// revision 6: a file store with every option (folders, crumbs and counts, list and grid, columns, upload and New
+// folder into the open folder, moves by drag and Move to, rename by dialog and a bulk Move to Trash, details and
+// history, search, a notice, editable as a query and each row say) over an entity of documents, and a client's
+// attachments as a flat, compact store. Its `--describe` must equal ../descriptor.json.
 using System.Text.Json.Nodes;
 using Celobus.Sdk;
 using Celobus.Sdk.Ui;
@@ -121,6 +124,41 @@ public sealed partial record Offer(Id<Offer> Id, Id<Platform.User> OwnerId, stri
 // What a move by dialog passes to its dialog: the card and the column it was dropped in.
 [Message] public sealed record WhyMoveParams(string Id, ListingStage Stage);
 
+// A document of the firm (catalog 6): folders and files in one entity, a folder a row with `IsFolder` set, each in its
+// parent folder (none: the root).
+[Entity(Label = nameof(Name))]
+public sealed partial record Document(Id<Document> Id, string Name, bool IsFolder, Id<Document>? Parent, File? File,
+    Id<Platform.User> UpdatedBy, string Client, IReadOnlyList<string> Tags);
+
+// An item of the file store as the documents query answers it: the stored document with what the store also shows (a
+// folder's count, when and by whom it changed, where a search found it, whether the caller may change it).
+[Message] public sealed record DocumentRow(Id<Document> Id, string Name, bool IsFolder, File? File, int Items, DateTimeOffset UpdatedAt,
+    Id<Platform.User> UpdatedBy, string Client, IReadOnlyList<string> Tags, string Location, bool CanEdit);
+// A folder by its key and name: a crumb of the path and a folder of Move to.
+[Message] public sealed record Crumb(Id<Document> Id, string Name);
+[Message] public sealed record DocumentsRequest(Id<Document>? Folder, string Q, string PageToken, int PageSize);
+[Message] public sealed record DocumentsReply(IReadOnlyList<DocumentRow> Documents, IReadOnlyList<Crumb> Path, string NextPageToken);
+[Message] public sealed record FoldersRequest(Id<Document>? Parent);
+[Message] public sealed record FoldersReply(IReadOnlyList<Crumb> Folders);
+// What happened to a document: who, what and when.
+[Message] public sealed record DocumentEvent(Id<Platform.User> Actor, string What, DateTimeOffset At);
+[Message] public sealed record DocumentHistoryRequest(Id<Document> Id);
+[Message] public sealed record DocumentHistoryReply(IReadOnlyList<DocumentEvent> Events);
+[Message] public sealed record FolderInfoRequest;
+// Whether the caller may change the documents, and the line saying why not.
+[Message] public sealed record FolderInfo(string Notice, bool CanEdit);
+[Message] public sealed record AttachmentsRequest(string Client);
+[Message] public sealed record AttachmentsReply(IReadOnlyList<DocumentRow> Attachments);
+[Message] public sealed record AddDocumentsRequest(Id<Document>? Folder, string Client, IReadOnlyList<File> Files);
+[Message] public sealed record NewFolderRequest(Id<Document>? Parent);
+[Message] public sealed record MoveDocumentRequest(Id<Document> Id, Id<Document>? Folder);
+[Message] public sealed record RenameDocumentRequest(Id<Document> Id, string Name);
+[Message] public sealed record TrashDocumentRequest(Id<Document> Id);
+[Message] public sealed record DocumentsParams(string? Client);
+
+// What the rename dialog gets: the item.
+[Message] public sealed record RenameParams(Id<Document> Id);
+
 [Message] public sealed record AtlasParams(string? Quarter, int? Window, string? Then, string? Area, string? District, int? Upto);
 
 public sealed class Quarters : Endpoint<QuartersRequest, QuartersResponse>
@@ -226,6 +264,66 @@ public sealed class DeletePhoto : Endpoint<DeletePhotoRequest, Done>
     public override Task<Done> Handle(Ctx ctx, DeletePhotoRequest req) => Task.FromResult(new Done(true));
 }
 
+public sealed class Documents : Endpoint<DocumentsRequest, DocumentsReply>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("The documents of a folder, folders first, or those a search finds.").Ui().ReadOnly();
+    public override Task<DocumentsReply> Handle(Ctx ctx, DocumentsRequest req) => Task.FromResult(new DocumentsReply([], [], ""));
+}
+
+public sealed class Folders : Endpoint<FoldersRequest, FoldersReply>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("The folders in a folder, for Move to.").Ui().ReadOnly();
+    public override Task<FoldersReply> Handle(Ctx ctx, FoldersRequest req) => Task.FromResult(new FoldersReply([]));
+}
+
+public sealed class DocumentHistory : Endpoint<DocumentHistoryRequest, DocumentHistoryReply>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("A document's history, newest first.").Ui().ReadOnly();
+    public override Task<DocumentHistoryReply> Handle(Ctx ctx, DocumentHistoryRequest req) => Task.FromResult(new DocumentHistoryReply([]));
+}
+
+public sealed class FolderInfoHead : Endpoint<FolderInfoRequest, FolderInfo>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("Whether the caller may change the documents.").Ui().ReadOnly();
+    public override Task<FolderInfo> Handle(Ctx ctx, FolderInfoRequest req) => Task.FromResult(new FolderInfo("", false));
+}
+
+public sealed class Attachments : Endpoint<AttachmentsRequest, AttachmentsReply>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("A client's attachments.").Ui().ReadOnly();
+    public override Task<AttachmentsReply> Handle(Ctx ctx, AttachmentsRequest req) => Task.FromResult(new AttachmentsReply([]));
+}
+
+public sealed class AddDocuments : Endpoint<AddDocumentsRequest, Done>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("Adds uploaded files to a folder or to a client.").Ui().Idempotency(IdempotencyMode.Optional);
+    public override Task<Done> Handle(Ctx ctx, AddDocumentsRequest req) => Task.FromResult(new Done(true));
+}
+
+public sealed class NewFolder : Endpoint<NewFolderRequest, Done>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("Makes a folder in a folder.").Ui().Idempotency(IdempotencyMode.Optional);
+    public override Task<Done> Handle(Ctx ctx, NewFolderRequest req) => Task.FromResult(new Done(true));
+}
+
+public sealed class MoveDocument : Endpoint<MoveDocumentRequest, Done>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("Moves a document to a folder.").Ui().Idempotency(IdempotencyMode.Optional);
+    public override Task<Done> Handle(Ctx ctx, MoveDocumentRequest req) => Task.FromResult(new Done(true));
+}
+
+public sealed class RenameDocument : Endpoint<RenameDocumentRequest, Done>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("Renames a document.").Ui().Idempotency(IdempotencyMode.Optional);
+    public override Task<Done> Handle(Ctx ctx, RenameDocumentRequest req) => Task.FromResult(new Done(true));
+}
+
+public sealed class TrashDocument : Endpoint<TrashDocumentRequest, Done>
+{
+    public override void Configure(EndpointOptions e) => e.Describe("Moves a document to the Trash.").Ui().Idempotency(IdempotencyMode.Optional);
+    public override Task<Done> Handle(Ctx ctx, TrashDocumentRequest req) => Task.FromResult(new Done(true));
+}
+
 // The assistant of the sessions: it acts in delegated mode, for the person who wrote the turn it answers.
 public static class Assistant
 {
@@ -286,6 +384,8 @@ public static class AtlasPlugin
     public static readonly ScreenKey<SessionsParams> SessionsKey = new("sessions");
     public static readonly ScreenKey<ListingsParams> ListingsKey = new("listings");
     public static readonly OverlayKey<WhyMoveParams> WhyMoveKey = new("why_move");
+    public static readonly ScreenKey<DocumentsParams> DocumentsKey = new("documents");
+    public static readonly OverlayKey<RenameParams> RenameKey = new("rename");
 
     public static Plugin Define() => Plugin.Create("atlas")
         .Title("Atlas")
@@ -296,6 +396,7 @@ public static class AtlasPlugin
         .DependsOn("crm", "UpdateLead")
         .Entity<Offer>()
         .Access<Offer>(OfferAccess)
+        .Entity<Document>()
         .Connection(Connection.Maps("maps").Title("Maps").Describe("The basemap of the deals."))
         .Agent(Assistant.Name, a => a.Title(Assistant.Title).Describe("Answers in a session with the rights of whoever wrote.")
             .Icon("sparkles").Session().Callers(Role.WorkspaceMember).Modes(AgentMode.Delegated)
@@ -320,7 +421,18 @@ public static class AtlasPlugin
         .Endpoint<MovePhoto>()
         .Endpoint<SetCover>()
         .Endpoint<DeletePhoto>()
-        .Ui(new PluginUi().Screen(AtlasScreen()).Screen(SessionsScreen()).Screen(ListingsScreen()));
+        .Endpoint<Documents>()
+        .Endpoint<Folders>()
+        .Endpoint<DocumentHistory>()
+        .Endpoint<FolderInfoHead>()
+        .Endpoint<Attachments>()
+        .Endpoint<AddDocuments>()
+        .Endpoint<NewFolder>()
+        .Endpoint<MoveDocument>()
+        .Endpoint<RenameDocument>()
+        .Endpoint<TrashDocument>()
+        .Ui(new PluginUi().Screen(AtlasScreen()).Screen(SessionsScreen()).Screen(ListingsScreen())
+            .Screen(DocumentsScreen()));
 
     /// <summary>The owner and managers read and create offers; changing one, and marking it won (managers only), also
     /// needs <c>propose</c>; the commission reads for managers holding <c>sensitive</c>.</summary>
@@ -609,5 +721,85 @@ public static class AtlasPlugin
                     .PopupSubtitle(l => l.Line)
                     .PopupOpen(open)
                     .PopupCoverIcon("building-2")));
+    });
+
+    // The dialog of Rename: the new name, then the call.
+    private static Overlay Rename() => Overlay.Dialog(RenameKey, o =>
+    {
+        var id = o.Param(p => p.Id);
+        o.Title("Rename");
+        return o.Form(RenameDocument.Ref,
+            f =>
+            {
+                f.Text(r => r.Name, "Name");
+                f.Cancel("Cancel");
+            },
+            "Rename",
+            (a, _) => a.CallForm(RenameDocument.Ref, c => c.Arg(r => r.Id, id)).Close());
+    });
+
+    // Documents (catalog 6): a file store with every option (folders and their crumbs and counts, list and grid,
+    // columns, uploads and New folder into the open folder, moves by drag and Move to, rename and a bulk Move to Trash,
+    // the details' fields and history, search, editable as the folder info and each row say, with a notice), and a
+    // client's attachments: a flat, compact store.
+    private static Screen DocumentsScreen() => Screen.Build(DocumentsKey, s =>
+    {
+        var client = s.Param(p => p.Client);
+        s.Title("Documents");
+        var docs = s.Query("documents", Query.Call(Documents.Ref).Rows(r => r.Documents).Paged());
+        var picker = s.Query("folders", Query.Call(Folders.Ref).Rows(r => r.Folders));
+        var history = s.Query("document_history", Query.Call(DocumentHistory.Ref).Rows(r => r.Events));
+        var info = s.Query("folder_info", Query.Call(FolderInfoHead.Ref));
+        var attached = s.Query("attachments", Query.Call(Attachments.Ref).Arg(r => r.Client, client.OrEmpty()).Rows(r => r.Attachments));
+        var upload = s.Action("add_documents", a => a.Call(AddDocuments.Ref, c => c.Arg(x => x.Folder, Moved.Folder<Id<Document>?>())));
+        var folder = s.Action("new_folder", a => a.Call(NewFolder.Ref, c => c.Arg(x => x.Parent, Moved.Folder<Id<Document>?>())));
+        var moves = s.RowAction("move_document", docs, (a, r) => a
+            .Call(MoveDocument.Ref, c => c.Arg(x => x.Id, r.Get(d => d.Id)).Arg(x => x.Folder, Moved.Folder<Id<Document>?>()))
+            .OnError(e => e.ToastError()));
+        var renames = s.RowAction("rename_document", docs, (a, r) => a.Open(RenameKey, o => o.Arg(x => x.Id, r.Get(d => d.Id))));
+        s.Overlay(Rename());
+        var trash = s.RowAction("trash_document", docs, (a, r) => a
+            .Confirm(Confirm.Danger("Move to Trash?"))
+            .Call(TrashDocument.Ref, c => c.Arg(x => x.Id, r.Get(d => d.Id))));
+        var attach = s.Action("add_attachments", a => a.Call(AddDocuments.Ref, c => c.Arg(x => x.Client, client.OrEmpty())));
+        var detach = s.RowAction("remove_attachment", attached, (a, r) => a
+            .Confirm(Confirm.Danger("Remove this attachment?"))
+            .Call(TrashDocument.Ref, c => c.Arg(x => x.Id, r.Get(d => d.Id))));
+        return Ui.Stack(
+            Ui.Files(docs, d => d.Id, d => d.Name)
+                .File(d => d.File)
+                .Folder(d => d.IsFolder, (DocumentsRequest r) => r.Folder, (DocumentsReply r) => r.Path)
+                .Count(d => d.Items)
+                .ColumnAs(d => d.UpdatedAt, "Modified", f => f.Date())
+                .ColumnAs(d => d.UpdatedBy, "Modified by", f => f.Member())
+                .Upload(upload, (AddDocumentsRequest r) => r.Files)
+                .UploadLabel("Upload")
+                .NewFolder(folder)
+                .Moves(moves)
+                .Picker(picker, (FoldersRequest r) => r.Parent, f => f.Id, f => f.Name)
+                .Actions(_ =>
+                [
+                    Ui.FileAction("Rename…", renames).Icon("pencil").Shortcut("F2"),
+                    Ui.FileAction("Move to Trash", trash).Icon("trash-2").Shortcut("Delete").Danger().Bulk(),
+                ])
+                .Detail(d => d.Client, "Client")
+                .Detail(d => d.Tags, "Tags")
+                .History(history, (DocumentHistoryRequest r) => r.Id, e => e.Actor, e => e.What, e => e.At)
+                .Search((DocumentsRequest r) => r.Q, d => d.Location)
+                .Views(FilesView.List, FilesView.Grid)
+                .Notice(info.Field(i => i.Notice))
+                .Editable(info.Field(i => i.CanEdit))
+                .RowEditable(d => d.CanEdit)
+                .Compact()
+                .Empty("This folder is empty")
+                .Help("Drop files here to upload them to this folder"),
+            Ui.Files(attached, d => d.Id, d => d.Name)
+                .File(d => d.File)
+                .ColumnAs(d => d.UpdatedAt, "Added", f => f.Date())
+                .Upload(attach, (AddDocumentsRequest r) => r.Files)
+                .UploadLabel("Attach files")
+                .Actions(_ => [Ui.FileAction("Remove", detach).Icon("trash-2").Danger()])
+                .Compact()
+                .Empty("No attachments yet"));
     });
 }

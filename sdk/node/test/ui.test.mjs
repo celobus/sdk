@@ -123,7 +123,7 @@ test("screens: params from the message, state, queries and their options", () =>
     return ui.divider();
   });
   const sc = d.ui.screens[0];
-  assert.equal(d.ui.catalog, 5);
+  assert.equal(d.ui.catalog, 6);
   assert.equal(sc.title, "Items");
   assert.equal(sc.subtitle, "All of them");
   assert.deepEqual(sc.params, [
@@ -576,7 +576,7 @@ test("charts and figures: viz kinds, options, every bind source, selection, link
       ],
     },
   );
-  assert.equal(d.ui.catalog, 5);
+  assert.equal(d.ui.catalog, 6);
   const c = d.ui.screens[0].layout.stack.children;
   assert.deepEqual(c[0], {
     viz: {

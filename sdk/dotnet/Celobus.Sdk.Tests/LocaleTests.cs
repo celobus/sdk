@@ -208,7 +208,7 @@ public class LocaleTests
         // a plugin with no UI gets a document of the catalog revision and the texts (the check tells keys with no English)
         var (j, errors) = Describe(Plugin.Create("orders").Version("1.0.0").Locale("es", "orders.title: Pedidos\n"));
         Assert.Empty(errors);
-        Assert.Equal("""{"catalog":5,"texts":{"es":{"orders.title":"Pedidos"}}}""", j["ui"]!.ToJsonString());
+        Assert.Equal("""{"catalog":6,"texts":{"es":{"orders.title":"Pedidos"}}}""", j["ui"]!.ToJsonString());
         // an empty file adds nothing
         Assert.False(Describe(Plugin.Create("orders").Version("1.0.0").Locale("es", "# later\n")).Json.ContainsKey("ui"));
     }

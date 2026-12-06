@@ -695,7 +695,7 @@ fn an_app_like_screen_describes_and_validates() {
     assert!(errors.is_empty(), "{errors:#?}\n{json}");
     assert_eq!(celobus_descriptor::ui_check::ui_warnings(&d), vec![]);
     let ui = d.ui.as_ref().unwrap();
-    assert_eq!(ui.catalog, 5);
+    assert_eq!(ui.catalog, 6);
     let r = celobus_descriptor::ui_check::requirements(ui);
     assert_eq!(r["channel"].compat(3), "full");
     assert_eq!(r["channel"].compat(2), "unsupported");

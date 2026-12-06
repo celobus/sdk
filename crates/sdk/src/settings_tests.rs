@@ -365,7 +365,7 @@ fn a_plugin_without_a_ui_gets_its_settings_texts_in_a_texts_only_ui() {
     let d = describe(&Plugin::new("chat", "1.0.0").settings(keyed_form("solo")));
     assert_eq!(
         d["ui"],
-        json!({ "catalog": crate::ui::doc::CATALOG, "texts": { "en": {
+        json!({ "catalog": crate::ui::WRITES_CATALOG, "texts": { "en": {
             "solo.agents": "Agents",
             "solo.hours": "Hours with its agent",
             "solo.hours_help": "After this many hours a thread is free",

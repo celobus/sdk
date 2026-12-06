@@ -119,7 +119,7 @@ test("the locales' errors: the option, the tags and an unreadable file", () => {
 });
 
 test("the catalogs join ui.texts; a key also given in code is an error", () => {
-  const descriptor = { id: "orders", ui: { catalog: 5, screens: [], texts: { en: { a: "A", b: "B" }, es: { a: "A (es)" } } } };
+  const descriptor = { id: "orders", ui: { catalog: 6, screens: [], texts: { en: { a: "A", b: "B" }, es: { a: "A (es)" } } } };
   const catalog = (tag, entries) => ({
     tag,
     file: `locales/${tag}.yaml`,
@@ -132,7 +132,7 @@ test("the catalogs join ui.texts; a key also given in code is an error", () => {
   const dup = mergeCatalogs(descriptor, [catalog("es", [["b", "B"], ["a", "A"]])]);
   assert.deepEqual(dup.errors.map((e) => [e.code, e.path]), [["E_I18N_DUPLICATE", "locales/es.yaml:2"]]);
   // a plugin without a UI gets a texts-only document; with nothing to translate, empty catalogs add nothing
-  assert.deepEqual(mergeCatalogs({ id: "x" }, [catalog("es", [["a", "A"]])]).descriptor.ui, { catalog: 5, texts: { es: { a: "A" } } });
+  assert.deepEqual(mergeCatalogs({ id: "x" }, [catalog("es", [["a", "A"]])]).descriptor.ui, { catalog: 6, texts: { es: { a: "A" } } });
   assert.equal(mergeCatalogs({ id: "x" }, [catalog("es", [])]).descriptor.ui, undefined);
   // a registered locale with nothing translated yet gets its empty catalog, so its coverage shows
   const empty = mergeCatalogs(descriptor, [catalog("fr", []), catalog("es", [])]);

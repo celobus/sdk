@@ -122,10 +122,10 @@ fn declared_texts_go_into_the_english_catalog() {
     merge(&mut ui, &[("a.b", "A {n}"), ("a.c", "C")]).unwrap();
     let ui = ui.unwrap();
     assert_eq!(ui["texts"], json!({ "en": { "a.b": "A {n}", "a.c": "C" } }));
-    assert_eq!(ui["catalog"], json!(crate::ui::doc::CATALOG));
+    assert_eq!(ui["catalog"], json!(crate::ui::WRITES_CATALOG));
 
     // next to a screen's texts; the same English twice is one text
-    let mut ui = Some(json!({ "catalog": 5, "texts": { "en": { "nav.all": "All" } } }));
+    let mut ui = Some(json!({ "catalog": 6, "texts": { "en": { "nav.all": "All" } } }));
     merge(&mut ui, &[("a.b", "B"), ("a.b", "B"), ("nav.all", "All")]).unwrap();
     assert_eq!(
         ui.unwrap()["texts"]["en"],
@@ -140,7 +140,7 @@ fn a_key_with_two_english_texts_is_an_error() {
     assert_eq!(e.0[0].code, "E_I18N_DUPLICATE");
     assert_eq!(e.0[0].path, "texts[a.b]");
 
-    let mut ui = Some(json!({ "catalog": 5, "texts": { "en": { "nav.all": "All" } } }));
+    let mut ui = Some(json!({ "catalog": 6, "texts": { "en": { "nav.all": "All" } } }));
     let e = merge(&mut ui, &[("nav.all", "Everything")]).unwrap_err();
     assert_eq!(e.0[0].code, "E_I18N_DUPLICATE");
     assert!(

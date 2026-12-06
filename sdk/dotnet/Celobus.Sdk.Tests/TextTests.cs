@@ -155,7 +155,7 @@ public class TextTests
         Assert.NotNull(json["ui"]!["catalog"]);
 
         // next to a screen's texts; the same English twice is one text
-        json = JsonNode.Parse("""{"ui":{"catalog":5,"texts":{"en":{"nav.all":"All"},"de":{"nav.all":"Alle"}}}}""")!.AsObject();
+        json = JsonNode.Parse("""{"ui":{"catalog":6,"texts":{"en":{"nav.all":"All"},"de":{"nav.all":"Alle"}}}}""")!.AsObject();
         Assert.Empty(Merge(json, new Text("a.b", "B"), new Text("a.b", "B"), new Text("nav.all", "All")));
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"de":{"nav.all":"Alle"},"en":{"a.b":"B","nav.all":"All"}}"""), json["ui"]!["texts"]), json.ToJsonString());
     }
@@ -166,7 +166,7 @@ public class TextTests
         var e = Assert.Single(Merge(new JsonObject(), new Text("a.b", "B"), new Text("a.b", "Bee")));
         Assert.Equal(("E_I18N_DUPLICATE", "texts[a.b]"), (e.Code, e.Path));
 
-        var json = JsonNode.Parse("""{"ui":{"catalog":5,"texts":{"en":{"nav.all":"All"}}}}""")!.AsObject();
+        var json = JsonNode.Parse("""{"ui":{"catalog":6,"texts":{"en":{"nav.all":"All"}}}}""")!.AsObject();
         e = Assert.Single(Merge(json, new Text("nav.all", "Everything")));
         Assert.Equal("E_I18N_DUPLICATE", e.Code);
         Assert.Contains("a screen gives it", e.Message);

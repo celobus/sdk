@@ -23,8 +23,8 @@ import { snake } from "./names.js";
 import { EntityDef, FieldRef, MessageDef, PlatformEntity, type AnyField, type File, type Infer, type IoType, type IoValue, type Shape, type ValueOf } from "./schema.js";
 import { VIZ_KINDS } from "./viz-kinds.js";
 
-/** The catalog revision these builders write (2: charts and figures, `ui.viz`, and dashboards, `ui.board`; 3: the app-like primitives; 4: time travel, `time`, and maps, `ui.viz.geo.map()`; 5: the board `ui.kanban`, the `ui.gallery` and covers). */
-export const CATALOG = 5;
+/** The catalog revision these builders write (2: charts and figures, `ui.viz`, and dashboards, `ui.board`; 3: the app-like primitives; 4: time travel, `time`, and maps, `ui.viz.geo.map()`; 5: the board `ui.kanban`, the `ui.gallery` and covers; 6: the file store `ui.files`). */
+export const CATALOG = 6;
 
 /** A tone: a meaning (never a color) of a status, a toast, a notice, a row: `neutral` (nothing to note), `ok` (done or
  *  fine), `attention` (needs a look), `danger` (failed or at risk). */
@@ -5629,7 +5629,8 @@ function initialsFallback(): Record<string, unknown> {
 
 /**
  * Where a card or an image was dropped: values a board's `moves` action (all five), its `add` action and its rules
- * (`column`, `lane`) and a gallery's `reorder` action (`before`, `after`, `index`) read. Each may take the field whose
+ * (`column`, `lane`), a gallery's `reorder` action (`before`, `after`, `index`) and a file store's `moves`, `upload`
+ * and `newFolder` actions (`folder`) read. Each may take the field whose
  * type it has (`ui.moved.column(listing.f.stage)`); without it the type comes from where the value goes.
  */
 const moved = {
@@ -5643,6 +5644,12 @@ const moved = {
   after: <T = string>(_key?: FieldRef<any, T>): Val<T> => new Val<T>({ move: "after" }),
   /** Its 0-based place among the loaded cards (or images) where it landed. */
   index: (): Val<number> => new Val<number>({ move: "index" }),
+  /**
+   * A file store's target folder (catalog 6): the key of the folder (row or crumb) the items were dropped on or Move
+   * to chose, the open folder for an upload or New folder; empty for the root. Read by a store's `moves`, `upload`
+   * and `newFolder` actions.
+   */
+  folder: <T = string>(_key?: FieldRef<any, T>): Val<T> => new Val<T>({ move: "folder" }),
 };
 
 /** A field of the target column's row, in a board's rules when its columns come from a query
@@ -6166,6 +6173,266 @@ function gallery<R, K>(q: Q<any, R>, key: FieldRef<R, K>, file: FieldRef<R, File
   return new GalleryB<R>(q.name, key.name, file.name);
 }
 
+// ---------------------------------------------------------------------------------------------- file stores (catalog 6)
+
+/** A view of a file store: rows (`list`) or tiles (`grid`). */
+export type FilesView = "list" | "grid";
+
+/** An action on a file store's item (`ui.fileAction(..)`): the row menu and the details' `…`, with `.bulk()` also the
+ *  selection bar. */
+export class FileActionB extends Built {
+  private readonly m: Record<string, unknown>;
+
+  constructor(label: Txt, action: ActionRef) {
+    super();
+    this.m = { label: txt(label), action: action.name };
+  }
+
+  /** An icon before the label, by its name. */
+  icon(icon: string): this {
+    this.m.icon = icon;
+    return this;
+  }
+
+  /** The key that runs it on the focused item: `F2`, `Delete`, `Enter` or a capital letter (`M` is Move to's). */
+  shortcut(key: string): this {
+    this.m.shortcut = key;
+    return this;
+  }
+
+  /** A destructive action (Move to Trash). */
+  danger(): this {
+    this.m.danger = true;
+    return this;
+  }
+
+  /** Also on the selection bar, run once per selected item. */
+  bulk(): this {
+    this.m.bulk = true;
+    return this;
+  }
+
+  /** Shown only when the condition holds. */
+  when(c: Cond): this {
+    this.m.visible = c;
+    return this;
+  }
+
+  /** Enabled only while the condition holds (presentation, never access control). */
+  enabled(c: Cond): this {
+    this.m.enabled = c;
+    return this;
+  }
+
+  /** @internal */
+  json(): unknown {
+    return this.m;
+  }
+}
+
+/** An action on a file store's item, with its `{row}`: `ui.fileAction('Rename…', rename).icon('pencil').shortcut('F2')`. */
+function fileAction(label: Txt, action: ActionRef): FileActionB {
+  return new FileActionB(label, action);
+}
+
+function filesField(f: string, label: Txt, format?: FieldFormat, opts: { decimals?: number; short?: boolean } = {}): Record<string, unknown> {
+  if (format === undefined) return { field: f, label: txt(label) };
+  const options: Record<string, unknown> = {};
+  if (format === "number" || format === "percent") options.decimals = opts.decimals;
+  if (format === "relative" && opts.short) options.short = true;
+  return { field: f, label: txt(label), format: { [format]: options } };
+}
+
+/** A file store being built over rows of type `R` of a query answering `Resp` (`ui.files(..)`). */
+export class FilesB<R, Resp = any> extends Node {
+  declare readonly __row: (r: R) => R;
+  private readonly cols: Record<string, unknown>[] = [];
+  private readonly dets: Record<string, unknown>[] = [];
+
+  constructor(query: string, key: string, name: string) {
+    super("files", { query, key, name });
+  }
+
+  /** A single file field: the item's file (empty on folder rows); images get their preview as the thumbnail. */
+  file(f: FieldRef<R, File | undefined>): this {
+    this.body.file = f.name;
+    return this;
+  }
+
+  /**
+   * Folders (without them the store is flat): `field` a bool marking folder rows, `arg` the request field of the
+   * store's query that gets the open folder's key (absent: the root), `path` a list field of the query's answer with
+   * the folders below the root down to the open one (`{id, name}`; the client draws the root's crumb, "All files",
+   * before them).
+   */
+  folder<Req, K, C>(field: FieldRef<R, boolean | undefined>, arg: FieldRef<Req, K>, path: FieldRef<Resp, readonly C[] | undefined>): this {
+    const count = (this.body.folder as Record<string, unknown> | undefined)?.count;
+    this.body.folder = { field: field.name, arg: arg.name, path: path.name, count };
+    return this;
+  }
+
+  /** An int field of folder rows: how many items the folder holds ("N files"; declare the folders first). */
+  count(f: FieldRef<R, number | bigint | undefined>): this {
+    const folder = this.body.folder as Record<string, unknown> | undefined;
+    if (folder === undefined) throw new Error("declare the folders first: .folder(field, arg, path)");
+    folder.count = f.name;
+    return this;
+  }
+
+  /** An extra column of the list (and the grid tile's meta line; at most 4), as text. */
+  column<T>(f: FieldRef<R, T>, label: Txt): this {
+    this.cols.push(filesField(f.name, label));
+    this.body.columns = this.cols;
+    return this;
+  }
+
+  /** An extra column in a format of the kit (`'date'`, `'member'`, `'number'`, …), as a card's `fieldAs`. */
+  columnAs<T>(f: FieldRef<R, T>, label: Txt, format: FieldFormat, opts: { decimals?: number; short?: boolean } = {}): this {
+    this.cols.push(filesField(f.name, label, format, opts));
+    this.body.columns = this.cols;
+    return this;
+  }
+
+  /** A field of the details panel, under the preview or the file card (at most 8), as text. */
+  detail<T>(f: FieldRef<R, T>, label: Txt): this {
+    this.dets.push(filesField(f.name, label));
+    this.body.details = this.dets;
+    return this;
+  }
+
+  /** A field of the details panel in a format of the kit. */
+  detailAs<T>(f: FieldRef<R, T>, label: Txt, format: FieldFormat, opts: { decimals?: number; short?: boolean } = {}): this {
+    this.dets.push(filesField(f.name, label, format, opts));
+    this.body.details = this.dets;
+    return this;
+  }
+
+  /**
+   * Uploads, as a gallery's: each file goes up as it is picked or dropped, then `action` runs once per batch with
+   * their ids in `files`, a file or a list of files field of the request of its first call. With folders it may read
+   * `ui.moved.folder()`: the open folder, or the folder row or crumb the files were dropped on.
+   */
+  upload<Req>(action: ActionRef, files: FieldRef<Req, File | readonly File[] | undefined>): this {
+    this.body.upload = { action: action.name, files: files.name };
+    return this;
+  }
+
+  /** The upload button's label (declare the upload first). */
+  uploadLabel(t: Txt): this {
+    const u = this.body.upload as Record<string, unknown> | undefined;
+    if (u) u.label = txt(t);
+    return this;
+  }
+
+  /** The New folder button runs this (usually opening the plugin's dialog); it may read `ui.moved.folder()`, the open
+   *  folder. Needs folders. */
+  newFolder(action: ActionRef): this {
+    this.body.new_folder = action.name;
+    return this;
+  }
+
+  /**
+   * What a drop of items on a folder row or a crumb, or Move to, runs: once per item, with its row and
+   * `ui.moved.folder()` (the target's key; empty for the root), which it must pass to its call. Needs folders.
+   */
+  moves(action: ActionRef): this {
+    this.body.move = action.name;
+    return this;
+  }
+
+  /**
+   * Move to's folders: a `read_only` query of folders by parent, `arg` the request field getting the parent's key
+   * (absent: the root), and its rows' `key` and `name`. Without it Move to is not offered; it needs `.moves(..)`.
+   */
+  picker<F, Req, K>(q: Q<any, F>, arg: FieldRef<Req, K>, key: FieldRef<F, K>, name: FieldRef<F, string | undefined>): this {
+    this.body.picker = { query: q.name, arg: arg.name, key: key.name, name: name.name };
+    return this;
+  }
+
+  /** The plugin's actions on an item (`ui.fileAction(..)`, at most 8): the row menu and the details' `…`. */
+  actions(items: readonly FileActionB[] | ((r: RowRef<R>) => readonly FileActionB[])): this {
+    this.body.actions = some(typeof items === "function" ? items(new RowRef<R>()) : items);
+    return this;
+  }
+
+  /**
+   * The details panel's events of an item: a `read_only` query whose request field `arg` gets the item's key, and
+   * each row's `member` (a member id), `text` (a string) and `at`.
+   */
+  history<E, Req, K>(
+    q: Q<any, E>,
+    arg: FieldRef<Req, K>,
+    member: FieldRef<E, string | undefined>,
+    text: FieldRef<E, string | undefined>,
+    at: FieldRef<E, unknown>,
+  ): this {
+    this.body.history = { query: q.name, arg: arg.name, member: member.name, text: text.name, at: at.name };
+    return this;
+  }
+
+  /** Search: the string request field `arg` gets the typed text; `location`, a string row field, is the Location
+   *  column while a search is shown. */
+  search<Req>(arg: FieldRef<Req, string | undefined>, location: FieldRef<R, string | undefined>): this {
+    this.body.search = { arg: arg.name, location: location.name };
+    return this;
+  }
+
+  /** The views offered, the first the default (absent: the list). */
+  views(views: readonly FilesView[]): this {
+    this.body.views = [...views];
+    return this;
+  }
+
+  /** A text value shown under the title with a lock while the store is not editable. */
+  notice(t: Txt): this {
+    this.body.notice = txt(t);
+    return this;
+  }
+
+  /**
+   * Whether the member may change the store: a bool value (a field of an answer, a param, `ui.callerHasRole(..)`).
+   * Unless it is true: no upload, New folder, drag or Move to, and only the actions that call and open nothing;
+   * viewing and Download stay.
+   */
+  editable(v: ValueLike<boolean>): this {
+    this.body.editable = value(v);
+    return this;
+  }
+
+  /** A bool row field: whether the member may change this item. */
+  rowEditable(f: FieldRef<R, boolean | undefined>): this {
+    this.body.row_editable = f.name;
+    return this;
+  }
+
+  /** Single-line 44 px rows, for a section of a record (the default: 52 px rows with the type line). */
+  compact(): this {
+    this.body.density = "compact";
+    return this;
+  }
+
+  /** What an empty folder says. */
+  empty(t: Txt): this {
+    this.body.empty = txt(t);
+    return this;
+  }
+
+  /** The foot hint. */
+  help(t: Txt): this {
+    this.body.help = txt(t);
+    return this;
+  }
+}
+
+/**
+ * A file store (catalog 6): the rows of a `read_only` query as files and folders, `key` the field naming an item,
+ * `name` its display name. The client draws the list or grid, the details, the viewer and Download; every write is
+ * one of the plugin's actions.
+ */
+function files<Resp, R, K>(q: Q<Resp, R>, key: FieldRef<R, K>, name: FieldRef<R, string | undefined>): FilesB<R, Resp> {
+  return new FilesB<R, Resp>(q.name, key.name, name.name);
+}
+
 // ---------------------------------------------------------------------------------------------- the namespace
 
 /** The UI builders. */
@@ -6324,10 +6591,14 @@ export const ui = {
   columnsFrom,
   lanesFrom,
   /** Where a card or an image was dropped (catalog 5): `ui.moved.column()`, `.lane()`, `.before()`, `.after()`,
-   *  `.index()`, read by a board's move and add actions, its rules and a gallery's reorder action. */
+   *  `.index()`, read by a board's move and add actions, its rules and a gallery's reorder action; and a file
+   *  store's target folder, `ui.moved.folder()` (catalog 6). */
   moved,
   columnField,
   gallery,
+  // file stores (catalog 6)
+  files,
+  fileAction,
   // contributions
   nav,
   entry,

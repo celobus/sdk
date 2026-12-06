@@ -1980,6 +1980,7 @@ impl<'a> Check<'a> {
             Kind::Composer(x) => self.composer(x, &p, sc, ctx),
             Kind::Kanban(x) => self.kanban(x, &p, sc, ctx),
             Kind::Gallery(x) => self.gallery(x, &p, sc, ctx),
+            Kind::Files(x) => self.files(x, &p, sc, ctx),
             Kind::Chart(c) => {
                 if let Some(msg) = self.rows_message(&c.query, sc, &p) {
                     self.row_field(&msg, &c.x, &format!("{p}.x"));
@@ -3423,48 +3424,7 @@ impl<'a> Check<'a> {
             }
         }
         if let Some(u) = &g.upload {
-            let up = format!("{p}.upload");
-            self.use_action(&u.action, &up, sc, ctx);
-            if let Some(t) = &u.label {
-                self.text_val(t, &format!("{up}.label"), sc, ctx);
-            }
-            let call = sc.actions.get(u.action.as_str()).and_then(|a| {
-                a.steps.iter().find_map(|s| match s {
-                    Step::Call(c) => Some(c),
-                    _ => None,
-                })
-            });
-            match call {
-                None if sc.actions.contains_key(u.action.as_str()) => self.err(
-                    "E_UI_SHAPE",
-                    format!("{up}.action"),
-                    format!(
-                        "the upload action {} calls no endpoint for the files to go to",
-                        u.action
-                    ),
-                ),
-                None => {}
-                Some(call) => {
-                    if let Some(e) = self.d.endpoints.iter().find(|e| e.name == call.endpoint) {
-                        match self.path(&e.input, &u.files) {
-                            None => self.err(
-                                "E_UI_FIELD_UNKNOWN",
-                                format!("{up}.files"),
-                                format!("{} has no field {}", e.input, u.files),
-                            ),
-                            Some(f) if !f.is_file() => self.err(
-                                "E_UI_ARG_TYPE",
-                                format!("{up}.files"),
-                                format!(
-                                    "{}.{} is {}; uploads go in a file field",
-                                    e.input, u.files, f.ty
-                                ),
-                            ),
-                            Some(_) => {}
-                        }
-                    }
-                }
-            }
+            self.upload(u, &format!("{p}.upload"), sc, ctx);
         }
         if let Some(a) = &g.reorder {
             let mc = Ctx {
@@ -3493,6 +3453,471 @@ impl<'a> Check<'a> {
             }
         }
         if let Some(v) = &g.editable {
+            self.bool_value(v, &format!("{p}.editable"), sc, ctx);
+        }
+    }
+
+    /// An upload slot (a gallery's, a file store's): the action, its label, and the file field of its first call.
+    fn upload(&mut self, u: &GalleryUpload, up: &str, sc: &Scope<'a>, ctx: &Ctx) {
+        self.use_action(&u.action, up, sc, ctx);
+        if let Some(t) = &u.label {
+            self.text_val(t, &format!("{up}.label"), sc, ctx);
+        }
+        let call = sc.actions.get(u.action.as_str()).and_then(|a| {
+            a.steps.iter().find_map(|s| match s {
+                Step::Call(c) => Some(c),
+                _ => None,
+            })
+        });
+        match call {
+            None if sc.actions.contains_key(u.action.as_str()) => self.err(
+                "E_UI_SHAPE",
+                format!("{up}.action"),
+                format!(
+                    "the upload action {} calls no endpoint for the files to go to",
+                    u.action
+                ),
+            ),
+            None => {}
+            Some(call) => {
+                if let Some(e) = self.d.endpoints.iter().find(|e| e.name == call.endpoint) {
+                    match self.path(&e.input, &u.files) {
+                        None => self.err(
+                            "E_UI_FIELD_UNKNOWN",
+                            format!("{up}.files"),
+                            format!("{} has no field {}", e.input, u.files),
+                        ),
+                        Some(f) if !f.is_file() => self.err(
+                            "E_UI_ARG_TYPE",
+                            format!("{up}.files"),
+                            format!(
+                                "{}.{} is {}; uploads go in a file field",
+                                e.input, u.files, f.ty
+                            ),
+                        ),
+                        Some(_) => {}
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------ catalog 6
+
+    /// The endpoint a query of this frame reads.
+    fn query_endpoint(&self, query: &str, sc: &Scope<'a>) -> Option<&'a Endpoint> {
+        let q = sc.queries.get(query)?;
+        self.d.endpoints.iter().find(|e| e.name == q.endpoint)
+    }
+
+    /// A single row field of one of `want`'s types (`E_UI_ARG_TYPE` otherwise); `what` says what it is for.
+    fn typed_row_field(
+        &mut self,
+        msg: &str,
+        f: &str,
+        want: &[&str],
+        what: &str,
+        p: &str,
+    ) -> Option<&'a Field> {
+        let x = self.row_field(msg, f, p)?;
+        if x.repeated || !want.contains(&x.ty.as_str()) {
+            self.err(
+                "E_UI_ARG_TYPE",
+                p,
+                format!(
+                    "{msg}.{f} is {}{}; {what}",
+                    if x.repeated { "a list of " } else { "" },
+                    x.ty
+                ),
+            );
+        }
+        Some(x)
+    }
+
+    /// A request field of a query's endpoint that gets a key (a folder's, an item's): present (`code` otherwise) and
+    /// of the key's type.
+    fn key_arg(
+        &mut self,
+        query: &str,
+        arg: &str,
+        key_ty: Option<&str>,
+        code: &'static str,
+        p: &str,
+        sc: &Scope<'a>,
+    ) {
+        let Some(e) = self.query_endpoint(query, sc) else {
+            return;
+        };
+        match self.path(&e.input, arg) {
+            None => self.err(
+                code,
+                p,
+                format!(
+                    "{} has no field {arg} for the query to take the key in",
+                    e.input
+                ),
+            ),
+            Some(f) => {
+                if let Some(k) = key_ty
+                    && (f.repeated || !compatible(k, &f.ty))
+                {
+                    self.err(
+                        "E_UI_ARG_TYPE",
+                        p,
+                        format!("{}.{arg} is {}, the keys are {k}", e.input, f.ty),
+                    );
+                }
+            }
+        }
+    }
+
+    /// A list column or a details field: a row field with its label and format.
+    fn files_field(&mut self, x: &FilesField, rc: &Ctx, p: &str, sc: &Scope<'a>, ctx: &Ctx) {
+        self.text_val(&x.label, &format!("{p}.label"), sc, ctx);
+        let Some(msg) = rc.row.clone() else { return };
+        self.row_path(&msg, &rc.joins, &x.field, p);
+        if let Some(Format::Money {
+            currency: Some(cur),
+            ..
+        }) = &x.format
+        {
+            self.row_path(&msg, &rc.joins, cur, &format!("{p}.format"));
+        }
+    }
+
+    /// A file store: its query, key, name and file, folders, columns, uploads, moves, the Move to picker, actions,
+    /// details, history, search, views and who may change it.
+    fn files(&mut self, x: &'a Files, p: &str, sc: &Scope<'a>, ctx: &Ctx) {
+        let msg = self.rows_message(&x.query, sc, p);
+        let mut key_ty = None;
+        let mut rc = ctx.clone();
+        if let Some(m) = &msg {
+            key_ty = self
+                .row_field(m, &x.key, &format!("{p}.key"))
+                .map(|f| f.ty.clone());
+            self.typed_row_field(
+                m,
+                &x.name,
+                &["string"],
+                "the name is a string",
+                &format!("{p}.name"),
+            );
+            if let Some(file) = &x.file
+                && let Some(f) = self.row_field(m, file, &format!("{p}.file"))
+                && (!f.is_file() || f.repeated)
+            {
+                self.err(
+                    "E_UI_FILES_FILE",
+                    format!("{p}.file"),
+                    format!(
+                        "{m}.{file} is {}{}; an item holds one file",
+                        if f.repeated { "a list of " } else { "" },
+                        f.ty
+                    ),
+                );
+            }
+            if let Some(f) = &x.row_editable {
+                self.typed_row_field(
+                    m,
+                    f,
+                    &["bool"],
+                    "row_editable is a bool field (true: the member may change the item)",
+                    &format!("{p}.row_editable"),
+                );
+            }
+            rc = self.row_ctx(&x.query, m.clone(), sc, ctx);
+        }
+        // folders
+        if let Some(fo) = &x.folder {
+            let fp = format!("{p}.folder");
+            if let Some(m) = &msg {
+                self.typed_row_field(
+                    m,
+                    &fo.field,
+                    &["bool"],
+                    "it marks folder rows: a bool",
+                    &format!("{fp}.field"),
+                );
+                if let Some(c) = &fo.count {
+                    self.typed_row_field(
+                        m,
+                        c,
+                        &["int32", "int64"],
+                        "a count is an int",
+                        &format!("{fp}.count"),
+                    );
+                }
+            }
+            self.key_arg(
+                &x.query,
+                &fo.arg,
+                key_ty.as_deref(),
+                "E_UI_SHAPE",
+                &format!("{fp}.arg"),
+                sc,
+            );
+            if let Some(e) = self.query_endpoint(&x.query, sc) {
+                let pp = format!("{fp}.path");
+                match self.path(&e.output, &fo.path) {
+                    None => self.err(
+                        "E_UI_FIELD_UNKNOWN",
+                        &pp,
+                        format!("{} has no field {}", e.output, fo.path),
+                    ),
+                    Some(f) => {
+                        let crumb = match FieldType::parse(&f.ty) {
+                            Some(FieldType::Message(c)) if f.repeated => Some(c),
+                            _ => None,
+                        };
+                        let ok = crumb.as_ref().is_some_and(|c| {
+                            let id = self.path(c, "id");
+                            let name = self.path(c, "name");
+                            id.is_some_and(|i| {
+                                !i.repeated
+                                    && key_ty.as_deref().is_none_or(|k| compatible(k, &i.ty))
+                            }) && name.is_some_and(|n| !n.repeated && n.ty == "string")
+                        });
+                        if !ok {
+                            self.err(
+                                "E_UI_ARG_TYPE",
+                                &pp,
+                                format!(
+                                    "{}.{} is {}{}; the path is a list of crumbs, each an id of the items' key type \
+                                     and a string name",
+                                    e.output,
+                                    fo.path,
+                                    if f.repeated { "a list of " } else { "" },
+                                    f.ty
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let folder_moves = || match &x.folder {
+            Some(_) => vec![(MoveField::Folder, key_ty.clone())],
+            None => vec![],
+        };
+        // columns and details
+        for (name, list, max) in [
+            ("columns", &x.columns, FILES_MAX_COLUMNS),
+            ("details", &x.details, FILES_MAX_DETAILS),
+        ] {
+            if list.len() > max {
+                self.err(
+                    "E_UI_LIMIT",
+                    format!("{p}.{name}"),
+                    format!("{} {name}, at most {max}", list.len()),
+                );
+            }
+            for (i, f) in list.iter().enumerate() {
+                self.files_field(f, &rc, &format!("{p}.{name}[{i}]"), sc, ctx);
+            }
+        }
+        // writes
+        if let Some(u) = &x.upload {
+            let uc = Ctx {
+                moves: folder_moves(),
+                ..ctx.clone()
+            };
+            self.upload(u, &format!("{p}.upload"), sc, &uc);
+        }
+        for (name, a) in [("new_folder", &x.new_folder), ("move", &x.r#move)] {
+            if a.is_some() && x.folder.is_none() {
+                self.err(
+                    "E_UI_SHAPE",
+                    format!("{p}.{name}"),
+                    format!("{name} needs folders: a flat store has none"),
+                );
+            }
+        }
+        if let Some(a) = &x.new_folder {
+            let nc = Ctx {
+                moves: folder_moves(),
+                ..ctx.clone()
+            };
+            self.use_action(a, &format!("{p}.new_folder"), sc, &nc);
+        }
+        if let Some(a) = &x.r#move {
+            let mc = Ctx {
+                moves: folder_moves(),
+                ..rc.clone()
+            };
+            self.use_action(a, &format!("{p}.move"), sc, &mc);
+            if x.folder.is_some()
+                && sc.actions.contains_key(a.as_str())
+                && !self.reads_move(a, MoveField::Folder, sc)
+            {
+                self.errors.push(
+                    Error::new(
+                        "E_UI_MOVE_CONTEXT",
+                        format!("{p}.move"),
+                        format!("the move action {a} passes no move.folder to its call"),
+                    )
+                    .help(
+                        "the plugin learns the target folder from an argument set to move.folder",
+                    ),
+                );
+            }
+        }
+        if let Some(pk) = &x.picker {
+            let pp = format!("{p}.picker");
+            if x.r#move.is_none() {
+                self.err(
+                    "E_UI_SHAPE",
+                    &pp,
+                    "the picker is Move to's: it needs the store's move",
+                );
+            }
+            if let Some(m) = self.rows_message(&pk.query, sc, &pp) {
+                if let Some(k) = self.row_field(&m, &pk.key, &format!("{pp}.key"))
+                    && let Some(want) = &key_ty
+                    && (k.repeated || !compatible(want, &k.ty))
+                {
+                    self.err(
+                        "E_UI_ARG_TYPE",
+                        format!("{pp}.key"),
+                        format!("{m}.{} is {}, the items' keys are {want}", pk.key, k.ty),
+                    );
+                }
+                self.typed_row_field(
+                    &m,
+                    &pk.name,
+                    &["string"],
+                    "the name is a string",
+                    &format!("{pp}.name"),
+                );
+            }
+            self.key_arg(
+                &pk.query,
+                &pk.arg,
+                key_ty.as_deref(),
+                "E_UI_SHAPE",
+                &format!("{pp}.arg"),
+                sc,
+            );
+        }
+        // actions
+        if x.actions.len() > FILES_MAX_ACTIONS {
+            self.err(
+                "E_UI_LIMIT",
+                format!("{p}.actions"),
+                format!("{} actions, at most {FILES_MAX_ACTIONS}", x.actions.len()),
+            );
+        }
+        let mut keys: HashSet<String> = HashSet::new();
+        for (i, it) in x.actions.iter().enumerate() {
+            let ip = format!("{p}.actions[{i}]");
+            self.text(&it.label, &format!("{ip}.label"));
+            self.use_action(&it.action, &ip, sc, &rc);
+            for c in [&it.visible, &it.enabled].into_iter().flatten() {
+                self.cond(c, &ip, sc, &rc);
+            }
+            if let Some(k) = &it.shortcut {
+                let letter = k.len() == 1 && k.as_bytes()[0].is_ascii_uppercase();
+                let why = if !(letter || matches!(k.as_str(), "F2" | "Delete" | "Enter")) {
+                    Some(format!(
+                        "{k:?} is no shortcut: F2, Delete, Enter or a capital letter"
+                    ))
+                } else if !keys.insert(k.clone()) {
+                    Some(format!("{k} is the shortcut of an earlier action"))
+                } else if k == "M" && x.r#move.is_some() {
+                    Some("M opens the client's Move to".to_string())
+                } else {
+                    None
+                };
+                if let Some(why) = why {
+                    self.err("E_UI_SHAPE", format!("{ip}.shortcut"), why);
+                }
+            }
+        }
+        // the details' history
+        if let Some(h) = &x.history {
+            let hp = format!("{p}.history");
+            if let Some(m) = self.rows_message(&h.query, sc, &hp) {
+                self.row_field(&m, &h.member, &format!("{hp}.member"));
+                self.typed_row_field(
+                    &m,
+                    &h.text,
+                    &["string"],
+                    "the text is a string",
+                    &format!("{hp}.text"),
+                );
+                self.row_field(&m, &h.at, &format!("{hp}.at"));
+            }
+            match &h.arg {
+                None => self.errors.push(
+                    Error::new(
+                        "E_UI_SHAPE",
+                        &hp,
+                        "the history has no arg: it reads one item's events",
+                    )
+                    .help("name the request field of the history's query that gets the item's key"),
+                ),
+                Some(a) => self.key_arg(
+                    &h.query,
+                    a,
+                    key_ty.as_deref(),
+                    "E_UI_FIELD_UNKNOWN",
+                    &format!("{hp}.arg"),
+                    sc,
+                ),
+            }
+        }
+        // search
+        if let Some(se) = &x.search {
+            let sp = format!("{p}.search");
+            if let Some(e) = self.query_endpoint(&x.query, sc) {
+                match self.path(&e.input, &se.arg) {
+                    None => self.err(
+                        "E_UI_FIELD_UNKNOWN",
+                        format!("{sp}.arg"),
+                        format!("{} has no field {}", e.input, se.arg),
+                    ),
+                    Some(f) if f.repeated || f.ty != "string" => self.err(
+                        "E_UI_ARG_TYPE",
+                        format!("{sp}.arg"),
+                        format!(
+                            "{}.{} is {}; the search text is a string",
+                            e.input, se.arg, f.ty
+                        ),
+                    ),
+                    Some(_) => {}
+                }
+            }
+            if let Some(m) = &msg {
+                let l = &se.location;
+                self.typed_row_field(
+                    m,
+                    l,
+                    &["string"],
+                    "the location is a string",
+                    &format!("{sp}.location"),
+                );
+            }
+        }
+        // views
+        if let Some(v) = &x.views {
+            let repeated = v.iter().enumerate().any(|(i, a)| v[..i].contains(a));
+            if v.is_empty() || repeated {
+                self.err(
+                    "E_UI_SHAPE",
+                    format!("{p}.views"),
+                    "views lists list, grid or both, each once (absent: the list)",
+                );
+            }
+        }
+        for (k, t) in [
+            ("notice", &x.notice),
+            ("empty", &x.empty),
+            ("help", &x.help),
+        ] {
+            if let Some(t) = t {
+                self.text_val(t, &format!("{p}.{k}"), sc, ctx);
+            }
+        }
+        if let Some(v) = &x.editable {
             self.bool_value(v, &format!("{p}.editable"), sc, ctx);
         }
     }
@@ -5705,7 +6130,8 @@ impl<'a> Check<'a> {
                         )
                         .help(
                             "a board's move reads column, lane, before, after and index; its add and its rules \
-                             column and lane (lane only with lanes); a gallery's reorder before, after and index",
+                             column and lane (lane only with lanes); a gallery's reorder before, after and index; a file \
+                             store's move, upload and new_folder: folder",
                         ),
                     );
                     None

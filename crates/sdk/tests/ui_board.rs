@@ -172,7 +172,7 @@ fn a_board_a_gallery_and_covers_describe_and_validate() {
     let errors = celobus_descriptor::validate(&d);
     assert!(errors.is_empty(), "{errors:#?}\n{json}");
     let ui = d.ui.as_ref().unwrap();
-    assert_eq!(ui.catalog, 5);
+    assert_eq!(ui.catalog, 6);
     let r = celobus_descriptor::ui_check::requirements(ui);
     assert_eq!(r["deals"].compat(4), "unsupported");
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();

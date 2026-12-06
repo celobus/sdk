@@ -328,7 +328,7 @@ const keyedForm = (f) => {
 test("a plugin without a UI gets its settings form's texts in a texts-only UI", () => {
   const d = canon(chat(settingsDef(chatSettings, { form: keyedForm })).describe());
   assert.deepEqual(d.ui, {
-    catalog: 5,
+    catalog: 6,
     texts: { en: {
       "settings.agents": "Agents",
       "settings.hours": "Hours with its agent",

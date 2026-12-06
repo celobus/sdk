@@ -493,7 +493,7 @@ fn charts_and_figures_describe_and_validate() {
     let errors = celobus_descriptor::validate(&d);
     assert!(errors.is_empty(), "{errors:#?}\n{text}");
     let v: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(v["ui"]["catalog"], 5);
+    assert_eq!(v["ui"]["catalog"], 6);
     let nodes = &v["ui"]["screens"][1]["layout"]["stack"]["children"];
     // the contract's node, key for key
     assert_eq!(

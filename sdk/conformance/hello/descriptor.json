@@ -822,7 +822,7 @@
   "scopes": [],
   "title": "Hello",
   "ui": {
-    "catalog": 5,
+    "catalog": 6,
     "texts": {
       "en": {
         "notes.count": "{count, plural, one {# note} other {# notes}}"

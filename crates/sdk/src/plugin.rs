@@ -472,7 +472,7 @@ impl Plugin {
 
     /// The plugin's UI: sidebar, screens, overlays, commands, home widgets (`crate::ui`).
     pub fn ui(mut self, ui: crate::ui::Ui) -> Self {
-        self.ui = Some(ui.finish());
+        self.ui = Some(ui.finish(&self.id));
         self
     }
 

@@ -302,7 +302,7 @@ pub(crate) fn merge(
     }
     let ui = ui.get_or_insert_with(|| {
         serde_json::to_value(crate::ui::doc::Ui {
-            catalog: crate::ui::doc::CATALOG,
+            catalog: crate::ui::WRITES_CATALOG,
             ..Default::default()
         })
         .expect("the UI serializes")

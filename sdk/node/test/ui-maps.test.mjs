@@ -89,7 +89,7 @@ const broker = plugin({
 test("time travel and maps describe as the contract writes them", () => {
   const d = broker.describe();
   assert.deepEqual(broker.check(), []);
-  assert.equal(d.ui.catalog, 5);
+  assert.equal(d.ui.catalog, 6);
   assert.deepEqual(d.connections, [{ name: "maps", kind: "maps", title: "Maps" }]);
   const items = d.ui.screens[0].layout.board.children;
   assert.deepEqual(items[0].node.viz.time, {

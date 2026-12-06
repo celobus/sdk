@@ -23,6 +23,28 @@ internal static partial class Descriptor
 
     private static readonly string[] DefaultLabels = ["name", "title", "number"];
 
+    /// <summary>
+    /// Names the plugin in the screens' and overlays' params and state that hold its own entities' ids: the builders
+    /// spell them <c>ref:.&lt;entity&gt;</c>, and they become <c>ref:&lt;plugin&gt;.&lt;entity&gt;</c>.
+    /// </summary>
+    private static void OwnRefs(JsonObject ui, string pluginId)
+    {
+        void Scope(JsonNode? scope)
+        {
+            foreach (var key in new[] { "params", "state" })
+                if (scope?[key] is JsonArray items)
+                    foreach (var x in items)
+                        if (x?["type"]?.GetValue<string>() is { } t && t.StartsWith("ref:.", StringComparison.Ordinal))
+                            x["type"] = $"ref:{pluginId}.{t["ref:.".Length..]}";
+        }
+        foreach (var screen in ui["screens"] as JsonArray ?? [])
+        {
+            Scope(screen);
+            foreach (var o in screen?["overlays"] as JsonArray ?? []) Scope(o);
+        }
+        foreach (var o in ui["overlays"] as JsonArray ?? []) Scope(o);
+    }
+
     public static (JsonObject Json, IReadOnlyList<DescribeError> Errors) Build(PluginDefinition p)
     {
         var errors = new List<DescribeError>();
@@ -495,6 +517,8 @@ internal static partial class Descriptor
         if (p.Ui is not null || settingsTexts.Count > 0)
         {
             var ui = (p.Ui ?? new Ui.PluginUi()).Build(settingsTexts);
+            // a param or state of an entity id is built before the plugin's id is known: name the plugin in it
+            OwnRefs(ui, p.Id);
             // upload inputs carry their file field's options, so a screen checks a file before uploading it
             FillUploads(ui, endpoints, messages);
             json["ui"] = ui;

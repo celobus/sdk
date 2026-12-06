@@ -13,9 +13,12 @@
 //! for the members holding `manager` or `workspace.admin`, each card as its row says, its menu item for managers), a
 //! board with listed columns and fixed lanes (a tone, a collapsed column, a warning and a blocking limit, a column
 //! without add and with its own rule) whose move opens a dialog, a record header with a cover, a gallery with every
-//! slot, editable as the record says, and covers on a table, its compact row, a list and a map's popup. Its
-//! `--describe` must equal `../descriptor.json`, as the TypeScript and C# versions' must
-//! (`scripts/sdk-conformance.sh`).
+//! slot, editable as the record says, and covers on a table, its compact row, a list and a map's popup. A documents
+//! screen of catalog revision 6: a file store with every option (folders, crumbs and counts, list and grid, columns,
+//! upload and New folder into the open folder, moves by drag and Move to, rename by dialog and a bulk Move to Trash,
+//! details and history, search, a notice, editable as a query and each row say) over an entity of documents, and a
+//! client's attachments as a flat, compact store. Its `--describe` must equal `../descriptor.json`, as the
+//! TypeScript and C# versions' must (`scripts/sdk-conformance.sh`).
 
 use celobus_sdk::access::{Access, Rel};
 use celobus_sdk::prelude::*;
@@ -412,6 +415,151 @@ pub struct WhyMoveParams {
 
 pub const WHY_MOVE: OverlayKey<WhyMoveParams> = OverlayKey::new("why_move");
 
+// A document of the firm (catalog 6): folders and files in one entity, a folder a row with `is_folder` set, each in
+// its parent folder (none: the root).
+#[derive(Entity, Clone, Debug)]
+pub struct Document {
+    pub id: Id<Document>,
+    pub name: String,
+    pub is_folder: bool,
+    pub parent: Option<Id<Document>>,
+    pub file: Option<File>,
+    pub updated_by: Id<platform::User>,
+    pub client: String,
+    pub tags: Vec<String>,
+}
+
+// An item of the file store as the documents query answers it: the stored document with what the store also shows
+// (a folder's count, when and by whom it changed, where a search found it, whether the caller may change it).
+#[derive(Message, Clone, Debug)]
+pub struct DocumentRow {
+    pub id: Id<Document>,
+    pub name: String,
+    pub is_folder: bool,
+    pub file: Option<File>,
+    pub items: i32,
+    pub updated_at: Timestamp,
+    pub updated_by: Id<platform::User>,
+    pub client: String,
+    pub tags: Vec<String>,
+    pub location: String,
+    pub can_edit: bool,
+}
+
+// A folder by its key and name: a crumb of the path and a folder of Move to.
+#[derive(Message, Clone, Debug)]
+pub struct Crumb {
+    pub id: Id<Document>,
+    pub name: String,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct DocumentsRequest {
+    pub folder: Option<Id<Document>>,
+    pub q: String,
+    pub page_token: String,
+    pub page_size: i32,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct DocumentsReply {
+    pub documents: Vec<DocumentRow>,
+    pub path: Vec<Crumb>,
+    pub next_page_token: String,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct FoldersRequest {
+    pub parent: Option<Id<Document>>,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct FoldersReply {
+    pub folders: Vec<Crumb>,
+}
+
+// What happened to a document: who, what and when.
+#[derive(Message, Clone, Debug)]
+pub struct DocumentEvent {
+    pub actor: Id<platform::User>,
+    pub what: String,
+    pub at: Timestamp,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct DocumentHistoryRequest {
+    pub id: Id<Document>,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct DocumentHistoryReply {
+    pub events: Vec<DocumentEvent>,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct FolderInfoRequest {}
+
+// Whether the caller may change the documents, and the line saying why not.
+#[derive(Message, Clone, Debug, Default)]
+pub struct FolderInfo {
+    pub notice: String,
+    pub can_edit: bool,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct AttachmentsRequest {
+    pub client: String,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct AttachmentsReply {
+    pub attachments: Vec<DocumentRow>,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct AddDocumentsRequest {
+    pub folder: Option<Id<Document>>,
+    pub client: String,
+    pub files: Vec<File>,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct NewFolderRequest {
+    pub parent: Option<Id<Document>>,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct MoveDocumentRequest {
+    pub id: Id<Document>,
+    pub folder: Option<Id<Document>>,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct RenameDocumentRequest {
+    pub id: Id<Document>,
+    pub name: String,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct TrashDocumentRequest {
+    pub id: Id<Document>,
+}
+
+#[derive(Message, Clone, Debug, Default)]
+pub struct DocumentsParams {
+    pub client: Option<String>,
+}
+
+pub const DOCUMENTS: ScreenKey<DocumentsParams> = ScreenKey::new("documents");
+
+// What the rename dialog gets: the item.
+#[derive(Message, Clone, Debug)]
+pub struct RenameParams {
+    pub id: Id<Document>,
+}
+
+pub const RENAME: OverlayKey<RenameParams> = OverlayKey::new("rename");
+
 async fn quarters(_: Ctx, _: QuartersRequest) -> Result<QuartersResponse> {
     Ok(QuartersResponse::default())
 }
@@ -473,6 +621,46 @@ async fn set_cover(_: Ctx, _: SetCoverRequest) -> Result<Done> {
 }
 
 async fn delete_photo(_: Ctx, _: DeletePhotoRequest) -> Result<Done> {
+    Ok(Done { ok: true })
+}
+
+async fn documents(_: Ctx, _: DocumentsRequest) -> Result<DocumentsReply> {
+    Ok(DocumentsReply::default())
+}
+
+async fn folders(_: Ctx, _: FoldersRequest) -> Result<FoldersReply> {
+    Ok(FoldersReply::default())
+}
+
+async fn document_history(_: Ctx, _: DocumentHistoryRequest) -> Result<DocumentHistoryReply> {
+    Ok(DocumentHistoryReply::default())
+}
+
+async fn folder_info(_: Ctx, _: FolderInfoRequest) -> Result<FolderInfo> {
+    Ok(FolderInfo::default())
+}
+
+async fn attachments(_: Ctx, _: AttachmentsRequest) -> Result<AttachmentsReply> {
+    Ok(AttachmentsReply::default())
+}
+
+async fn add_documents(_: Ctx, _: AddDocumentsRequest) -> Result<Done> {
+    Ok(Done { ok: true })
+}
+
+async fn new_folder(_: Ctx, _: NewFolderRequest) -> Result<Done> {
+    Ok(Done { ok: true })
+}
+
+async fn move_document(_: Ctx, _: MoveDocumentRequest) -> Result<Done> {
+    Ok(Done { ok: true })
+}
+
+async fn rename_document(_: Ctx, _: RenameDocumentRequest) -> Result<Done> {
+    Ok(Done { ok: true })
+}
+
+async fn trash_document(_: Ctx, _: TrashDocumentRequest) -> Result<Done> {
     Ok(Done { ok: true })
 }
 
@@ -1121,6 +1309,151 @@ fn listings_screen() -> Screen {
     })
 }
 
+// The dialog of Rename: the new name, then the call.
+fn rename() -> Overlay {
+    Overlay::dialog(RENAME, |o| {
+        let id = o.param(RenameParams::id);
+        o.title("Rename");
+        o.form(
+            rename_document,
+            |f| {
+                f.text(RenameDocumentRequest::name, "Name");
+                f.cancel("Cancel");
+            },
+            "Rename",
+            |a, _| {
+                a.call_form(rename_document, |c| {
+                    c.arg(RenameDocumentRequest::id, id.val())
+                })
+                .close()
+            },
+        )
+    })
+}
+
+// Documents (catalog 6): a file store with every option (folders and their crumbs and counts, list and grid, columns,
+// uploads and New folder into the open folder, moves by drag and Move to, rename and a bulk Move to Trash, the details'
+// fields and history, search, editable as the folder info and each row say, with a notice), and a client's attachments:
+// a flat, compact store.
+fn documents_screen() -> Screen {
+    Screen::build(DOCUMENTS, |s| {
+        let client = s.param(DocumentsParams::client);
+        s.title("Documents");
+        let docs = s.query(
+            "documents",
+            Query::call(documents)
+                .rows(DocumentsReply::documents)
+                .paged(),
+        );
+        let picker = s.query("folders", Query::call(folders).rows(FoldersReply::folders));
+        let history = s.query(
+            "document_history",
+            Query::call(document_history).rows(DocumentHistoryReply::events),
+        );
+        let info = s.query("folder_info", Query::call(folder_info));
+        let attached = s.query(
+            "attachments",
+            Query::call(attachments)
+                .arg(AttachmentsRequest::client, client.or_empty())
+                .rows(AttachmentsReply::attachments),
+        );
+        let upload = s.action("add_documents", |a| {
+            a.call(add_documents, |c| {
+                c.arg(AddDocumentsRequest::folder, moved::folder(DocumentRow::id))
+            })
+        });
+        let folder = s.action("new_folder", |a| {
+            a.call(new_folder, |c| {
+                c.arg(NewFolderRequest::parent, moved::folder(DocumentRow::id))
+            })
+        });
+        let moves = s.row_action("move_document", &docs, |a, r| {
+            a.call(move_document, |c| {
+                c.arg(MoveDocumentRequest::id, r.get(DocumentRow::id))
+                    .arg(MoveDocumentRequest::folder, moved::folder(DocumentRow::id))
+            })
+            .on_error(|e| e.toast_error())
+        });
+        let renames = s.row_action("rename_document", &docs, |a, r| {
+            a.open(RENAME, |o| o.arg(RenameParams::id, r.get(DocumentRow::id)))
+        });
+        s.overlay(rename());
+        let trash = s.row_action("trash_document", &docs, |a, r| {
+            a.confirm(Confirm::danger("Move to Trash?"))
+                .call(trash_document, |c| {
+                    c.arg(TrashDocumentRequest::id, r.get(DocumentRow::id))
+                })
+        });
+        let attach = s.action("add_attachments", |a| {
+            a.call(add_documents, |c| {
+                c.arg(AddDocumentsRequest::client, client.or_empty())
+            })
+        });
+        let detach = s.row_action("remove_attachment", &attached, |a, r| {
+            a.confirm(Confirm::danger("Remove this attachment?"))
+                .call(trash_document, |c| {
+                    c.arg(TrashDocumentRequest::id, r.get(DocumentRow::id))
+                })
+        });
+        stack([
+            files(&docs, DocumentRow::id, DocumentRow::name)
+                .file(DocumentRow::file)
+                .folder(
+                    DocumentRow::is_folder,
+                    DocumentsRequest::folder,
+                    DocumentsReply::path,
+                )
+                .count(DocumentRow::items)
+                .column_as(DocumentRow::updated_at, "Modified", Format::Date {})
+                .column_as(DocumentRow::updated_by, "Modified by", Format::Member {})
+                .upload(&upload, AddDocumentsRequest::files)
+                .upload_label("Upload")
+                .new_folder(&folder)
+                .moves(&moves)
+                .picker(&picker, FoldersRequest::parent, Crumb::id, Crumb::name)
+                .actions(|_| {
+                    [
+                        file_action("Rename…", &renames)
+                            .icon("pencil")
+                            .shortcut("F2"),
+                        file_action("Move to Trash", &trash)
+                            .icon("trash-2")
+                            .shortcut("Delete")
+                            .danger()
+                            .bulk(),
+                    ]
+                })
+                .detail(DocumentRow::client, "Client")
+                .detail(DocumentRow::tags, "Tags")
+                .history(
+                    &history,
+                    DocumentHistoryRequest::id,
+                    DocumentEvent::actor,
+                    DocumentEvent::what,
+                    DocumentEvent::at,
+                )
+                .search(DocumentsRequest::q, DocumentRow::location)
+                .views([FilesView::List, FilesView::Grid])
+                .notice(info.field(FolderInfo::notice))
+                .editable(info.field(FolderInfo::can_edit))
+                .row_editable(DocumentRow::can_edit)
+                .compact()
+                .empty("This folder is empty")
+                .help("Drop files here to upload them to this folder")
+                .into(),
+            files(&attached, DocumentRow::id, DocumentRow::name)
+                .file(DocumentRow::file)
+                .column_as(DocumentRow::updated_at, "Added", Format::Date {})
+                .upload(&attach, AddDocumentsRequest::files)
+                .upload_label("Attach files")
+                .actions(|_| [file_action("Remove", &detach).icon("trash-2").danger()])
+                .compact()
+                .empty("No attachments yet")
+                .into(),
+        ])
+    })
+}
+
 pub fn plugin() -> Plugin {
     Plugin::new("atlas", env!("CARGO_PKG_VERSION"))
         .title("Atlas")
@@ -1131,6 +1464,7 @@ pub fn plugin() -> Plugin {
         .depends_on("crm", ["UpdateLead"])
         .entity::<Offer>()
         .access::<Offer>(offer_access())
+        .entity::<Document>()
         .connection(
             Connection::maps("maps")
                 .title("Maps")
@@ -1266,10 +1600,71 @@ pub fn plugin() -> Plugin {
                 .ui()
                 .idempotency(Idempotency::Optional),
         )
+        .endpoint(
+            Endpoint::new(documents)
+                .describe("The documents of a folder, folders first, or those a search finds.")
+                .ui()
+                .read_only(),
+        )
+        .endpoint(
+            Endpoint::new(folders)
+                .describe("The folders in a folder, for Move to.")
+                .ui()
+                .read_only(),
+        )
+        .endpoint(
+            Endpoint::new(document_history)
+                .describe("A document's history, newest first.")
+                .ui()
+                .read_only(),
+        )
+        .endpoint(
+            Endpoint::new(folder_info)
+                .describe("Whether the caller may change the documents.")
+                .ui()
+                .read_only(),
+        )
+        .endpoint(
+            Endpoint::new(attachments)
+                .describe("A client's attachments.")
+                .ui()
+                .read_only(),
+        )
+        .endpoint(
+            Endpoint::new(add_documents)
+                .describe("Adds uploaded files to a folder or to a client.")
+                .ui()
+                .idempotency(Idempotency::Optional),
+        )
+        .endpoint(
+            Endpoint::new(new_folder)
+                .describe("Makes a folder in a folder.")
+                .ui()
+                .idempotency(Idempotency::Optional),
+        )
+        .endpoint(
+            Endpoint::new(move_document)
+                .describe("Moves a document to a folder.")
+                .ui()
+                .idempotency(Idempotency::Optional),
+        )
+        .endpoint(
+            Endpoint::new(rename_document)
+                .describe("Renames a document.")
+                .ui()
+                .idempotency(Idempotency::Optional),
+        )
+        .endpoint(
+            Endpoint::new(trash_document)
+                .describe("Moves a document to the Trash.")
+                .ui()
+                .idempotency(Idempotency::Optional),
+        )
         .ui(Ui::new()
             .screen(atlas_screen())
             .screen(sessions_screen())
-            .screen(listings_screen()))
+            .screen(listings_screen())
+            .screen(documents_screen()))
 }
 
 fn main() {

@@ -82,11 +82,11 @@ fn col(s: &str, f: &str) -> Value {
 }
 
 fn here() -> Geometry {
-    point(44.793, 41.6938)
+    point(-118.2437, 34.0522)
 }
 
 fn here_literal() -> Value {
-    json!({ "literal": { "geometryGeojson": r#"{"type":"Point","coordinates":[44.793,41.6938]}"# } })
+    json!({ "literal": { "geometryGeojson": r#"{"type":"Point","coordinates":[-118.2437,34.0522]}"# } })
 }
 
 #[test]
@@ -270,7 +270,7 @@ fn models_views_and_loads_declare_spatial_nodes() {
     assert_eq!(
         v["filter"],
         json!({ "spatial": { "subject": col("customer", "location"), "dwithin": {
-            "other": { "literal": { "geojson": { "type": "Point", "coordinates": [44.793, 41.6938] } } },
+            "other": { "literal": { "geojson": { "type": "Point", "coordinates": [-118.2437, 34.0522] } } },
             "metres": 50000.5 } } })
     );
     assert_eq!(
@@ -301,7 +301,7 @@ async fn geometries_come_back_as_values_and_go_as_geojson() {
     let (ctx, seen) = ctx_with(|call| match call {
         syscall::Call::Query(_) => Ok(crate::db_tests::rows(&[json!([
             "1001",
-            { "type": "Point", "coordinates": [44.7925, 41.6941] },
+            { "type": "Point", "coordinates": [-118.2442, 34.0524] },
             48.25
         ])])),
         syscall::Call::LakeWrite(w) => Ok(syscall_result::Result::LakeWritten(pb::LakeWritten {
@@ -319,7 +319,7 @@ async fn geometries_come_back_as_values_and_go_as_geojson() {
         .all()
         .await
         .unwrap();
-    assert_eq!(rows, vec![(1001, point(44.7925, 41.6941), 48.25)]);
+    assert_eq!(rows, vec![(1001, point(-118.2442, 34.0524), 48.25)]);
     let square = Geometry::polygon([vec![[0.5, 0.5], [1.5, 0.5], [1.5, 1.5], [0.5, 0.5]]]);
     ctx.lake()
         .table::<District>()

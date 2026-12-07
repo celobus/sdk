@@ -753,7 +753,7 @@ endpoint({
   input: {},
   output: { n: t.int() },
   async handler(ctx) {
-    const here: Geometry = point(44.793, 41.6938);
+    const here: Geometry = point(-118.2437, 34.0522);
     const g: Geometry = geometry('{"type":"Point","coordinates":[1,2]}');
     const near = await ctx.lake().query(poi)
       .where(poi.f.category.eq('pharmacy').and(poi.f.geom.dwithin(here, 5000)))

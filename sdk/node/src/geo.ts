@@ -2,7 +2,7 @@
 // longitude first), written and read as such in a row:
 //
 //   import { point, geometry, type Geometry } from '@celobus/sdk';
-//   const here = point(44.793, 41.6938);                  // { type: 'Point', coordinates: [44.793, 41.6938] }
+//   const here = point(-118.2437, 34.0522);                  // { type: 'Point', coordinates: [-118.2437, 34.0522] }
 //   const area = geometry('{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,0]]]}');
 //   const fromWkb = geometry(bytes);                      // WKB (or EWKB) bytes, read as GeoJSON
 //

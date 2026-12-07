@@ -105,7 +105,7 @@ function canonical(v, key = "") {
 
 /** The conformance query: the ten nearest pharmacies within 5 km, with their distances. */
 function geoNear(q) {
-  const here = point(44.793, 41.6938);
+  const here = point(-118.2437, 34.0522);
   return q
     .where(poi.f.category.eq("pharmacy").and(poi.f.geom.dwithin(here, 5000)))
     .select({ osmId: poi.f.osmId, geom: poi.f.geom, metres: poi.f.geom.distance(here) })
@@ -129,7 +129,7 @@ test("a point is a GeoJSON point, written as compact text with its type first", 
   const q = geoNear(startQuery(link().link, poi, "LAKE")).tree();
   const near = q.filter.and.items[1].spatial;
   assert.deepEqual(near.subject, { column: { source: "poi", field: "geom" } });
-  assert.equal(near.dwithin.other.literal.geometryGeojson, '{"type":"Point","coordinates":[44.793,41.6938]}');
+  assert.equal(near.dwithin.other.literal.geometryGeojson, '{"type":"Point","coordinates":[-118.2437,34.0522]}');
   assert.equal(near.dwithin.metres, 5000);
   assert.deepEqual(q.select[2], { term: { geo: { subject: { column: { source: "poi", field: "geom" } }, distance: near.dwithin.other } } });
   assert.deepEqual(q.order, [{ term: q.select[2].term, desc: false }]);
@@ -154,7 +154,7 @@ test("rows of geometries come back as GeoJSON, by name and in order of a select 
 });
 
 test("terms compose, and a spatial join names no equal columns", () => {
-  const p = point(44.8, 41.7);
+  const p = point(-118.24, 34.05);
   const q = startQuery(link().link, poi, "LAKE")
     .leftJoin(district, poi.f.geom.within(district.f.geom))
     .where(district.f.geom.centroid().dwithin(p, 1000).or(district.f.geom.bbox().intersects(poi.f.geom)))
@@ -193,7 +193,7 @@ test("a filter and a query's condition combine into a condition", () => {
 });
 
 test("geometries from GeoJSON text and from WKB in either byte order", () => {
-  assert.deepEqual(point(44.5, 41.25), { type: "Point", coordinates: [44.5, 41.25] });
+  assert.deepEqual(point(-118.5, 34.25), { type: "Point", coordinates: [-118.5, 34.25] });
   assert.throws(() => point(NaN, 0), /finite/);
   assert.deepEqual(geometry('{"type":"LineString","coordinates":[[0,0],[1,1]]}'), { type: "LineString", coordinates: [[0, 0], [1, 1]] });
   assert.throws(() => geometry('{"type":"Feature","geometry":null}'), /Feature is not a geometry/);
@@ -206,7 +206,7 @@ test("geometries from GeoJSON text and from WKB in either byte order", () => {
     le ? b.writeDoubleLE(y, 13) : b.writeDoubleBE(y, 13);
     return b;
   };
-  assert.deepEqual(geometry(pt(true, 44.5, 41.25)), point(44.5, 41.25));
+  assert.deepEqual(geometry(pt(true, -118.5, 34.25)), point(-118.5, 34.25));
   assert.deepEqual(geometry(pt(false, -3.5, 7)), point(-3.5, 7));
   // a multipoint of both orders; a polygon; EWKB with an SRID and Z
   const mp = Buffer.concat([Buffer.from([1, 4, 0, 0, 0, 2, 0, 0, 0]), pt(true, 1, 2), pt(false, 3, 4)]);
@@ -289,7 +289,7 @@ test("spatial nodes survive the session's encoding", async () => {
   await geoNear(ctx.lake().query(poi)).all();
   await ctx.analytics().query(place).join(zone, place.f.location.within(zone.f.area)).select({ n: count(), a: zone.f.area.area() }).all();
   const q = encoded(seen[0]).query.query;
-  assert.equal(q.filter.and.items[1].spatial.dwithin.other.literal.geometryGeojson, '{"type":"Point","coordinates":[44.793,41.6938]}');
+  assert.equal(q.filter.and.items[1].spatial.dwithin.other.literal.geometryGeojson, '{"type":"Point","coordinates":[-118.2437,34.0522]}');
   assert.equal(q.filter.and.items[1].spatial.dwithin.metres, 5000);
   assert.ok(q.select[2].term.geo.distance.literal);
   assert.ok(q.order[0].term.geo.distance);
@@ -299,7 +299,7 @@ test("spatial nodes survive the session's encoding", async () => {
 });
 
 test("an invalid geometry names its row and column; a spatial node on the store is spatial_engine", () => {
-  const bad = syscallFailed(new SyscallError("invalid: row 3: geom: ring 0 crosses itself near 44.8 41.69", { currentVersion: "0", column: "geom", row: 3 }));
+  const bad = syscallFailed(new SyscallError("invalid: row 3: geom: ring 0 crosses itself near -118.24 34.05", { currentVersion: "0", column: "geom", row: 3 }));
   assert.deepEqual([bad.status, bad.code, bad.details], [400, "invalid", { column: "geom", row: 3 }]);
   const plain = syscallFailed(new SyscallError("invalid: a bad value", { currentVersion: "0", column: "", row: 0 }));
   assert.deepEqual(plain.details, {});

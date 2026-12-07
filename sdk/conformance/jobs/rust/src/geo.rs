@@ -102,9 +102,9 @@ fn place_zone() -> View<PlaceZone> {
         .col(PlaceZone::places, count())
 }
 
-/// The conformance geo query: the ten pharmacies nearest a point in Tbilisi within 5 km, with their distance.
+/// The conformance geo query: the ten pharmacies nearest a point in downtown Los Angeles within 5 km, with their distance.
 pub fn geo_near(ctx: &Ctx) -> celobus_sdk::query::Selected<(i64, Geometry, f64)> {
-    let here = point(44.793, 41.6938);
+    let here = point(-118.2437, 34.0522);
     ctx.lake()
         .query::<Poi>()
         .filter(Poi::category.eq("pharmacy".to_string()) & Poi::geom.dwithin(&here, 5000.0))
@@ -113,12 +113,12 @@ pub fn geo_near(ctx: &Ctx) -> celobus_sdk::query::Selected<(i64, Geometry, f64)>
         .limit(10)
 }
 
-/// `n` districts of level 6: `d<i>`, a square of 0.01° from 44.705° + 0.01°·i east, 41.705° north.
+/// `n` districts of level 6: `d<i>`, a square of 0.01° from -118.265° + 0.01°·i east, 34.045° north.
 fn districts(n: i32) -> Vec<District> {
     (0..n)
         .map(|i| {
-            let w = 44.705 + 0.01 * f64::from(i);
-            let (e, s, n) = (w + 0.01, 41.705, 41.715);
+            let w = -118.265 + 0.01 * f64::from(i);
+            let (e, s, n) = (w + 0.01, 34.045, 34.055);
             District {
                 osm_id: 1000 + i64::from(i),
                 name: format!("d{i}"),

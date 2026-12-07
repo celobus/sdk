@@ -703,9 +703,9 @@ export const placeZone = view({
       .columns({ zone: zone.f.name, places: count() }),
 });
 
-/** The conformance geo query: the ten pharmacies nearest a point in Tbilisi within 5 km, with their distance. */
+/** The conformance geo query: the ten pharmacies nearest a point in downtown Los Angeles within 5 km, with their distance. */
 export function geoNear(q: Query<typeof poi>) {
-  const here = point(44.793, 41.6938);
+  const here = point(-118.2437, 34.0522);
   return q
     .where(poi.f.category.eq('pharmacy').and(poi.f.geom.dwithin(here, 5000)))
     .select({ osmId: poi.f.osmId, geom: poi.f.geom, metres: poi.f.geom.distance(here) })
@@ -713,11 +713,11 @@ export function geoNear(q: Query<typeof poi>) {
     .limit(10);
 }
 
-/** `n` districts of level 6: `d<i>`, a square of 0.01° from 44.705° + 0.01°·i east, 41.705° north. */
+/** `n` districts of level 6: `d<i>`, a square of 0.01° from -118.265° + 0.01°·i east, 34.045° north. */
 function* districts(n: number) {
   for (let i = 0; i < n; i++) {
-    const w = 44.705 + 0.01 * i;
-    const [e, s, north] = [w + 0.01, 41.705, 41.715];
+    const w = -118.265 + 0.01 * i;
+    const [e, s, north] = [w + 0.01, 34.045, 34.055];
     const geom: Geometry = { type: 'Polygon', coordinates: [[[w, s], [e, s], [e, north], [w, north], [w, s]]] };
     yield { osmId: 1000n + BigInt(i), name: `d${i}`, level: 6, geom };
   }

@@ -37,7 +37,7 @@ public static class Geodata
     [View(Name = "place_zone")]
     public sealed record PlaceZone(string Zone, long Places);
 
-    public static readonly Geometry Here = Geometry.Point(44.793, 41.6938);
+    public static readonly Geometry Here = Geometry.Point(-118.2437, 34.0522);
 
     /// <summary>The conformance query (sdk/conformance/query/geo_near.json): the ten nearest pharmacies within 5 km.</summary>
     public static IQueryable<Near> NearPharmacies(Ctx ctx) =>
@@ -81,7 +81,7 @@ public class GeoTests
 
     private static readonly FakeSyscalls Nothing = new(_ => new SyscallResult { Ok = new Empty() });
 
-    private const string HereJson = """{"type":"Point","coordinates":[44.793,41.6938]}""";
+    private const string HereJson = """{"type":"Point","coordinates":[-118.2437,34.0522]}""";
 
     [Fact]
     public void APointIsItsCompactGeoJson()
@@ -137,8 +137,8 @@ public class GeoTests
     [Fact]
     public void WkbIsReadIntoGeoJson()
     {
-        Assert.Equal(Geodata.Here, Geometry.FromWkb(Wkb(true, 1, 44.793, 41.6938)));
-        Assert.Equal(Geodata.Here, Geometry.FromWkb(Wkb(false, 1, 44.793, 41.6938)));
+        Assert.Equal(Geodata.Here, Geometry.FromWkb(Wkb(true, 1, -118.2437, 34.0522)));
+        Assert.Equal(Geodata.Here, Geometry.FromWkb(Wkb(false, 1, -118.2437, 34.0522)));
         // ISO Z and M left out; extended WKB with an SRID; a coordinate out of range
         Assert.Equal("""{"type":"Point","coordinates":[1,2]}""", Geometry.FromWkb(Wkb(true, 1001, 1, 2, 3)).ToGeoJson());
         Assert.Throws<FormatException>(() => Geometry.FromWkb(Wkb(true, 1, 200, 2)));

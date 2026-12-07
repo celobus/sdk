@@ -228,10 +228,10 @@ fn query_rows(q: &pb::Query) -> Vec<bytes::Bytes> {
         // the nearest pharmacies: an id, a point, its distance in metres
         return vec![
             bytes::Bytes::from(
-                r#"["1001",{"type":"Point","coordinates":[44.7925,41.6941]},48.25]"#,
+                r#"["1001",{"type":"Point","coordinates":[-118.2442,34.0524]},48.25]"#,
             ),
             bytes::Bytes::from(
-                r#"["1002",{"type":"Point","coordinates":[44.8012,41.6977]},812.5]"#,
+                r#"["1002",{"type":"Point","coordinates":[-118.2355,34.0561]},812.5]"#,
             ),
         ];
     }

@@ -1292,7 +1292,7 @@ mod denial_tests {
             row: 1834,
         };
         let e = super::db_refusal(
-            "invalid: row 1834: geom: ring 0 crosses itself near 44.80312 41.69384",
+            "invalid: row 1834: geom: ring 0 crosses itself near -118.24312 34.05384",
             Some(&invalid),
         )
         .unwrap();

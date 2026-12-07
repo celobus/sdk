@@ -5,7 +5,7 @@
 //!
 //! ```ignore
 //! use celobus_sdk::geo::point;
-//! let here = point(44.793, 41.6938);
+//! let here = point(-118.2437, 34.0522);
 //! let near = ctx.lake().query::<Poi>()
 //!     .filter(Poi::category.eq("pharmacy".into()) & Poi::geom.dwithin(&here, 5000.0))
 //!     .select((Poi::osm_id, Poi::geom, Poi::geom.distance(&here)))

@@ -6,8 +6,8 @@
 //!
 //! ```
 //! use celobus_sdk::geo::{Geometry, point};
-//! let here = point(44.793, 41.6938);
-//! assert_eq!(here.to_geojson(), r#"{"type":"Point","coordinates":[44.793,41.6938]}"#);
+//! let here = point(-118.2437, 34.0522);
+//! assert_eq!(here.to_geojson(), r#"{"type":"Point","coordinates":[-118.2437,34.0522]}"#);
 //! let area = Geometry::from_geojson(r#"{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,0]]]}"#).unwrap();
 //! assert!(matches!(area, Geometry::Polygon { .. }));
 //! ```
@@ -93,7 +93,7 @@ impl<'de> Deserialize<'de> for Position {
 }
 
 /// A GeoJSON geometry (RFC 7946 §3.1), WGS84, the longitude first: what a `geometry` field holds. Serialized as the
-/// GeoJSON geometry object (`{"type":"Point","coordinates":[44.793,41.6938]}`).
+/// GeoJSON geometry object (`{"type":"Point","coordinates":[-118.2437,34.0522]}`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum Geometry {
@@ -347,8 +347,8 @@ mod tests {
     #[test]
     fn a_point_is_written_type_first() {
         assert_eq!(
-            point(44.793, 41.6938).to_geojson(),
-            r#"{"type":"Point","coordinates":[44.793,41.6938]}"#
+            point(-118.2437, 34.0522).to_geojson(),
+            r#"{"type":"Point","coordinates":[-118.2437,34.0522]}"#
         );
     }
 
@@ -380,8 +380,8 @@ mod tests {
     #[test]
     fn wkb_reads_in_either_byte_order() {
         assert_eq!(
-            Geometry::from_wkb(&wkb_point(true, 44.5, 41.25)).unwrap(),
-            point(44.5, 41.25)
+            Geometry::from_wkb(&wkb_point(true, -118.5, 34.25)).unwrap(),
+            point(-118.5, 34.25)
         );
         assert_eq!(
             Geometry::from_wkb(&wkb_point(false, -3.5, 7.0)).unwrap(),

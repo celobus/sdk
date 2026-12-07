@@ -63,10 +63,10 @@ public static class Geodata
         group p by z.Name into g
         select new PlaceZone(g.Key, g.LongCount());
 
-    /// <summary>The conformance geo query: the ten pharmacies nearest a point in Tbilisi within 5 km, with their distance.</summary>
+    /// <summary>The conformance geo query: the ten pharmacies nearest a point in downtown Los Angeles within 5 km, with their distance.</summary>
     public static IQueryable<Near> GeoNear(Ctx ctx)
     {
-        var here = Geometry.Point(44.793, 41.6938);
+        var here = Geometry.Point(-118.2437, 34.0522);
         return (from p in ctx.Lake().Query<Poi>()
                 where p.Category == "pharmacy" && Geo.DWithin(p.Geom, here, 5000)
                 orderby Geo.Distance(p.Geom, here)
@@ -77,13 +77,13 @@ public static class Geodata
     /// <summary>A row of the conformance geo query.</summary>
     public sealed record Near(long OsmId, Geometry Geom, double Metres);
 
-    /// <summary><paramref name="n"/> districts of level 6: <c>d&lt;i&gt;</c>, a square of 0.01° from 44.705° + 0.01°·i east, 41.705° north.</summary>
+    /// <summary><paramref name="n"/> districts of level 6: <c>d&lt;i&gt;</c>, a square of 0.01° from -118.265° + 0.01°·i east, 34.045° north.</summary>
     public static IEnumerable<District> Districts(int n)
     {
         for (var i = 0; i < n; i++)
         {
-            var w = 44.705 + 0.01 * i;
-            var (e, s, north) = (w + 0.01, 41.705, 41.715);
+            var w = -118.265 + 0.01 * i;
+            var (e, s, north) = (w + 0.01, 34.045, 34.055);
             double[][][] ring = [[[w, s], [e, s], [e, north], [w, north], [w, s]]];
             var geom = Geometry.FromGeoJson(JsonSerializer.Serialize(new { type = "Polygon", coordinates = ring }));
             yield return new District(1000 + i, $"d{i}", 6, geom);

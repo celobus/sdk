@@ -24,7 +24,7 @@
               "metres": 5000,
               "other": {
                 "literal": {
-                  "geometryGeojson": "{\"type\":\"Point\",\"coordinates\":[44.793,41.6938]}"
+                  "geometryGeojson": "{\"type\":\"Point\",\"coordinates\":[-118.2437,34.0522]}"
                 }
               }
             },
@@ -46,7 +46,7 @@
         "geo": {
           "distance": {
             "literal": {
-              "geometryGeojson": "{\"type\":\"Point\",\"coordinates\":[44.793,41.6938]}"
+              "geometryGeojson": "{\"type\":\"Point\",\"coordinates\":[-118.2437,34.0522]}"
             }
           },
           "subject": {
@@ -77,7 +77,7 @@
         "geo": {
           "distance": {
             "literal": {
-              "geometryGeojson": "{\"type\":\"Point\",\"coordinates\":[44.793,41.6938]}"
+              "geometryGeojson": "{\"type\":\"Point\",\"coordinates\":[-118.2437,34.0522]}"
             }
           },
           "subject": {

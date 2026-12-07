@@ -38,7 +38,7 @@ public sealed class Geometry : IEquatable<Geometry>
     /// <summary>The GeoJSON type: <c>Point</c>, <c>LineString</c>, <c>Polygon</c>, <c>MultiPolygon</c>, ….</summary>
     public string Type { get; }
 
-    /// <summary>A point at a longitude and a latitude (degrees, WGS84): <c>Geometry.Point(44.793, 41.6938)</c>.</summary>
+    /// <summary>A point at a longitude and a latitude (degrees, WGS84): <c>Geometry.Point(-118.2437, 34.0522)</c>.</summary>
     /// <exception cref="ArgumentOutOfRangeException">A coordinate that is not finite, or outside ±180 and ±90.</exception>
     public static Geometry Point(double longitude, double latitude)
     {
@@ -100,7 +100,7 @@ public sealed class Geometry : IEquatable<Geometry>
     /// <summary>A geometry from its WKB (see the other overload).</summary>
     public static Geometry FromWkb(byte[] wkb) => FromWkb(wkb.AsSpan());
 
-    /// <summary>The geometry's GeoJSON text, compact: <c>{"type":"Point","coordinates":[44.793,41.6938]}</c>.</summary>
+    /// <summary>The geometry's GeoJSON text, compact: <c>{"type":"Point","coordinates":[-118.2437,34.0522]}</c>.</summary>
     public string ToGeoJson() => _json;
 
     public override string ToString() => _json;

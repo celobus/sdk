@@ -28,9 +28,13 @@
 //!     .await?;                                               // Vec<StockFileRow>
 //! ```
 //!
-//! **Writes.** A plugin writes only its own tables, at most 1,000,000 rows a write (`lake_rows_limit`; larger loads go
-//! partition by partition) in at most 1,000 partitions (`lake_partitions_limit`: write fewer days at a time). Each write is one commit: its rows are all there, or none. The writes of one table run one
-//! at a time across the workspace (`lake_busy` after 60 s of waiting).
+//! **Writes.** A plugin writes only its own tables, at most 1,000,000 rows a write in at most 1,000 partitions; a write
+//! past a million rows holds at most 30,000,000 rows ([`WRITE_ROWS`]) in at most 200 partitions, as many as the
+//! workspace's room for a write's files takes, sent within an hour; a keyed table with no partition column or one its
+//! key does not hold takes at most 5,000,000; a table with a geometry column takes at most 1,000,000 a write
+//! (`lake_rows_limit`, `lake_partitions_limit`: write fewer rows or days at a time). The SDK holds a write's rows (as
+//! JSON) until it has sent them. Each write is one commit: its rows are all there, or none. The writes of one table run
+//! one at a time across the workspace (`lake_busy` after 60 s of waiting).
 //!
 //! * `replace(filter, rows)` swaps the partitions the filter names for `rows`: the filter compares partition columns
 //!   only, and a row it does not select refuses the write (`invalid`). A table without partition columns is replaced
@@ -42,6 +46,13 @@
 //!   safe.
 //! * `merge(rows)` writes each row over the row with the same declared key (`key(..)`), or adds it.
 //!
+//! **Keys.** On a table with a declared key every write keeps the key unique: two rows of the write with one key, an
+//! append's key the table has, a replace's key of a row it keeps (outside its filter) refuse it with 422
+//! `lake_duplicate_key`, nothing written: a permanent error (a job's run is not retried) naming the first keys
+//! ([`Error::duplicate_keys`]) and how many ([`Error::duplicates`]). `.on_duplicate(OnDuplicate::Last)` keeps the last
+//! row of each key the write gives more than once instead. Declare the partition columns in the key: a key then lives
+//! in one partition, and a replace never meets the rows it keeps.
+//!
 //! **Reads.** `ctx.lake().query::<T>()` takes the joins, filters, groups, aggregates, time buckets, orders and pages of
 //! `ctx.query()`, over lake tables only (another plugin's table it declares too: `Plugin::lake_dependency`). Whoever
 //! holds one of a table's read roles (`Plugin::lake_read`) reads every row of it; there are no row rules. The plugin's
@@ -51,17 +62,19 @@
 //! write) and read back without trailing zeros. `unavailable` when the workspace has no lake.
 //!
 //! **Models.** A lake table may be computed by the platform from other tables, when the plugin asks: its [`Model`]
-//! (`Plugin::model`) is a view's query whose row is the table's, over lake tables or over the plugin's own entities
-//! and analytic views (never both). `ctx.lake().refresh::<T>()` runs it and replaces the whole table with its rows,
-//! `.partition(filter)` only the partitions the filter names, in one commit; the rows never pass through the plugin.
-//! A refresh holds at most 1,000,000 rows (`lake_model_rows_limit`: refresh by partition); a text it parses that does
-//! not read as its type fails it, naming the column (`lake_model_parse`); after the model's declaration changed, a
-//! refresh of partitions answers how many partitions still hold the earlier declaration's rows
-//! ([`Refreshed::stale_partitions`]): the table mixes them until it is 0. A model over entities or views reads
-//! them as the plugin's system context (its bypass of `read` must cover every entity under it, `capability_missing`
-//! otherwise), from the workspace's analytic copy (`unavailable` while it is loading or its data is older than the
-//! workspace's limit; [`Refreshed::as_of`] says when
-//! its data is from), and the read is audited.
+//! (`Plugin::model`) is a view's query whose row is the table's, over lake tables or over the plugin's own entities and
+//! analytic views (never both). `ctx.lake().refresh::<T>()` runs it and replaces the whole table with its rows,
+//! `.partition(filter)` only the partitions the filter names, in one commit; the rows never pass through the plugin. A
+//! refresh holds at most 1,000,000 rows; a model over lake tables only, without a spatial join or a geometry column,
+//! past a million rows in at most 200 partitions (`lake_model_rows_limit`, `lake_partitions_limit`: refresh by
+//! partition); a text it parses that does not read as its type fails it, naming the column (`lake_model_parse`); on a
+//! table with a key, rows giving a key twice (or a key of a row the refresh keeps) fail it, naming the keys
+//! (`lake_model_duplicate`); after the model's declaration changed, a refresh of partitions answers how many partitions
+//! still hold the earlier declaration's rows ([`Refreshed::stale_partitions`]): the table mixes them until it is 0. A
+//! model over entities or views reads them as the plugin's system context (its bypass of `read` must cover every entity
+//! under it, `capability_missing` otherwise), from the workspace's analytic copy (`unavailable` while it is loading or
+//! its data is older than the workspace's limit; [`Refreshed::as_of`] says when its data is from), and the read is
+//! audited.
 //!
 //! ```ignore
 //! fn stock() -> Model<Stock> {
@@ -188,6 +201,26 @@ impl Lake {
         }
     }
 
+    /// Says that the request is done writing the lake: the models and loads that refresh automatically and read what it
+    /// wrote need not wait for their quiet period (they run in the next refresh run). Answers a token of what it wrote,
+    /// which `ctx.analytics().wait_visible(&token)` waits on, in this request or another one (pass it on as text:
+    /// `token.to_string()`, `VisibilityToken::parse`). A request that never settles is done when it ends. Wait in the
+    /// request that reads, or in a follow-up job given the token: never in the job that writes (a retried run would
+    /// write again).
+    pub async fn settle(&self) -> Result<VisibilityToken> {
+        let r = pb::LakeSettle {
+            request_id: self.ctx.request().id(),
+        };
+        match self.ctx.syscall(syscall::Call::LakeSettle(r)).await? {
+            Some(syscall_result::Result::LakeSettled(out)) => {
+                Ok(VisibilityToken(out.token.to_vec()))
+            }
+            _ => Err(Error::internal(
+                "the platform answered a settle with something else",
+            )),
+        }
+    }
+
     /// A query of lake tables from the root `T` (the plugin's own, or another plugin's it declares it reads): the
     /// builder of `ctx.query()`.
     #[track_caller]
@@ -231,6 +264,29 @@ pub struct Written {
     pub skipped: bool,
 }
 
+/// What a write of a table with a declared key (`key(..)`) does with a key that is taken: given by two of its rows, by
+/// a row the table has (an append), or by a row a replace keeps (outside its filter). A merge writes over the table's
+/// rows with its keys, as always.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum OnDuplicate {
+    /// Nothing is written: the write is refused with 422 `lake_duplicate_key`, a permanent error naming the first 10
+    /// keys ([`Error::duplicate_keys`]) and how many ([`Error::duplicates`]).
+    #[default]
+    Reject,
+    /// Of the write's rows with one key, the last one is kept; a key the table has is still refused as with
+    /// `Reject` (an append adds new keys only: merge writes over rows). Only on a table with a declared key.
+    Last,
+}
+
+impl OnDuplicate {
+    fn wire(self) -> pb::OnDuplicate {
+        match self {
+            Self::Reject => pb::OnDuplicate::Reject,
+            Self::Last => pb::OnDuplicate::Last,
+        }
+    }
+}
+
 /// The writes of the lake table `T`.
 pub struct LakeWriter<T> {
     ctx: Ctx,
@@ -239,25 +295,27 @@ pub struct LakeWriter<T> {
 
 impl<T: LakeTable> LakeWriter<T> {
     /// Swaps the partitions `filter` names (partition columns only) for `rows`; a table without partition columns is
-    /// replaced whole with `Filter::all()`.
-    pub async fn replace(
-        &self,
-        filter: Filter<T>,
-        rows: impl IntoIterator<Item = T>,
-    ) -> Result<Written> {
-        send::<T>(
-            &self.ctx,
-            Mode::Replace,
-            filter.node().cloned(),
-            String::new(),
-            rows,
-        )
-        .await
+    /// replaced whole with `Filter::all()`. Sent when awaited; `.on_duplicate(..)` sets its key rule.
+    pub fn replace(&self, filter: Filter<T>, rows: impl IntoIterator<Item = T>) -> Write<T> {
+        Write {
+            ctx: self.ctx.clone(),
+            mode: Mode::Replace,
+            filter: filter.node().cloned(),
+            rows: rows.into_iter().collect(),
+            on_duplicate: OnDuplicate::Reject,
+        }
     }
 
-    /// Writes each row over the row with the same key, or adds it.
-    pub async fn merge(&self, rows: impl IntoIterator<Item = T>) -> Result<Written> {
-        send::<T>(&self.ctx, Mode::Merge, None, String::new(), rows).await
+    /// Writes each row over the row with the same key, or adds it. Sent when awaited; `.on_duplicate(..)` sets its
+    /// key rule (two rows of the write with one key).
+    pub fn merge(&self, rows: impl IntoIterator<Item = T>) -> Write<T> {
+        Write {
+            ctx: self.ctx.clone(),
+            mode: Mode::Merge,
+            filter: None,
+            rows: rows.into_iter().collect(),
+            on_duplicate: OnDuplicate::Reject,
+        }
     }
 
     /// Adds the rows, once per write key (`.key(..)`; in a job's run, by default, the run's id and the call's number).
@@ -275,7 +333,44 @@ impl<T: LakeTable> LakeWriter<T> {
             ctx: self.ctx.clone(),
             rows: rows.into_iter().collect(),
             key,
+            on_duplicate: OnDuplicate::Reject,
         }
+    }
+}
+
+/// A replace or a merge, sent when awaited.
+pub struct Write<T> {
+    ctx: Ctx,
+    mode: Mode,
+    filter: Option<pb::DbFilter>,
+    rows: Vec<T>,
+    on_duplicate: OnDuplicate,
+}
+
+impl<T: LakeTable> Write<T> {
+    /// What the write does with a taken key ([`OnDuplicate`]; by default [`OnDuplicate::Reject`]).
+    pub fn on_duplicate(mut self, rule: OnDuplicate) -> Self {
+        self.on_duplicate = rule;
+        self
+    }
+}
+
+impl<T: LakeTable + Send + 'static> IntoFuture for Write<T> {
+    type Output = Result<Written>;
+    type IntoFuture = Pin<Box<dyn Future<Output = Result<Written>> + Send>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(async move {
+            send::<T>(
+                &self.ctx,
+                self.mode,
+                self.filter,
+                String::new(),
+                self.on_duplicate,
+                self.rows,
+            )
+            .await
+        })
     }
 }
 
@@ -284,12 +379,19 @@ pub struct Append<T> {
     ctx: Ctx,
     rows: Vec<T>,
     key: String,
+    on_duplicate: OnDuplicate,
 }
 
 impl<T: LakeTable> Append<T> {
     /// The write key: a write whose key the table has adds nothing (at most 512 bytes).
     pub fn key(mut self, key: impl Into<String>) -> Self {
         self.key = key.into();
+        self
+    }
+
+    /// What the append does with a taken key ([`OnDuplicate`]; by default [`OnDuplicate::Reject`]).
+    pub fn on_duplicate(mut self, rule: OnDuplicate) -> Self {
+        self.on_duplicate = rule;
         self
     }
 }
@@ -311,7 +413,15 @@ impl<T: LakeTable + Send + 'static> IntoFuture for Append<T> {
                     ),
                 ));
             }
-            send::<T>(&self.ctx, Mode::Append, None, self.key, self.rows).await
+            send::<T>(
+                &self.ctx,
+                Mode::Append,
+                None,
+                self.key,
+                self.on_duplicate,
+                self.rows,
+            )
+            .await
         })
     }
 }
@@ -322,6 +432,14 @@ const ROW_BYTES: usize = crate::session::MAX_MESSAGE - (1 << 20);
 /// The rows as chunks of at most [`CHUNK_ROWS`] rows and [`CHUNK_BYTES`] bytes; a row larger than [`CHUNK_BYTES`]
 /// (a large geometry) goes alone in a chunk of its own.
 pub(crate) fn chunks<T: Message>(rows: impl IntoIterator<Item = T>) -> Result<Vec<Vec<Bytes>>> {
+    chunks_within(rows, WRITE_ROWS)
+}
+
+/// [`chunks`] of at most `limit` rows.
+pub(crate) fn chunks_within<T: Message>(
+    rows: impl IntoIterator<Item = T>,
+    limit: u64,
+) -> Result<Vec<Vec<Bytes>>> {
     let mut out: Vec<Vec<Bytes>> = vec![vec![]];
     let (mut size, mut n) = (0usize, 0u64);
     for r in rows {
@@ -334,11 +452,11 @@ pub(crate) fn chunks<T: Message>(rows: impl IntoIterator<Item = T>) -> Result<Ve
             ));
         }
         n += 1;
-        if n > WRITE_ROWS {
+        if n > limit {
             return Err(Error::new(
                 422,
                 "lake_rows_limit",
-                format!("a write holds at most {WRITE_ROWS} rows: write the rest in another write"),
+                format!("a write holds at most {limit} rows: write the rest in another write"),
             ));
         }
         let last = out.last_mut().expect("a chunk");
@@ -357,6 +475,7 @@ async fn send<T: LakeTable>(
     mode: Mode,
     filter: Option<pb::DbFilter>,
     key: String,
+    on_duplicate: OnDuplicate,
     rows: impl IntoIterator<Item = T>,
 ) -> Result<Written> {
     if T::OWNER.is_some() {
@@ -380,6 +499,8 @@ async fn send<T: LakeTable>(
             write,
             last: i + 1 == count,
             as_system: ctx.system(),
+            // read from the first chunk, as the filter and the key
+            on_duplicate: if first { on_duplicate.wire() as i32 } else { 0 },
         };
         match ctx.syscall(syscall::Call::LakeWrite(w)).await? {
             Some(syscall_result::Result::LakeWritten(out)) => {
@@ -401,15 +522,248 @@ async fn send<T: LakeTable>(
     Err(Error::internal("the platform did not end the lake write"))
 }
 
-/// What a refresh did: the rows it wrote, and when the data of the analytic copy a model over entities or views read
-/// is from (none for a model over lake tables).
+/// How the platform refreshes a model or a load (`Model::refresh`, `Load::refresh`).
+///
+/// [`RefreshPolicy::auto`] (the default of a model over lake tables and of a load): after the tables it reads change,
+/// the platform runs it in a refresh run, with every model and load downstream, in order: once its sources had no
+/// write for the quiet period (30 s), once the request that wrote them settles (`ctx.lake().settle()`), and at the
+/// latest after the longest lag (10 minutes). `ctx.lake().refresh::<T>()` and a snapshot's `.request()` ask for it in
+/// the next run. A model over entities or views has nothing in the lake to watch: it refreshes automatically only with
+/// a longest lag (`RefreshPolicy::auto().max_lag(..)`, at least 1 minute), and is manual without one.
+///
+/// [`RefreshPolicy::manual`]: only when the plugin asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RefreshPolicy {
+    policy: celobus_descriptor::refresh::Policy,
+}
+
+impl RefreshPolicy {
+    /// Refreshed by the platform after what it reads changes.
+    pub fn auto() -> Self {
+        RefreshPolicy {
+            policy: celobus_descriptor::refresh::Policy {
+                mode: celobus_descriptor::refresh::Mode::Auto,
+                quiet_ms: None,
+                max_lag_ms: None,
+            },
+        }
+    }
+
+    pub(crate) fn policy(self) -> celobus_descriptor::refresh::Policy {
+        self.policy
+    }
+
+    /// Refreshed only when the plugin asks (`ctx.lake().refresh::<T>()`, a snapshot's `.request()`).
+    pub fn manual() -> Self {
+        RefreshPolicy {
+            policy: celobus_descriptor::refresh::Policy {
+                mode: celobus_descriptor::refresh::Mode::Manual,
+                quiet_ms: None,
+                max_lag_ms: None,
+            },
+        }
+    }
+
+    /// How long its sources go without a write before it runs (1 s to 1 hour; 30 s when not said).
+    pub fn quiet(mut self, quiet: std::time::Duration) -> Self {
+        self.policy.quiet_ms = Some(quiet.as_millis().min(u32::MAX as u128) as u32);
+        self
+    }
+
+    /// The longest it waits after a change of its sources, writes still coming or not (10 s to 1 day; 10 minutes when
+    /// not said). A model over entities or views runs this often.
+    pub fn max_lag(mut self, max_lag: std::time::Duration) -> Self {
+        self.policy.max_lag_ms = Some(max_lag.as_millis().min(u32::MAX as u128) as u32);
+        self
+    }
+}
+
+/// What a request wrote to the lake, as `ctx.lake().settle()` answers it: `ctx.analytics().wait_visible(&token)`
+/// waits until every automatic model and load downstream of it is built from it. Valid 30 days, in this workspace and
+/// plugin only; as text (`to_string()`, [`VisibilityToken::parse`]) it is URL-safe.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VisibilityToken(Vec<u8>);
+
+impl VisibilityToken {
+    /// A token from its text.
+    pub fn parse(text: &str) -> Result<Self> {
+        use base64::Engine as _;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(text.trim())
+            .map(VisibilityToken)
+            .map_err(|_| Error::invalid("not a visibility token"))
+    }
+
+    /// The token's bytes.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for VisibilityToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use base64::Engine as _;
+        f.write_str(&base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&self.0))
+    }
+}
+
+/// What `wait_visible` found: the refresh run that built the last of it (empty: nothing reads what the token names).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Visible {
+    pub run: String,
+}
+
+/// A wait until what a token names is visible to the plugin's analytic reads (`ctx.analytics().wait_visible`).
+pub struct WaitVisible {
+    ctx: Ctx,
+    token: Vec<u8>,
+    deadline: Option<std::time::Duration>,
+}
+
+impl WaitVisible {
+    pub(crate) fn new(ctx: Ctx, token: &VisibilityToken) -> Self {
+        WaitVisible {
+            ctx,
+            token: token.0.clone(),
+            deadline: None,
+        }
+    }
+
+    /// Waits at most this long (never past the request's deadline, less a margin to answer in).
+    pub fn deadline(mut self, wait: std::time::Duration) -> Self {
+        self.deadline = Some(wait);
+        self
+    }
+}
+
+fn waiting_word(w: i32) -> &'static str {
+    use pb::analytics_visible::Waiting as W;
+    match W::try_from(w) {
+        Ok(W::Quiet) => "quiet",
+        Ok(W::OpenWrite) => "open_write",
+        Ok(W::Throttled) => "throttled",
+        Ok(W::CatchingUp) => "catching_up",
+        _ => "",
+    }
+}
+
+impl IntoFuture for WaitVisible {
+    type Output = Result<Visible>;
+    type IntoFuture = Pin<Box<dyn Future<Output = Result<Visible>> + Send>>;
+
+    /// `Ok` once every automatic model and load downstream of the token's writes is built from them and this request's
+    /// analytic reads answer from it; 422 `lake_refresh_failed` when one of them failed after them (its details:
+    /// `failed`, each node with its code, error and class); 503 `visibility_timeout` (transient: retry later) when the
+    /// deadline came first (its details: what it waits for, `waiting`, until when, `until`, and the run, `run`).
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(async move {
+            use pb::analytics_visible::State;
+            let now = std::time::Instant::now();
+            let request = self.ctx.deadline().checked_sub(WAIT_MARGIN).unwrap_or(now);
+            let end = match self.deadline {
+                Some(d) => request.min(now + d),
+                None => request,
+            };
+            let mut last = pb::AnalyticsVisible::default();
+            loop {
+                // the whole seconds left, at most 30
+                let left = end
+                    .saturating_duration_since(std::time::Instant::now())
+                    .as_millis()
+                    / 1000
+                    * 1000;
+                if left < 1000 {
+                    let mut e = Error::new(
+                        503,
+                        "visibility_timeout",
+                        "what the request wrote is not refreshed yet: retry later",
+                    )
+                    .with_class(crate::error::ErrorClass::Transient)
+                    .detail("waiting", waiting_word(last.waiting))
+                    .detail("run", last.run.clone());
+                    if last.until_unix_ms > 0 {
+                        e = e.detail("until", last.until_unix_ms);
+                    }
+                    return Err(e);
+                }
+                let r = pb::AnalyticsWaitVisible {
+                    request_id: self.ctx.request().id(),
+                    token: self.token.clone().into(),
+                    wait_ms: left.min(30_000) as u32,
+                };
+                last = match self
+                    .ctx
+                    .syscall(syscall::Call::AnalyticsWaitVisible(r))
+                    .await?
+                {
+                    Some(syscall_result::Result::AnalyticsVisible(v)) => v,
+                    _ => {
+                        return Err(Error::internal(
+                            "the platform answered a wait for visibility with something else",
+                        ));
+                    }
+                };
+                match State::try_from(last.state) {
+                    Ok(State::Visible) => return Ok(Visible { run: last.run }),
+                    Ok(State::Failed) => {
+                        let names: Vec<String> = last
+                            .failed
+                            .iter()
+                            .map(|n| {
+                                if n.code.is_empty() {
+                                    n.node.clone()
+                                } else {
+                                    format!("{} ({})", n.node, n.code)
+                                }
+                            })
+                            .collect();
+                        let failed: Vec<serde_json::Value> = last
+                            .failed
+                            .iter()
+                            .map(|n| {
+                                let class = match crate::error::ErrorClass::from_wire(n.error_class) {
+                                    crate::error::ErrorClass::Permanent => "permanent",
+                                    crate::error::ErrorClass::Throttled => "throttled",
+                                    crate::error::ErrorClass::Transient => "transient",
+                                    crate::error::ErrorClass::Unspecified => "",
+                                };
+                                serde_json::json!({ "node": n.node, "code": n.code, "error": n.error, "class": class })
+                            })
+                            .collect();
+                        return Err(Error::new(
+                            422,
+                            "lake_refresh_failed",
+                            format!(
+                                "a refresh of what the request wrote failed: {}",
+                                names.join(", ")
+                            ),
+                        )
+                        .with_class(crate::error::ErrorClass::Permanent)
+                        .detail("failed", failed)
+                        .detail("run", last.run.clone()));
+                    }
+                    _ => {}
+                }
+            }
+        })
+    }
+}
+
+/// What a refresh did: the rows it wrote, and when the data of the analytic copy a model over entities or views read
+/// is from (none for a model over lake tables). A sum of refreshes starts from `Refreshed::default()`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Refreshed {
     pub rows: u64,
     pub as_of: Option<Timestamp>,
     /// After a refresh of partitions: how many partitions the table still holds that an earlier declaration of the
     /// model computed (0: every row is this declaration's).
     pub stale_partitions: u64,
+    /// The refresh run that runs it (`celobus lake runs show <run>`).
+    pub run: String,
+    /// The model refreshes automatically ([`RefreshPolicy::auto`]): it is asked for in the next refresh run, which
+    /// runs it and everything downstream in order, and has not run yet (`rows` is 0). A whole refresh of a manual
+    /// model, or a refresh of partitions, runs at once.
+    pub queued: bool,
 }
 
 /// A refresh of the model of `T`, run when awaited.
@@ -455,6 +809,8 @@ impl<T: LakeTable + Send + 'static> IntoFuture for Refresh<T> {
                         .then(|| chrono::DateTime::from_timestamp_millis(out.as_of))
                         .flatten(),
                     stale_partitions: out.stale_partitions,
+                    run: out.run,
+                    queued: out.queued,
                 }),
                 _ => Err(Error::internal(
                     "the platform answered a lake refresh with something else",
@@ -491,6 +847,7 @@ impl<T: LakeTable + Send + 'static> IntoFuture for Refresh<T> {
 pub struct Model<T> {
     view: View<T>,
     unmasked: bool,
+    refresh: Option<RefreshPolicy>,
 }
 
 impl<T: LakeTable> Model<T> {
@@ -499,6 +856,7 @@ impl<T: LakeTable> Model<T> {
         Model {
             view: View::<T>::from::<S>(),
             unmasked: false,
+            refresh: None,
         }
     }
 
@@ -533,6 +891,7 @@ impl<T: LakeTable> Model<T> {
         Model {
             view: View::<T>::from::<E>().history_root(source.each_day),
             unmasked: false,
+            refresh: None,
         }
     }
 
@@ -619,6 +978,13 @@ impl<T: LakeTable> Model<T> {
         self
     }
 
+    /// How the platform refreshes it ([`RefreshPolicy`]): automatic over lake tables when not said, manual over entities
+    /// or views (which refresh automatically only with a longest lag).
+    pub fn refresh(mut self, policy: RefreshPolicy) -> Self {
+        self.refresh = Some(policy);
+        self
+    }
+
     /// The model as the descriptor declares it, or the first mistake made building it.
     pub(crate) fn decl(
         &self,
@@ -632,6 +998,7 @@ impl<T: LakeTable> Model<T> {
             having: v.having,
             columns: v.columns,
             unmasked: self.unmasked,
+            refresh: self.refresh.map(|p| p.policy),
         })
     }
 }
@@ -699,6 +1066,7 @@ impl<T: LakeTable> Model<T> {
 /// ```
 pub struct Load<E> {
     view: View<E>,
+    refresh: Option<RefreshPolicy>,
 }
 
 impl<E: crate::message::Entity + Queryable + Message> Load<E> {
@@ -706,6 +1074,7 @@ impl<E: crate::message::Entity + Queryable + Message> Load<E> {
     pub fn from<S: Queryable>() -> Self {
         Load {
             view: View::<E>::from::<S>(),
+            refresh: None,
         }
     }
 
@@ -720,6 +1089,7 @@ impl<E: crate::message::Entity + Queryable + Message> Load<E> {
         };
         Load {
             view: View::<E>::from::<H>().history_root(source.each_day),
+            refresh: None,
         }
     }
 
@@ -727,6 +1097,7 @@ impl<E: crate::message::Entity + Queryable + Message> Load<E> {
     pub fn join<S: Queryable>(self, r: impl JoinRef<S>) -> Self {
         Load {
             view: self.view.join::<S>(r),
+            ..self
         }
     }
 
@@ -734,6 +1105,7 @@ impl<E: crate::message::Entity + Queryable + Message> Load<E> {
     pub fn left_join<S: Queryable>(self, r: impl JoinRef<S>) -> Self {
         Load {
             view: self.view.left_join::<S>(r),
+            ..self
         }
     }
 
@@ -742,12 +1114,14 @@ impl<E: crate::message::Entity + Queryable + Message> Load<E> {
     pub fn join_on<S: Queryable>(self, on: impl JoinOn) -> Self {
         Load {
             view: self.view.join_on::<S>(on),
+            ..self
         }
     }
 
     pub fn left_join_on<S: Queryable>(self, on: impl JoinOn) -> Self {
         Load {
             view: self.view.left_join_on::<S>(on),
+            ..self
         }
     }
 
@@ -755,6 +1129,7 @@ impl<E: crate::message::Entity + Queryable + Message> Load<E> {
     pub fn join_as<S: Queryable, N: Nullity>(self, a: &Alias<S, N>, r: impl JoinRef<S>) -> Self {
         Load {
             view: self.view.join_as::<S, N>(a, r),
+            ..self
         }
     }
 
@@ -762,6 +1137,7 @@ impl<E: crate::message::Entity + Queryable + Message> Load<E> {
     pub fn filter(self, cond: impl Into<Cond>) -> Self {
         Load {
             view: self.view.filter(cond),
+            ..self
         }
     }
 
@@ -769,6 +1145,7 @@ impl<E: crate::message::Entity + Queryable + Message> Load<E> {
     pub fn group_by(self, columns: impl Columns) -> Self {
         Load {
             view: self.view.group_by(columns),
+            ..self
         }
     }
 
@@ -776,6 +1153,7 @@ impl<E: crate::message::Entity + Queryable + Message> Load<E> {
     pub fn having(self, cond: impl Into<Cond>) -> Self {
         Load {
             view: self.view.having(cond),
+            ..self
         }
     }
 
@@ -787,7 +1165,15 @@ impl<E: crate::message::Entity + Queryable + Message> Load<E> {
     {
         Load {
             view: self.view.col(field, value),
+            ..self
         }
+    }
+
+    /// How the platform runs it ([`RefreshPolicy`]): automatic when not said, in the refresh run after the tables it
+    /// reads change, with the other automatic loads of the run in one update of the analytic copy.
+    pub fn refresh(mut self, policy: RefreshPolicy) -> Self {
+        self.refresh = Some(policy);
+        self
     }
 
     /// The load as the descriptor declares it, or the first mistake made building it.
@@ -800,6 +1186,7 @@ impl<E: crate::message::Entity + Queryable + Message> Load<E> {
             group_by: v.group_by,
             having: v.having,
             columns: v.columns,
+            refresh: self.refresh.map(|p| p.policy),
         })
     }
 }
@@ -839,7 +1226,9 @@ impl Snapshot {
 
     /// Asks for the snapshot: answers at once with its [`Ticket`] (a request while the plugin has one waiting is
     /// merged into that one). The snapshot is made in the background; then the whole workspace reads from
-    /// it. Between two snapshots that load an entity its rows do not change, whatever happens in the lake.
+    /// it. Between two snapshots that load an entity its rows do not change, whatever happens in the lake. The loads
+    /// that refresh automatically ([`RefreshPolicy::auto`]) are asked for in the next refresh run instead, after the
+    /// models they read: the ticket names the run ([`TicketStatus::run`]) and has its id once the run asks.
     pub async fn request(self) -> Result<Ticket> {
         if let Some(e) = self.error {
             return Err(Error::new(400, "invalid", e));
@@ -871,11 +1260,11 @@ impl Snapshot {
 /// Where a ticket stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TicketState {
-    /// waiting for the next snapshot
+    /// waiting for the next update
     Pending,
-    /// the snapshot that runs its loads is being made or adopted
+    /// the update that runs its loads is being made or applied
     Building,
-    /// the snapshot that loaded every entity it names is the workspace's, and this plugin's analytic reads answer
+    /// the update that loaded every entity it names is the workspace's, and this plugin's analytic reads answer
     /// from it: a read right after `wait()` sees the loaded rows
     Done,
     /// a load failed (the others of the snapshot stand), or the snapshot could not be made
@@ -896,8 +1285,11 @@ pub struct Loaded {
 /// A ticket as the platform last answered it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TicketStatus {
+    /// empty while the refresh run that runs automatic loads has not asked for their update yet (`run`)
     pub id: String,
     pub state: TicketState,
+    /// the refresh run its automatic loads run in (empty: the loads are manual)
+    pub run: String,
     /// the snapshot that ran its loads (0 before)
     pub generation: u64,
     /// the entities it loads
@@ -908,7 +1300,7 @@ pub struct TicketStatus {
     pub error: String,
     pub requested_at: Option<Timestamp>,
     pub finished_at: Option<Timestamp>,
-    /// a pending ticket: the earliest its snapshot may begin (snapshots with loads are spaced: the next slot, or now)
+    /// a pending ticket: the earliest its update may begin (updates with loads are spaced: the next slot, or now)
     pub not_before: Option<Timestamp>,
 }
 
@@ -923,6 +1315,7 @@ impl TicketStatus {
         use pb::analytics_ticket::State as S;
         TicketStatus {
             id: t.ticket,
+            run: t.run,
             state: match S::try_from(t.state) {
                 Ok(S::Building) => TicketState::Building,
                 Ok(S::Done) => TicketState::Done,
@@ -1022,6 +1415,7 @@ impl Ticket {
             ctx: ctx.clone(),
             status: TicketStatus {
                 id: id.into(),
+                run: String::new(),
                 state: TicketState::Pending,
                 generation: 0,
                 entities: vec![],
@@ -1036,10 +1430,16 @@ impl Ticket {
     }
 
     async fn ask(&mut self, wait_ms: u32) -> Result<&TicketStatus> {
+        // a ticket of automatic loads is followed by its run until the run asks for their update
         let r = pb::AnalyticsLoadStatus {
             request_id: self.ctx.request().id(),
             ticket: self.status.id.clone(),
             wait_ms,
+            run: if self.status.id.is_empty() {
+                self.status.run.clone()
+            } else {
+                String::new()
+            },
         };
         match self
             .ctx
@@ -1062,8 +1462,9 @@ impl Ticket {
     }
 
     /// Waits until the ticket ends: `Ok` with its state when every load ran, the failure's error otherwise
-    /// (`analytic_load_rows_limit`, `analytic_load_duplicate`, ...: the other loads of the snapshot stand). A request
-    /// made within ten minutes of the last snapshot with loads waits for the next one: in an endpoint, answer the
+    /// (`analytic_load_rows_limit`, `analytic_load_duplicate`, ...: the other loads of the update stand). A request
+    /// made within 30 seconds of the last update with loads (ten minutes when the loads make the copy whole again)
+    /// waits for the next one, and one of automatic loads waits for its refresh run first: in an endpoint, answer the
     /// ticket and let the caller ask later. In an endpoint the wait ends before the request's deadline: 503
     /// `analytic_load_pending` ([`TicketStatus::pending`]) when the ticket has not ended by then; in a job's run it
     /// waits within the run's timeout.

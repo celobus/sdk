@@ -97,7 +97,7 @@ pub use db::{
 };
 pub use descriptor::{DescribeError, DescribeErrors, Descriptor};
 pub use endpoint::{Auth, Endpoint, Idempotency, Method, Raw};
-pub use error::{Error, ErrorCode, Result};
+pub use error::{Error, ErrorClass, ErrorCode, Result};
 pub use files::{FileInfo, FileReader, FileWriter, Files};
 pub use http::{BodyFormat, Form, HttpRequest, HttpResponse};
 pub use identity::{
@@ -106,8 +106,8 @@ pub use identity::{
 };
 pub use jobs::{Enqueued, Job, JobInfo, Jobs, Retry, RunState};
 pub use lake::{
-    Lake, Layer, Load, Loaded, Model, Refresh, Refreshed, Snapshot, Ticket, TicketState,
-    TicketStatus, Written,
+    Lake, Layer, Load, Loaded, Model, OnDuplicate, Refresh, RefreshPolicy, Refreshed, Snapshot,
+    Ticket, TicketState, TicketStatus, VisibilityToken, Visible, WaitVisible, Written,
 };
 pub use message::{Call, Entity, Enum, FieldValue, Message};
 pub use notify::Notifications;
@@ -132,7 +132,7 @@ pub mod prelude {
     pub use crate::ctx::{Caller, CallerActor, CallerKind, Ctx};
     pub use crate::db::{Filter, Page, Patch, Row, Tx, TxOptions};
     pub use crate::endpoint::{Auth, Endpoint, Idempotency, Method, Raw};
-    pub use crate::error::{Error, ErrorCode, Result};
+    pub use crate::error::{Error, ErrorClass, ErrorCode, Result};
     pub use crate::files::{FileInfo, FileReader, FileWriter};
     pub use crate::http::{BodyFormat, Form, HttpRequest, HttpResponse};
     pub use crate::identity::{
@@ -144,7 +144,9 @@ pub mod prelude {
         Who,
     };
     pub use crate::jobs::{Job, Retry};
-    pub use crate::lake::{LakeTable, Layer, Load, Model};
+    pub use crate::lake::{
+        LakeTable, Layer, Load, Model, OnDuplicate, RefreshPolicy, VisibilityToken,
+    };
     pub use crate::message::{Call, Entity, Enum, Message};
     pub use crate::platform;
     pub use crate::plugin::Plugin;

@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Celobus.Sdk.Analyzers;
 using Celobus.Sdk.Linq;
 using Celobus.V1;
+using Google.Protobuf;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -62,10 +63,144 @@ public class OlapTests
                  { "name": "shop", "value": { "column": { "source": "metrics", "field": "shop_id" } } },
                  { "name": "metric", "value": { "column": { "source": "metrics", "field": "metric" } } },
                  { "name": "value", "value": { "column": { "source": "metrics", "field": "value", "parse": "decimal" } } }
-               ] }]
+               ],
+               "refresh": { "mode": "auto" } }]
             """);
         Assert.True(JsonNode.DeepEquals(expected, d["loads"]), d["loads"]!.ToJsonString());
         Assert.False(JsonNode.Parse(Plugin.Create("plain").Version("1.0.0").DescriptorJson())!.AsObject().ContainsKey("loads"));
+    }
+
+    [Fact]
+    public void ALoadSaysHowItRefreshes()
+    {
+        var d = JsonNode.Parse(Retail().DescriptorJson())!;
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{ "mode": "auto" }"""), d["loads"]![0]!["refresh"]), "automatic when not said");
+        var quiet = Plugin.Create("retail").Version("1.0.0").Role(Analyst).Layer(Mart)
+            .LakeTable<MetricRow>().LakeReadAsSystem<MetricRow>()
+            .Entity<Shop>().Access<Shop>(a => a.Read(Analyst))
+            .Entity<ShopMetric>()
+            .Load<ShopMetric>(MetricLoad, RefreshPolicy.Auto().Quiet(TimeSpan.FromSeconds(120)).MaxLag(TimeSpan.FromSeconds(1800)));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{ "mode": "auto", "quiet_ms": 120000, "max_lag_ms": 1800000 }"""),
+            JsonNode.Parse(quiet.DescriptorJson())!["loads"]![0]!["refresh"]));
+        var manual = Plugin.Create("retail").Version("1.0.0").Role(Analyst).Layer(Mart)
+            .LakeTable<MetricRow>().LakeReadAsSystem<MetricRow>().Entity<Shop>().Entity<ShopMetric>()
+            .Load<ShopMetric>(MetricLoad, refresh: RefreshPolicy.Manual());
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{ "mode": "manual" }"""),
+            JsonNode.Parse(manual.DescriptorJson())!["loads"]![0]!["refresh"]));
+    }
+
+    private static SyscallResult Visibility(Syscall call, ref int asked)
+    {
+        if (call.LakeSettle is not null)
+            return new SyscallResult { LakeSettled = new LakeSettled { Token = ByteString.CopyFromUtf8("tok-1") } };
+        var token = call.AnalyticsWaitVisible.Token.ToStringUtf8();
+        var state = token switch
+        {
+            "tok-1" when asked++ == 0 => AnalyticsVisible.Types.State.Pending,
+            "tok-1" => AnalyticsVisible.Types.State.Visible,
+            "tok-fail" => AnalyticsVisible.Types.State.Failed,
+            _ => AnalyticsVisible.Types.State.Pending,
+        };
+        var v = new AnalyticsVisible
+        {
+            State = state, Run = "run-8", Waiting = AnalyticsVisible.Types.Waiting.Quiet, UntilUnixMs = 1_795_000_000_000,
+        };
+        if (state == AnalyticsVisible.Types.State.Failed)
+            v.Failed.Add(new NodeOutcome
+            {
+                Node = "retail.stock", ErrorClass = Celobus.V1.ErrorClass.Permanent, Code = "lake_model_parse", Error = "f.price does not parse",
+            });
+        return new SyscallResult { AnalyticsVisible = v };
+    }
+
+    [Fact]
+    public async Task SettleAnswersATokenAndWaitVisibleAsksUntilVisibleOrFailed()
+    {
+        var asked = 0;
+        var ctx = LakeModelTests.CtxWith(call => Visibility(call, ref asked), out var platform);
+        var token = await ctx.Lake().SettleAsync();
+        Assert.Equal(77UL, platform.Calls[0].LakeSettle.RequestId);
+        Assert.Equal("dG9rLTE", token.ToString());
+        Assert.Equal(token, VisibilityToken.Parse("dG9rLTE"));
+        Assert.Equal("tok-1"u8.ToArray(), token.Bytes.ToArray());
+        var v = await ctx.Analytics().WaitVisibleAsync(token);
+        Assert.Equal("run-8", v.Run);
+        Assert.Equal(2, asked);
+        var waits = platform.Calls.Where(c => c.AnalyticsWaitVisible is not null).Select(c => c.AnalyticsWaitVisible).ToList();
+        Assert.All(waits, w => Assert.Equal(77UL, w.RequestId));
+        // the whole seconds left before the request's deadline less its margin, at most 30
+        Assert.All(waits, w => Assert.Equal(30_000u, w.WaitMs));
+        // failed: the nodes, permanent
+        var e = await Assert.ThrowsAsync<PluginError>(() => ctx.Analytics().WaitVisibleAsync(VisibilityToken.Parse("dG9rLWZhaWw")));
+        Assert.Equal((422, "lake_refresh_failed"), (e.Status, e.Code));
+        Assert.True(e.IsPermanent);
+        Assert.Equal("a refresh of what the request wrote failed: retail.stock (lake_model_parse)", e.Message);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""
+            { "failed": [{ "node": "retail.stock", "code": "lake_model_parse", "error": "f.price does not parse", "class": "permanent" }],
+              "run": "run-8" }
+            """), e.Details), e.Details!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task AWaitForVisibilityEndsAtItsDeadlineTransient()
+    {
+        var asked = 0;
+        var ctx = LakeModelTests.CtxWith(call =>
+        {
+            if (call.AnalyticsWaitVisible is { } w) Thread.Sleep((int)w.WaitMs);
+            return Visibility(call, ref asked);
+        }, out var platform);
+        var e = await Assert.ThrowsAsync<PluginError>(() =>
+            ctx.Analytics().WaitVisibleAsync(VisibilityToken.Parse("c2xvdw"), TimeSpan.FromMilliseconds(2500)));
+        Assert.Equal((503, "visibility_timeout"), (e.Status, e.Code));
+        Assert.Equal(ErrorClass.Transient, e.ErrorClass);
+        Assert.False(e.IsPermanent);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{ "waiting": "quiet", "run": "run-8", "until": 1795000000000 }"""), e.Details),
+            e.Details!.ToJsonString());
+        Assert.Equal([2_000u], platform.Calls.Select(c => c.AnalyticsWaitVisible.WaitMs));
+        // under a second left: nothing asked, the details empty
+        var none = await Assert.ThrowsAsync<PluginError>(() =>
+            ctx.Analytics().WaitVisibleAsync(VisibilityToken.Parse("c2xvdw"), TimeSpan.FromMilliseconds(500)));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{ "waiting": "", "run": "" }"""), none.Details), none.Details!.ToJsonString());
+        Assert.Single(platform.Calls);
+    }
+
+    [Theory]
+    [InlineData("not a token!")]
+    [InlineData("dG9rLTE=")]
+    [InlineData("dG9r+TE")]
+    [InlineData("dG9r LTE")]
+    [InlineData("dG9rLTF")]
+    public void TextThatIsNoTokenIsInvalid(string text)
+    {
+        var e = Assert.Throws<PluginError>(() => VisibilityToken.Parse(text));
+        Assert.Equal((400, "invalid"), (e.Status, e.Code));
+    }
+
+    [Fact]
+    public async Task ATicketOfAutomaticLoadsIsFollowedByItsRun()
+    {
+        var ctx = LakeModelTests.CtxWith(call => call.AnalyticsLoad is not null
+            ? new SyscallResult { AnalyticsTicket = new AnalyticsTicket { Run = "run-9", Entities = { "shop_metric" } } }
+            : new SyscallResult
+            {
+                AnalyticsTicket = new AnalyticsTicket
+                {
+                    Ticket = call.AnalyticsLoadStatus.Run == "run-9" ? "t-2" : "",
+                    State = AnalyticsTicket.Types.State.Done,
+                    Run = call.AnalyticsLoadStatus.Run,
+                    Generation = 8,
+                },
+            }, out var platform);
+        var ticket = await ctx.Analytics().Snapshot().Load<ShopMetric>().RequestAsync();
+        Assert.Equal(("", "run-9"), (ticket.Id, ticket.Last.Run));
+        var done = await ticket.WaitAsync();
+        Assert.Equal(("t-2", 8L), (done.Id, done.Generation));
+        var asked = platform.Calls[1].AnalyticsLoadStatus;
+        Assert.Equal(("", "run-9"), (asked.Ticket, asked.Run));
+        // a ticket with its id is asked by its id alone
+        await ticket.StatusAsync();
+        Assert.Equal(("t-2", ""), (platform.Calls[2].AnalyticsLoadStatus.Ticket, platform.Calls[2].AnalyticsLoadStatus.Run));
     }
 
     [Fact]

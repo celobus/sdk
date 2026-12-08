@@ -65,6 +65,8 @@ test("a plugin declares an entity stored in OLAP and its load", () => {
         { name: "metric", value: col("metrics", "metric") },
         { name: "value", value: { column: { source: "metrics", field: "value", parse: "decimal" } } },
       ],
+      // automatic when not said
+      refresh: { mode: "auto" },
     },
   ]);
   assert.equal("loads" in plugin({ id: "plain", version: "1.0.0" }).describe(), false);
@@ -225,4 +227,137 @@ test("a wait in a request ends before its deadline with the ticket pending", asy
   assert.ok(Date.now() - began < 3_000, "ended before the deadline");
   // every ask waited no longer than what was left
   for (const c of seen.slice(1)) assert.ok(c.analyticsLoadStatus.waitMs <= 2_000, JSON.stringify(c));
+});
+
+// --- automatic refreshes: a load's policy, a ticket by its run, settle and the wait for visibility -----------------
+
+test("a load says how it refreshes: automatic when not said, else as said", async () => {
+  const { RefreshPolicy } = await import("../dist/index.js");
+  assert.deepEqual(retail.describe().loads[0].refresh, { mode: "auto" });
+  const tuned = entity({
+    storage: "olap",
+    olapKey: ["day"],
+    columns: { day: t.date() },
+    load: (l) => l.from(metrics).refresh(RefreshPolicy.auto().quiet("2m").maxLag(1_800_000)).columns({ day: metrics.f.day }),
+  });
+  const p = plugin({ id: "retail", version: "1.0.0", roles: { analyst }, layers: { mart }, lakeTables: { metrics }, entities: { store, tuned } });
+  assert.deepEqual(p.describe().loads[0].refresh, { mode: "auto", quiet_ms: 120_000, max_lag_ms: 1_800_000 });
+  const manual = entity({
+    storage: "olap",
+    olapKey: ["day"],
+    columns: { day: t.date() },
+    load: (l) => l.from(metrics).refresh(RefreshPolicy.manual()).columns({ day: metrics.f.day }),
+  });
+  const q = plugin({ id: "retail", version: "1.0.0", roles: { analyst }, layers: { mart }, lakeTables: { metrics }, entities: { store, manual } });
+  assert.deepEqual(q.describe().loads[0].refresh, { mode: "manual" });
+});
+
+test("a ticket of automatic loads is followed by its run", async () => {
+  retail.describe();
+  const { ctx, seen } = ctxWith((call) => {
+    if (call.analyticsLoad) return { analyticsTicket: { ticket: "", state: "PENDING", run: "run-9", entities: ["store_metric"] } };
+    const s = call.analyticsLoadStatus;
+    return { analyticsTicket: { ticket: s.run === "run-9" ? "t-2" : "", state: "DONE", run: s.run ?? "", generation: "8" } };
+  });
+  const ticket = await ctx.analytics().snapshot().load(storeMetric).request();
+  assert.deepEqual([ticket.id, ticket.last.run], ["", "run-9"]);
+  const done = await ticket.wait();
+  assert.deepEqual([done.id, done.generation, done.run], ["t-2", 8, "run-9"]);
+  assert.deepEqual(seen[1].analyticsLoadStatus, { requestId: "77", ticket: "", waitMs: 30_000, run: "run-9" });
+  // a ticket with its id is asked by its id only
+  await LoadTicket.of(ctx, "t-2").status();
+  assert.deepEqual(seen.at(-1).analyticsLoadStatus, { requestId: "77", ticket: "t-2", waitMs: 0 });
+});
+
+/** A fake of the wait for visibility by the token's text: tok-1 pending once then visible, tok-fail failed, else pending. */
+function visibleFake() {
+  let asked = 0;
+  return async (call) => {
+    if (call.lakeSettle) return { lakeSettled: { token: Buffer.from("tok-1") } };
+    const w = call.analyticsWaitVisible;
+    const token = Buffer.from(w.token).toString();
+    const base = { run: "run-8", waiting: "WAITING_QUIET", untilUnixMs: "1795000000000" };
+    if (token === "tok-1") return { analyticsVisible: { ...base, state: (asked += 1) === 1 ? "STATE_PENDING" : "STATE_VISIBLE" } };
+    if (token === "tok-fail") {
+      return {
+        analyticsVisible: {
+          ...base,
+          state: "STATE_FAILED",
+          failed: [{ node: "retail.stock", errorClass: "ERROR_CLASS_PERMANENT", code: "lake_model_parse", error: "f.price does not parse" }],
+        },
+      };
+    }
+    await new Promise((r) => setTimeout(r, Math.min(w.waitMs, 2_000)));
+    return { analyticsVisible: { ...base, state: "STATE_PENDING", waiting: "WAITING_OPEN_WRITE" } };
+  };
+}
+
+test("settle answers a token; the wait for visibility asks until visible", async () => {
+  const { VisibilityToken } = await import("../dist/index.js");
+  const { ctx, seen } = ctxWith(visibleFake(), 30_000);
+  const token = await ctx.lake().settle();
+  assert.deepEqual(seen[0], { lakeSettle: { requestId: "77" } });
+  assert.equal(token.toString(), "dG9rLTE");
+  assert.deepEqual(Buffer.from(token.bytes).toString(), "tok-1");
+  assert.deepEqual(VisibilityToken.parse(" dG9rLTE ").bytes, token.bytes);
+  assert.deepEqual(await ctx.analytics().waitVisible(token), { run: "run-8" });
+  const waits = seen.filter((c) => c.analyticsWaitVisible).map((c) => c.analyticsWaitVisible);
+  assert.equal(waits.length, 2, "asked again while pending");
+  // the whole seconds left before the request's deadline, less its margin
+  for (const w of waits) {
+    assert.equal(w.requestId, "77");
+    assert.equal(Buffer.from(w.token).toString(), "tok-1");
+    assert.equal(w.waitMs, 27_000);
+  }
+  // text that is no token: 400 invalid, nothing asked
+  for (const bad of ["not a token!", "dG9rLTE=", "dG9rLTF"]) {
+    assert.throws(() => VisibilityToken.parse(bad), (e) => e.status === 400 && e.code === "invalid", bad);
+  }
+});
+
+test("a failed refresh after the writes is 422 lake_refresh_failed, permanent", async () => {
+  const { VisibilityToken } = await import("../dist/index.js");
+  const { ctx } = ctxWith(visibleFake(), 30_000);
+  await assert.rejects(ctx.analytics().waitVisible(VisibilityToken.parse("dG9rLWZhaWw")), (e) => {
+    assert.deepEqual([e.status, e.code, e.errorClass, e.permanent], [422, "lake_refresh_failed", "permanent", true]);
+    assert.equal(e.message, "a refresh of what the request wrote failed: retail.stock (lake_model_parse)");
+    assert.deepEqual(e.details, {
+      failed: [{ node: "retail.stock", code: "lake_model_parse", error: "f.price does not parse", class: "permanent" }],
+      run: "run-8",
+    });
+    return true;
+  });
+});
+
+test("still pending at the deadline: 503 visibility_timeout, transient", async () => {
+  const { VisibilityToken } = await import("../dist/index.js");
+  const slow = VisibilityToken.parse("c2xvdw");
+  // the caller's deadline
+  const { ctx, seen } = ctxWith(visibleFake(), 30_000);
+  const began = Date.now();
+  await assert.rejects(ctx.analytics().waitVisible(slow, { deadline: "1500ms" }), (e) => {
+    assert.deepEqual([e.status, e.code, e.errorClass, e.permanent], [503, "visibility_timeout", "transient", false]);
+    assert.deepEqual(e.details, { waiting: "open_write", run: "run-8", until: 1795000000000 });
+    return true;
+  });
+  assert.ok(Date.now() - began < 1_500);
+  assert.deepEqual(seen.map((c) => c.analyticsWaitVisible.waitMs), [1_000]);
+  // the request's deadline, less its margin: nothing left to wait, nothing asked
+  const short = ctxWith(visibleFake(), 2_500);
+  await assert.rejects(short.ctx.analytics().waitVisible(slow), (e) => {
+    assert.deepEqual(e.details, { waiting: "", run: "" });
+    return e.code === "visibility_timeout";
+  });
+  assert.equal(short.seen.length, 0);
+  // the analytic copy this request reads has not caught up yet: its word
+  const behind = ctxWith(async (call) => {
+    await new Promise((r) => setTimeout(r, Math.min(call.analyticsWaitVisible.waitMs, 2_000)));
+    return { analyticsVisible: { state: "STATE_PENDING", run: "run-8", waiting: "WAITING_CATCHING_UP" } };
+  }, 30_000);
+  await assert.rejects(behind.ctx.analytics().waitVisible(slow, { deadline: 1_500 }), (e) => {
+    assert.deepEqual(e.details, { waiting: "catching_up", run: "run-8" });
+    return true;
+  });
+  // a misspelt option is refused
+  await assert.rejects(ctx.analytics().waitVisible(slow, /** @type {any} */ ({ deadlin: 5 })));
 });

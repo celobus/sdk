@@ -2,7 +2,7 @@
 # SDK conformance: the plugins `hello`, `shop` (a UI; agents with callers, modes, scopes and call scopes, and one with
 # no scopes; a scheduled job that starts its agent for a member; a public endpoint and a public raw endpoint with GET and POST), `notify` (notifications;
 # api connections: each OAuth grant with scopes and an audience, a base URL, one without OAuth, their roles),
-# `jobsdemo` (background jobs with and without roles, analytic views and the Data Lakehouse, a dependency's api connection
+# `jobsdemo` (background jobs with and without roles, a singleton and a coalesced enqueue, analytic views and the Data Lakehouse, a dependency's api connection
 # in uses_connections; geodata: a layer `geo` with the lake tables `district` and `poi` of geometry columns, the models
 # `poi_per_district` (a spatial join) and `district_shape` (area and simplify), the entities `place` and `zone` with
 # geometry fields and the analytic-only view `place_zone` over a spatial join; in sdk/conformance/jobs),

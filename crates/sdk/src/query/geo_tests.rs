@@ -15,7 +15,7 @@ const MEMBER: Role = Role::new("member").title("Member");
 const GEO: Layer = Layer::new("geo").title("Geodata");
 
 #[derive(LakeTable, Clone, Debug, PartialEq)]
-#[lake(layer = GEO, name = "district", partition(level), key(osm_id))]
+#[lake(layer = GEO, name = "district", partition(level), key(level, osm_id))]
 pub struct District {
     pub osm_id: i64,
     pub name: String,
@@ -309,6 +309,7 @@ async fn geometries_come_back_as_values_and_go_as_geojson() {
             rows: w.rows.len() as u64,
             committed: w.last,
             skipped: false,
+            ..Default::default()
         })),
         _ => Err(("invalid: no".into(), None)),
     });

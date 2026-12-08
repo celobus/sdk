@@ -22,7 +22,7 @@ import { EndpointDef, JobDef, RawDef, RoleDef, describedEndpoints, durationMs, t
 import { NotificationKind } from "./notify.js";
 import { jsonName, humanize, pascal, snake } from "./names.js";
 import { EntityDef, EnumDef, Field, MessageDef, PlatformEntity, ViewDef, entityNames as describedNames, foreignPlugin, navigations, viewNames, type AnyField, type IoType, type Shape } from "./schema.js";
-import { describeLoad, describeModel, describeView, type DescribedLoad, type DescribedModel, type DescribedView } from "./query.js";
+import { describeLoad, describeModel, describeView, modelSourceNames, type DescribedLoad, type DescribedModel, type DescribedView } from "./query.js";
 import { LakeTableDef, LayerDef, lakeNames } from "./lake.js";
 import { givenUnknown, optionProblems, type Helper } from "./keys.js";
 import { TopicDecl, TopicDef, UiDoc, invalidationJson, resolveUi, settingsFormJson, topicDecl, type TopicLike, type UiResolver } from "./ui.js";
@@ -1317,8 +1317,16 @@ export function resolve(options: PluginOptions, version: string | undefined): Re
       continue;
     }
     const d = describeModel(name, tbl.columns, tbl.options.model as never);
-    if (typeof d === "string") err("E_LAKE_MODEL_DEFINE", `lakeTables.${key}.model`, d);
-    else lakeModels.push(d);
+    if (typeof d === "string") {
+      err("E_LAKE_MODEL_DEFINE", `lakeTables.${key}.model`, d);
+      continue;
+    }
+    // how it refreshes, always said: automatic, or manual over entities or views without a longest lag
+    if (!d.refresh) {
+      const own = new Set([...entityNames.values(), ...viewList.map(([, n]) => n)]);
+      d.refresh = { mode: modelSourceNames(d).some((n) => own.has(n)) ? "manual" : "auto" };
+    }
+    lakeModels.push(d);
   }
   (options.lakeDependencies ?? []).forEach((tbl, i) => {
     const path = `lakeDependencies[${i}]`;

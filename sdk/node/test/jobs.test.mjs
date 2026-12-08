@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as grpc from "@grpc/grpc-js";
-import { endpoint, entity, invalid, job, notFound, permanent, plugin, RpcError, role, t, topic, unavailable, workspace } from "../dist/index.js";
+import { endpoint, entity, invalid, job, lakeTable, layer, notFound, permanent, plugin, RpcError, role, t, topic, unavailable, workspace } from "../dist/index.js";
 import { cronError } from "../dist/cron.js";
 import { Limiter, LINES_PER_SECOND, BYTES_PER_SECOND, runLine, sink } from "../dist/log.js";
 import { celldDefinition } from "../dist/serve.js";
@@ -306,12 +306,16 @@ function jobsPlugin(jobSlots) {
     },
   });
   const enqueue = endpoint({
-    input: t.message("EnqueueRequest", { days: t.int(), inTx: t.bool(), singleton: t.text(), reason: t.text() }),
-    output: t.message("EnqueueReply", { runId: t.text(), existing: t.bool(), state: t.text(), cancelled: t.bool() }),
+    input: t.message("EnqueueRequest", { days: t.int(), inTx: t.bool(), singleton: t.text(), reason: t.text(), coalesce: t.text() }),
+    output: t.message("EnqueueReply", { runId: t.text(), existing: t.bool(), state: t.text(), cancelled: t.bool(), replaced: t.bool() }),
     async handler(caller, req) {
       // a reason: the same calls from the system context (`asSystem`)
       const ctx = req.reason ? caller.asSystem(req.reason) : caller;
-      const options = req.singleton ? { singleton: req.singleton, delay: "1h" } : { at: new Date(1795000000000) };
+      const options = req.singleton
+        ? { singleton: req.singleton, delay: "1h" }
+        : req.coalesce
+          ? { coalesce: req.coalesce }
+          : { at: new Date(1795000000000) };
       const run = req.inTx
         ? await ctx.transaction((tx) => tx.jobs.enqueue(remindUnpaid, { olderThanDays: req.days }, options))
         : await ctx.jobs.enqueue(remindUnpaid, { olderThanDays: req.days }, options);
@@ -356,7 +360,16 @@ async function serving(p, answer) {
 }
 
 const enqueued = (s) =>
-  s.jobEnqueue ? { jobEnqueued: { runId: "r-1", existing: s.jobEnqueue.singleton !== "", state: "RUN_STATE_PENDING" } } : undefined;
+  s.jobEnqueue
+    ? {
+        jobEnqueued: {
+          runId: "r-1",
+          existing: s.jobEnqueue.singleton !== "",
+          state: "RUN_STATE_PENDING",
+          replaced: s.jobEnqueue.coalesce !== "",
+        },
+      }
+    : undefined;
 
 test("Register announces the job pool: 16 by default, the declared size, 0 without jobs", async () => {
   for (const [slots, expected] of [[undefined, 16], [3, 3]]) {
@@ -376,7 +389,7 @@ test("enqueue and cancel on the wire, alone and in a declared transaction", asyn
   });
   const alone = await fake.request(1, "/orders.v1.Orders/Enqueue", { days: 7, inTx: false, singleton: "" });
   assert.equal(alone.status, 200);
-  assert.deepEqual(alone.body, { runId: "r-1", existing: false, state: "pending", cancelled: true });
+  assert.deepEqual(alone.body, { runId: "r-1", existing: false, state: "pending", cancelled: true, replaced: false });
   const [e1, c1] = fake.seen.syscalls.filter((s) => s.jobEnqueue || s.jobCancel);
   assert.deepEqual(
     { ...e1.jobEnqueue },
@@ -386,6 +399,7 @@ test("enqueue and cancel on the wire, alone and in a declared transaction", asyn
       atUnixMs: "1795000000000",
       when: "atUnixMs",
       singleton: "",
+      coalesce: "",
       requestId: "1",
       tx: "0",
       asSystem: "",
@@ -394,11 +408,21 @@ test("enqueue and cancel on the wire, alone and in a declared transaction", asyn
   assert.deepEqual({ ...c1.jobCancel }, { runId: "r-1", requestId: "1", asSystem: "" });
 
   const inTx = await fake.request(2, "/orders.v1.Orders/Enqueue", { days: 3, inTx: true, singleton: "report:2026-11-20" });
-  assert.deepEqual(inTx.body, { runId: "r-1", existing: true, state: "pending", cancelled: true });
+  assert.deepEqual(inTx.body, { runId: "r-1", existing: true, state: "pending", cancelled: true, replaced: false });
   const e2 = fake.seen.syscalls.filter((s) => s.jobEnqueue)[1].jobEnqueue;
   assert.equal(e2.tx, "7");
   assert.equal(e2.delayMs, "3600000");
   assert.equal(e2.singleton, "report:2026-11-20");
+
+  // a coalesce key: the answer says whether the key's pending run took the payload
+  const joined = await fake.request(3, "/orders.v1.Orders/Enqueue", { days: 1, inTx: false, singleton: "", coalesce: "los-angeles" });
+  assert.deepEqual(joined.body, { runId: "r-1", existing: false, state: "pending", cancelled: true, replaced: true });
+  const e3 = fake.seen.syscalls.filter((s) => s.jobEnqueue)[2].jobEnqueue;
+  assert.equal(e3.coalesce, "los-angeles");
+  // a key over 200 bytes is refused before anything is sent
+  const long = await fake.request(4, "/orders.v1.Orders/Enqueue", { days: 1, inTx: false, singleton: "", coalesce: "k".repeat(201) });
+  assert.equal(long.status, 400);
+  assert.equal(fake.seen.syscalls.filter((s) => s.jobEnqueue).length, 3);
   await stop();
 });
 
@@ -500,6 +524,60 @@ test("failed attempts: retryable, permanent, marked permanent, input-class, a th
   await stop();
 });
 
+test("a refusal the platform classes permanent ends the run permanent, an unknown code's too; transient does not", async () => {
+  const raw = layer({ title: "As it arrived" });
+  const loads = lakeTable({ layer: raw, columns: { day: t.date(), sku: t.text() }, partition: ["day"], key: ["day", "sku"] });
+  const load = job({ payload: {}, handler: (ctx) => ctx.lake().table(loads).append([{ day: "2026-11-20", sku: "a" }]) });
+  const write = endpoint({
+    input: t.message("WriteRequest", {}),
+    output: t.message("WriteReply", {}),
+    async handler(ctx) {
+      await ctx.lake().table(loads).merge([{ day: "2026-11-20", sku: "a" }]);
+      return {};
+    },
+  });
+  const p = plugin({ id: "orders", version: "0.1.0", layers: { raw }, lakeTables: { loads }, endpoints: { write }, jobs: { load } });
+  // the refusal each write gets: its error, details and class, as the platform sends them
+  let refusal;
+  const { fake, stop } = await serving(p, (s) => (s.lakeWrite ? refusal : undefined));
+  const taken = {
+    error: "lake_duplicate_key: the append gives 3 keys the table has; nothing was written",
+    errorDetails: { keys: [{ parts: ["2026-11-20", "a"] }, { parts: ["2026-11-20", "b"] }], duplicates: "3" },
+    errorClass: "ERROR_CLASS_PERMANENT",
+  };
+  const cases = [
+    [taken, { code: "lake_duplicate_key", message: "the append gives 3 keys the table has; nothing was written", permanent: true }],
+    [
+      { error: "lake_novel_refusal: a refusal no SDK knows", errorClass: "ERROR_CLASS_PERMANENT" },
+      { code: "unavailable", message: "lake_novel_refusal: a refusal no SDK knows", permanent: true },
+    ],
+    [
+      { error: "lake_busy: other writes of this table ran for more than 60 s; retry", errorClass: "ERROR_CLASS_TRANSIENT" },
+      { code: "lake_busy", message: "other writes of this table ran for more than 60 s; retry", permanent: false },
+    ],
+    // an older platform's refusal, unclassed: judged by its code
+    [{ error: "lake_partitions_limit: write fewer partitions" }, { code: "lake_partitions_limit", message: "write fewer partitions", permanent: false }],
+  ];
+  for (const [answer, error] of cases) {
+    refusal = answer;
+    const d = await fake.run(`run-${error.code}`, "load", {});
+    assert.equal(d.outcome, "error", error.code);
+    assert.deepEqual({ ...d.error }, error);
+  }
+  // an endpoint answers the refusal with its status and the taken keys in its details
+  refusal = taken;
+  const r = await fake.request(1, "/orders.v1.Orders/Write", {});
+  assert.deepEqual(r, {
+    status: 422,
+    body: {
+      code: "lake_duplicate_key",
+      message: "the append gives 3 keys the table has; nothing was written",
+      details: { keys: [["2026-11-20", "a"], ["2026-11-20", "b"]], duplicates: 3 },
+    },
+  });
+  await stop();
+});
+
 test("an abort stops the handler and answers its code at once; an unknown reason is a cancel", async () => {
   const { plugin: p } = jobsPlugin();
   const { fake, stop } = await serving(p);
@@ -585,4 +663,26 @@ test("a drain waits for the runs in flight and refuses new ones as shutdown", as
   assert.equal((await running).outcome, "ok");
   await served;
   await fake.close();
+});
+
+test("the class of a refusal: what makes an error permanent besides its code and its mark", async () => {
+  const { syscallFailed, SyscallError } = await import("../dist/ctx.js");
+  const plain = new RpcError(409, "conflict", "later");
+  assert.deepEqual([plain.errorClass, plain.duplicateKeys, plain.duplicates], ["unspecified", [], 0]);
+  for (const [wire, errorClass, permanent] of [
+    ["ERROR_CLASS_PERMANENT", "permanent", true],
+    ["ERROR_CLASS_TRANSIENT", "transient", false],
+    ["ERROR_CLASS_THROTTLED", "throttled", false],
+    ["ERROR_CLASS_UNSPECIFIED", "unspecified", false],
+    [undefined, "unspecified", false],
+  ]) {
+    // a known code, and one no SDK knows (unavailable): the class is the platform's either way
+    for (const [error, code] of [["lake_busy: retry", "lake_busy"], ["lake_novel: new", "unavailable"]]) {
+      const e = syscallFailed(new SyscallError(error, null, wire));
+      assert.deepEqual([e.code, e.errorClass, e.permanent], [code, errorClass, permanent], `${error} ${wire}`);
+    }
+  }
+  // an input-class code stays permanent whatever the class; a mark too
+  assert.equal(syscallFailed(new SyscallError("invalid: bad", null, "ERROR_CLASS_TRANSIENT")).permanent, true);
+  assert.equal(syscallFailed(new SyscallError("lake_busy: retry", null, "ERROR_CLASS_TRANSIENT")).asPermanent().permanent, true);
 });

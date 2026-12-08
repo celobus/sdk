@@ -65,6 +65,7 @@ pub(crate) fn ctx_with(
                     error,
                     result,
                     error_details: details,
+                    error_class: 0,
                 });
             }
         });

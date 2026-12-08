@@ -51,6 +51,9 @@ pub struct LakeModel {
     /// Masked columns of the entities under it go to the lake as they are (the model reads past the masks).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unmasked: bool,
+    /// When it is refreshed ([`crate::refresh`]); absent: by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh: Option<crate::refresh::Policy>,
 }
 
 impl LakeModel {
@@ -108,7 +111,12 @@ impl LakeModel {
             .iter()
             .filter_map(|n| d.views.iter().find(|v| v.name == *n))
             .collect();
-        let json = serde_json::to_string(&(self, columns, views)).unwrap_or_default();
+        // when it is refreshed is not what it computes: a changed policy keeps the table's rows
+        let model = LakeModel {
+            refresh: None,
+            ..self.clone()
+        };
+        let json = serde_json::to_string(&(model, columns, views)).unwrap_or_default();
         sha2::Sha256::digest(json)
             .iter()
             .map(|b| format!("{b:02x}"))

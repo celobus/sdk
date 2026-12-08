@@ -15,7 +15,7 @@ fn term(source: &str, field: &str) -> Value {
 }
 
 fn point() -> Value {
-    json!({ "literal": { "geojson": { "type": "Point", "coordinates": [44.8, 41.7] } } })
+    json!({ "literal": { "geojson": { "type": "Point", "coordinates": [-118.24, 34.05] } } })
 }
 
 /// `atlas`: customers with a location, regions (stored in OLAP, loaded from the lake's districts, simplified),
@@ -52,7 +52,7 @@ fn atlas() -> Value {
       ],
       "layers": [{ "name": "geo", "title": "Geodata" }],
       "lake_tables": [
-        { "name": "district", "layer": "geo", "message": "DistrictRow", "partition": ["level"], "key": ["osm_id"],
+        { "name": "district", "layer": "geo", "message": "DistrictRow", "partition": ["level"], "key": ["level", "osm_id"],
           "read": ["viewer"], "system_read": true },
         { "name": "poi", "layer": "geo", "message": "PoiRow", "key": ["osm_id"], "read": ["viewer"],
           "system_read": true },

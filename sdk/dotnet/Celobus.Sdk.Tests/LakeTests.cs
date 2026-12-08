@@ -159,6 +159,58 @@ public class LakeTests
     }
 
     [Fact]
+    public async Task TheFirstChunkCarriesTheKeyRuleRejectByDefaultLaterChunksNone()
+    {
+        var (ctx, platform) = LakeCtx();
+        var rows = Enumerable.Range(0, 10_001).Select(i => new Stock(Day, $"s{i}", 1m, null)).ToList();
+        var table = ctx.Lake().Table<Stock>();
+        await table.ReplaceAsync(Filter<Stock>.Eq(x => x.Day, Day), rows);
+        await table.ReplaceAsync(Filter<Stock>.Eq(x => x.Day, Day), rows, OnDuplicate.Last);
+        await table.MergeAsync(rows);
+        await table.MergeAsync(rows, OnDuplicate.Last);
+        await table.AppendAsync(rows, "k1");
+        await table.AppendAsync(rows, "k2", OnDuplicate.Last);
+        await table.AppendAsync(rows, key: "k3", onDuplicate: OnDuplicate.Reject);
+        var (reject, last, none) = (V1.OnDuplicate.Reject, V1.OnDuplicate.Last, V1.OnDuplicate.Unspecified);
+        Assert.Equal([reject, none, last, none, reject, none, last, none, reject, none, last, none, reject, none],
+            platform.Calls.Select(c => c.LakeWrite.OnDuplicate));
+    }
+
+    [Fact]
+    public async Task ATakenKeyIs422WithTheFirstKeysAndHowMany()
+    {
+        foreach (var code in new[] { "lake_duplicate_key", "lake_model_duplicate" })
+        {
+            var platform = new FakeSyscalls(_ => new SyscallResult
+            {
+                Error = $"{code}: the write gives 12 keys more than once; nothing was written",
+                ErrorClass = V1.ErrorClass.Permanent,
+                ErrorDetails = new DbErrorDetails
+                {
+                    Keys = { new KeyTuple { Parts = { "2026-11-20", "s1" } }, new KeyTuple { Parts = { "2026-11-20", "s2" } } },
+                    Duplicates = 12,
+                },
+            });
+            var ctx = new Ctx(platform, new PluginInfo("retail", "1.0.0"),
+                new RequestInfo(1, "Load", DateTimeOffset.UtcNow.AddSeconds(30), null),
+                new Caller("retail", null), NullLogger.Instance, CancellationToken.None);
+            var e = await Assert.ThrowsAsync<PluginError>(() =>
+                ctx.Lake().Table<Stock>().AppendAsync([new Stock(Day, "s1", 1m, null)], "k"));
+            Assert.Equal((422, code, ErrorClass.Permanent, true), (e.Status, e.Code, e.ErrorClass, e.IsPermanent));
+            Assert.Equal([["2026-11-20", "s1"], ["2026-11-20", "s2"]], e.DuplicateKeys);
+            Assert.Equal(12, e.Duplicates);
+            Assert.Equal("""{"keys":[["2026-11-20","s1"],["2026-11-20","s2"]],"duplicates":12}""",
+                e.ToJson()["details"]!.ToJsonString());
+            // an answer read back (a dependency's error) gives them too
+            var back = PluginError.FromBody(422, System.Text.Encoding.UTF8.GetBytes(e.ToJson().ToJsonString()))!;
+            Assert.Equal(e.DuplicateKeys, back.DuplicateKeys);
+            Assert.Equal(12, back.Duplicates);
+        }
+        Assert.Empty(PluginError.Invalid("x").DuplicateKeys);
+        Assert.Equal(0, PluginError.Invalid("x").Duplicates);
+    }
+
+    [Fact]
     public async Task ALakeQueryReadsLakeTablesByNameOnTheLake()
     {
         var (ctx, platform) = LakeCtx();
@@ -187,10 +239,12 @@ public class LakeTests
     }
 
     [Fact]
-    public async Task RowsPastAMillionAreRefusedBeforeAnythingIsSentAndChunksKeepUnder4MiBButALargeRow()
+    public async Task RowsPastTheLimitAreRefusedBeforeAnythingIsSentAndChunksKeepUnder4MiBButALargeRow()
     {
-        var many = Enumerable.Range(0, LakeWriter<StockFileRow>.WriteRows + 1).Select(_ => new StockFileRow(Day, "", ""));
-        Assert.Equal("lake_rows_limit", Assert.Throws<PluginError>(() => LakeWriter<StockFileRow>.Chunks(many)).Code);
+        Assert.Equal(30_000_000, LakeWriter<StockFileRow>.WriteRows);
+        // the check of WriteRows, at a limit of a thousand rows
+        var many = Enumerable.Range(0, 1_001).Select(_ => new StockFileRow(Day, "", ""));
+        Assert.Equal("lake_rows_limit", Assert.Throws<PluginError>(() => LakeWriter<StockFileRow>.Chunks(many, 1_000)).Code);
         var big = new string('x', 1 << 20);
         var sized = LakeWriter<StockFileRow>.Chunks(Enumerable.Range(0, 9).Select(_ => new StockFileRow(Day, big, "")));
         Assert.Equal([3, 3, 3], sized.Select(c => c.Count));
@@ -201,7 +255,9 @@ public class LakeTests
         Assert.Equal("bulk_limit", Assert.Throws<PluginError>(() =>
             LakeWriter<StockFileRow>.Chunks([new StockFileRow(Day, new string('x', LakeWriter<StockFileRow>.RowBytes), "")])).Code);
         var (ctx, platform) = LakeCtx();
-        Assert.Equal(422, (await Assert.ThrowsAsync<PluginError>(() => ctx.Lake().Table<StockFileRow>().MergeAsync(many))).Status);
+        // a row refused after others: nothing is sent
+        var tooLarge = new StockFileRow(Day, new string('x', LakeWriter<StockFileRow>.RowBytes), "");
+        Assert.Equal("bulk_limit", (await Assert.ThrowsAsync<PluginError>(() => ctx.Lake().Table<StockFileRow>().MergeAsync([small, small, tooLarge]))).Code);
         Assert.Empty(platform.Calls);
     }
 

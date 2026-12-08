@@ -1323,8 +1323,8 @@ export interface EntityOptions<C extends Shape> {
   access?: (a: import("./access.js").AccessBuilder) => void;
   /**
    * `'olap'`: the entity's rows are kept in the analytic copy only (gigabytes of facts computed in the lake, read by
-   * reports and joined with the plugin's other entities under the same rules). Its `load` fills it when the plugin asks
-   * (`ctx.analytics().snapshot().load(e).request()`); `ctx.analytics().query(e)` reads it; `ctx.db(e)` and
+   * reports and joined with the plugin's other entities under the same rules). Its `load` fills it automatically after the
+   * tables it reads change, or when the plugin asks (`ctx.analytics().snapshot().load(e).request()`); `ctx.analytics().query(e)` reads it; `ctx.db(e)` and
    * `ctx.query(e)` are type errors (and refused at run time). Never written; no history, `softDelete`, `version` nor
    * `appendOnly`. Before its first load (and after the analytic copy was made anew, a reinstall, a changed load or
    * entity) a query of it is 409 `not_loaded`.

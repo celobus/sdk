@@ -10,7 +10,7 @@ using Celobus.Sdk.Geo;
 
 namespace Jobsdemo;
 
-[LakeTable(Layer = "geo", Name = "district", Partition = [nameof(Level)], Key = [nameof(OsmId)]), Describe("Administrative boundaries, by level.")]
+[LakeTable(Layer = "geo", Name = "district", Partition = [nameof(Level)], Key = [nameof(Level), nameof(OsmId)]), Describe("Administrative boundaries, by level.")]
 public sealed partial record District(long OsmId, string Name, int Level, Geometry Geom);
 
 [LakeTable(Layer = "geo", Name = "poi", Key = [nameof(OsmId)]), Describe("Points of interest.")]

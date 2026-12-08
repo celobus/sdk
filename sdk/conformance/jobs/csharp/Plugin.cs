@@ -1,6 +1,7 @@
 // The SDK conformance plugin `jobsdemo`: background jobs as one small plugin, the same in Rust, TypeScript and C#.
 // A task is created and its processing enqueued in one transaction (a request that asks to fail rolls both back);
-// a daily report is enqueued once per day (a singleton); a heartbeat runs every minute and logs a few lines; a flaky
+// a daily report is enqueued once per day (a singleton) and refreshed with one pending run per day (a coalesce
+// key); a heartbeat runs every minute and logs a few lines; a flaky
 // job fails its first attempt and succeeds on the second; a doomed job fails for good; a slow job works in steps of
 // a second and stops when it is aborted (its timeout is 10 s); an admin starts those three (Run now). Files: a document keeps the files it was given (a
 // field with a size limit and accepted types), its first file is imported by a job that reads it line by line, and an
@@ -49,6 +50,7 @@ public static class JobsdemoPlugin
         .Bypass<Budget>(Perm.Read)
         .Endpoint<CreateTask>()
         .Endpoint<EnqueueReport>()
+        .Endpoint<RefreshReport>()
         .Endpoint<CancelRun>()
         .Endpoint<AddDocument>()
         .Endpoint<ExportTasks>()
@@ -58,6 +60,8 @@ public static class JobsdemoPlugin
         .Endpoint<TaskTrail>()
         .Endpoint<LoadStageDays>()
         .Endpoint<StageDays>()
+        .Endpoint<SettleWrites>()
+        .Endpoint<WaitVisible>()
         .Job<ProcessTaskJob>()
         .Job<ImportFileJob>()
         .Job<DailyReportJob>()
@@ -81,16 +85,16 @@ public static class JobsdemoPlugin
         .LakeExportToModels<TaskDay>()
         .LakeTable<TaskHours>()
         .LakeRead<TaskHours>(Member)
-        .Model(LakeRows.TaskHoursModel)
+        .Model(LakeRows.TaskHoursModel, refresh: RefreshPolicy.Auto().Quiet(TimeSpan.FromSeconds(60)))
         .LakeTable<IssueWeek>()
         .Model(LakeRows.IssueWeekModel)
         .LakeTable<BudgetCopy>()
-        .Model(LakeRows.BudgetCopyModel, unmasked: true)
+        .Model(LakeRows.BudgetCopyModel, unmasked: true, refresh: RefreshPolicy.Auto().MaxLag(TimeSpan.FromSeconds(900)))
         .LakeTable<LongEstimateCopy>()
         .Model(LakeRows.LongEstimateCopyModel)
         .LakeTable<OpenByDay>()
         .LakeRead<OpenByDay>(Member)
-        .Model(LakeRows.OpenByDayModel)
+        .Model(LakeRows.OpenByDayModel, refresh: RefreshPolicy.Manual())
         .LakeDependency<TrackerIssueDay>()
         .HistoryDependency<Issue>()
         .HistoryRead<Task>(Member)
@@ -100,7 +104,8 @@ public static class JobsdemoPlugin
         .HistoryRead<Budget>(Member)
         .Entity<StageDay>()
         .Access<StageDay>(a => a.Read(Member))
-        .Load<StageDay>(LakeRows.StageDayLoad));
+        .Load<StageDay>(LakeRows.StageDayLoad,
+            RefreshPolicy.Auto().Quiet(TimeSpan.FromSeconds(120)).MaxLag(TimeSpan.FromSeconds(1800))));
 
     /// <summary>A task's day, its title and its stage's title (the stage joined on its name, a plain column).</summary>
     public static readonly IQueryable<RecentTask> RecentTasks =

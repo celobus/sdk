@@ -65,6 +65,21 @@
     },
     {
       "auth": "user",
+      "description": "Refreshes the day's report, once more after a running one.",
+      "idempotency": "off",
+      "input": "RefreshReportRequest",
+      "name": "RefreshReport",
+      "output": "RefreshReportReply",
+      "roles": [
+        "member"
+      ],
+      "scopes": [
+        "write"
+      ],
+      "timeout_ms": 30000
+    },
+    {
+      "auth": "user",
       "description": "Cancels a run.",
       "idempotency": "off",
       "input": "CancelRunRequest",
@@ -190,6 +205,36 @@
       "input": "StageDaysRequest",
       "name": "StageDays",
       "output": "StageDaysReply",
+      "roles": [
+        "member"
+      ],
+      "scopes": [
+        "write"
+      ],
+      "timeout_ms": 30000
+    },
+    {
+      "auth": "user",
+      "description": "Settles the request's lake writes and answers their token.",
+      "idempotency": "off",
+      "input": "SettleWritesRequest",
+      "name": "SettleWrites",
+      "output": "SettleWritesReply",
+      "roles": [
+        "member"
+      ],
+      "scopes": [
+        "write"
+      ],
+      "timeout_ms": 30000
+    },
+    {
+      "auth": "user",
+      "description": "Waits until a token's writes are visible to analytic reads.",
+      "idempotency": "off",
+      "input": "WaitVisibleRequest",
+      "name": "WaitVisible",
+      "output": "WaitVisibleReply",
       "roles": [
         "member"
       ],
@@ -803,6 +848,10 @@
           ]
         }
       },
+      "refresh": {
+        "mode": "auto",
+        "quiet_ms": 60000
+      },
       "sources": [
         {
           "alias": "task_load",
@@ -843,6 +892,9 @@
           "source": "tracker_issue_day"
         }
       ],
+      "refresh": {
+        "mode": "auto"
+      },
       "sources": [
         {
           "alias": "tracker_issue_day",
@@ -881,6 +933,10 @@
           }
         }
       ],
+      "refresh": {
+        "max_lag_ms": 900000,
+        "mode": "auto"
+      },
       "sources": [
         {
           "alias": "budget",
@@ -911,6 +967,9 @@
           }
         }
       ],
+      "refresh": {
+        "mode": "manual"
+      },
       "sources": [
         {
           "alias": "long_estimate",
@@ -972,6 +1031,9 @@
           "source": "task"
         }
       ],
+      "refresh": {
+        "mode": "manual"
+      },
       "sources": [
         {
           "alias": "task",
@@ -1035,6 +1097,9 @@
           "source": "poi"
         }
       ],
+      "refresh": {
+        "mode": "auto"
+      },
       "sources": [
         {
           "alias": "poi",
@@ -1113,6 +1178,9 @@
           }
         }
       ],
+      "refresh": {
+        "mode": "auto"
+      },
       "sources": [
         {
           "alias": "district",
@@ -1200,6 +1268,7 @@
     {
       "description": "Administrative boundaries, by level.",
       "key": [
+        "level",
         "osm_id"
       ],
       "layer": "geo",
@@ -1315,6 +1384,11 @@
           ]
         }
       },
+      "refresh": {
+        "max_lag_ms": 1800000,
+        "mode": "auto",
+        "quiet_ms": 120000
+      },
       "sources": [
         {
           "alias": "task_day",
@@ -1407,6 +1481,44 @@
       ],
       "kind": "message",
       "name": "EnqueueReportReply"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "day",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "RefreshReportRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "run_id",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "replaced",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        }
+      ],
+      "kind": "message",
+      "name": "RefreshReportReply"
     },
     {
       "description": "",
@@ -1553,6 +1665,14 @@
           "optional": false,
           "repeated": false,
           "type": "string"
+        },
+        {
+          "description": "",
+          "name": "on_duplicate",
+          "number": 5,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
         }
       ],
       "kind": "message",
@@ -1659,6 +1779,22 @@
           "optional": false,
           "repeated": false,
           "type": "int64"
+        },
+        {
+          "description": "",
+          "name": "run",
+          "number": 4,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "queued",
+          "number": 5,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
         }
       ],
       "kind": "message",
@@ -1823,6 +1959,14 @@
           "optional": false,
           "repeated": false,
           "type": "string"
+        },
+        {
+          "description": "",
+          "name": "run",
+          "number": 7,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
         }
       ],
       "kind": "message",
@@ -1848,6 +1992,65 @@
       ],
       "kind": "message",
       "name": "StageDaysReply"
+    },
+    {
+      "description": "",
+      "fields": [],
+      "kind": "message",
+      "name": "SettleWritesRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "token",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "SettleWritesReply"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "token",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "deadline_ms",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "int64"
+        }
+      ],
+      "kind": "message",
+      "name": "WaitVisibleRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "run",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "WaitVisibleReply"
     },
     {
       "description": "",

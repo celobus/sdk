@@ -16,7 +16,7 @@ namespace Celobus.Sdk.Tests;
 /// <summary>The lake tables, entities and views of the geometry tests (as jobsdemo declares them).</summary>
 public static class Geodata
 {
-    [LakeTable(Layer = "geo", Name = "district", Partition = [nameof(Level)], Key = [nameof(OsmId)])]
+    [LakeTable(Layer = "geo", Name = "district", Partition = [nameof(Level)], Key = [nameof(Level), nameof(OsmId)])]
     public sealed record District(long OsmId, string Name, int Level, Geometry Geom);
 
     [LakeTable(Layer = "geo", Name = "poi", Key = [nameof(OsmId)])]
@@ -213,7 +213,8 @@ public class GeoTests
                 { "name": "district", "value": { "column": { "source": "district", "field": "osm_id" } } },
                 { "name": "category", "value": { "column": { "source": "poi", "field": "category" } } },
                 { "name": "n", "value": { "aggregate": { "fn": "count" } } }
-              ] }
+              ],
+              "refresh": { "mode": "auto" } }
             """);
         Assert.True(JsonNode.DeepEquals(expected, models[0]), models[0]!.ToJsonString());
         var shapes = JsonNode.Parse("""
@@ -224,7 +225,8 @@ public class GeoTests
                 { "name": "name", "value": { "column": { "source": "district", "field": "name" } } },
                 { "name": "area", "value": { "geo": { "subject": { "column": { "source": "district", "field": "geom" } }, "area": {} } } },
                 { "name": "shape", "value": { "geo": { "subject": { "column": { "source": "district", "field": "geom" } }, "simplify": 200 } } }
-              ] }
+              ],
+              "refresh": { "mode": "auto" } }
             """);
         Assert.True(JsonNode.DeepEquals(shapes, models[1]), models[1]!.ToJsonString());
         var view = d["views"]!.AsArray().Single()!;

@@ -1,6 +1,6 @@
 // Static types: handlers get typed input and must return typed output. Compiled (not run) by `npm test`;
 // each `@ts-expect-error` must be an error.
-import { Decimal, HttpRequest, HttpResponse, Secret, raw, verifyHmac, settingsDef, daysAgo, endpoint, entity, historyOf, job, lakeTable, layer, plugin, remote, role, t, testCtx, view, type AgentOptions, type BodyFormat, type CallerKind, type ConnectionAuth, type Form, type ConnectionOptions, type Ctx, type Dependency, type Enqueued, type File, type FileWriter, type OAuthOptions, type Row, type SqlRow, type ValueOf } from '@celobus/sdk';
+import { Decimal, HttpRequest, HttpResponse, Secret, raw, verifyHmac, settingsDef, RpcError, daysAgo, endpoint, entity, historyOf, job, lakeTable, layer, plugin, remote, role, t, testCtx, view, type AgentOptions, type BodyFormat, type CallerKind, type ConnectionAuth, type Form, type ConnectionOptions, type Ctx, type ErrorClass, type OnDuplicate, type Dependency, type Enqueued, type File, type FileWriter, type OAuthOptions, type Row, type SqlRow, type ValueOf } from '@celobus/sdk';
 import * as platform from '@celobus/sdk/platform';
 import { alias, avg, count, exists, label, max, sum, type Label } from '@celobus/sdk/query';
 
@@ -320,12 +320,13 @@ const remind = job({
     // @ts-expect-error a number of days is not a string
     const wrong: string = p.olderThanDays;
     const run: Enqueued = await ctx.jobs.enqueue(remind, { olderThanDays: days }, { delay: '1h', singleton: 'x' });
+    const joined: boolean = (await ctx.jobs.enqueue(remind, { olderThanDays: days }, { coalesce: 'los-angeles' })).replaced;
     await ctx.jobs.cancel(run);
     // @ts-expect-error the payload's field is missing
     await ctx.jobs.enqueue(remind, {});
     // @ts-expect-error the backoff is fixed or exponential
     job({ payload: {}, retry: { backoff: 'linear' }, handler() {} });
-    void [at, wrong];
+    void [at, wrong, joined];
   },
 });
 const reindex = job({ payload: t.message('Reindex', { full: t.bool() }), handler: (_ctx, p) => void (p.full satisfies boolean) });
@@ -398,6 +399,23 @@ endpoint({
     await ctx.lake().table(loads).replace(loads.f.day.eq('2026-11-20'), rows);
     // @ts-expect-error a row has the table's columns
     await ctx.lake().table(loads).merge([{ day: '2026-11-20', nope: 1 }]);
+    // the key rule of each write: reject (the default) or last
+    const rule: OnDuplicate = 'last';
+    await ctx.lake().table(loads).replace(loads.f.day.eq('2026-11-20'), rows, { onDuplicate: rule });
+    await ctx.lake().table(loads).merge(rows, { onDuplicate: 'reject' });
+    await ctx.lake().table(loads).append(rows, { key: 'erp-2026-11-20', onDuplicate: 'last' });
+    // @ts-expect-error the key rule is reject or last
+    await ctx.lake().table(loads).merge(rows, { onDuplicate: 'first' });
+    try {
+      await ctx.lake().table(loads).merge(rows);
+    } catch (e) {
+      if (e instanceof RpcError && e.code === 'lake_duplicate_key') {
+        const taken: string[][] = e.duplicateKeys;
+        const n: number = e.duplicates;
+        const c: ErrorClass = e.errorClass;
+        void [taken, n, c];
+      }
+    }
     // @ts-expect-error a plugin writes only its own tables
     ctx.lake().table(theirs);
     // @ts-expect-error a lake table is read with ctx.lake().query()

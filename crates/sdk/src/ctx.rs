@@ -94,6 +94,8 @@ pub(crate) const DB_REFUSALS: &[(&str, u16)] = &[
     ("lake_partitions_limit", 422),
     ("lake_model_parse", 422),
     ("lake_model_changed", 409),
+    ("lake_duplicate_key", 422),
+    ("lake_model_duplicate", 422),
     ("not_loaded", 409),
     ("analytic_load_limit", 429),
     ("analytic_load_busy", 503),
@@ -116,6 +118,13 @@ fn db_refusal(error: &str, details: Option<&pb::DbErrorDetails>) -> Option<Error
         // an invalid value of a write (a geometry): its row, from 1, and its column
         if *code == "invalid" && d.row > 0 {
             e = e.detail("row", d.row).detail("column", d.column.clone());
+        }
+        // a lake write's taken keys: the first ones, and how many
+        if matches!(*code, "lake_duplicate_key" | "lake_model_duplicate") {
+            let keys: Vec<Vec<String>> = d.keys.iter().map(|k| k.parts.clone()).collect();
+            e = e
+                .detail("keys", serde_json::json!(keys))
+                .detail("duplicates", d.duplicates);
         }
     }
     Some(e)
@@ -223,12 +232,15 @@ impl Link {
             Error::unavailable("the session with the platform closed during the call")
         })?;
         if !res.error.is_empty() {
+            // whatever the code maps to, the class the platform gave it (an unknown code's too)
+            let class = crate::error::ErrorClass::from_wire(res.error_class);
             return Err(match res.error.as_str() {
                 "not found" => Error::not_found(res.error),
                 _ => db_refusal(&res.error, res.error_details.as_ref())
                     .or_else(|| denied(&res.error))
                     .unwrap_or_else(|| Error::unavailable(res.error)),
-            });
+            }
+            .with_class(class));
         }
         Ok(res.result)
     }
@@ -1277,6 +1289,7 @@ mod denial_tests {
             current_version: 7,
             column: "number".into(),
             row: 0,
+            ..Default::default()
         };
         let e = super::db_refusal("version_conflict: at version 7", Some(&details)).unwrap();
         assert_eq!(
@@ -1290,6 +1303,7 @@ mod denial_tests {
             current_version: 0,
             column: "geom".into(),
             row: 1834,
+            ..Default::default()
         };
         let e = super::db_refusal(
             "invalid: row 1834: geom: ring 0 crosses itself near -118.24312 34.05384",
@@ -1304,6 +1318,29 @@ mod denial_tests {
         )
         .unwrap();
         assert_eq!((e.status(), e.code()), (400, "spatial_engine"));
+        // a lake write's taken keys: the first ones and how many, read back typed
+        let taken = celobus_proto::DbErrorDetails {
+            keys: vec![
+                celobus_proto::KeyTuple {
+                    parts: vec!["2026-11-20".into(), "s1".into()],
+                },
+                celobus_proto::KeyTuple {
+                    parts: vec!["2026-11-20".into(), "s2".into()],
+                },
+            ],
+            duplicates: 12,
+            ..Default::default()
+        };
+        for code in ["lake_duplicate_key", "lake_model_duplicate"] {
+            let e = super::db_refusal(&format!("{code}: 12 keys"), Some(&taken)).unwrap();
+            assert_eq!((e.status(), e.code()), (422, code));
+            assert_eq!(
+                e.duplicate_keys(),
+                [["2026-11-20", "s1"], ["2026-11-20", "s2"]]
+            );
+            assert_eq!(e.duplicates(), 12);
+        }
+        assert!(crate::Error::invalid("x").duplicate_keys().is_empty());
         for (error, status) in [
             ("not_found: no note 1", 404),
             ("query_rows_limit: more", 422),

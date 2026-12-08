@@ -23,15 +23,20 @@
 //   await ctx.lake().table(stock).merge(rows);                                   // in a job's run, or anywhere
 //   await ctx.lake().table(stockFile).replace(stockFile.f.loadedOn.eq(day), rows);
 //   await ctx.lake().table(stockFile).append(rows, { key: `erp-${day}` });       // the key: required outside a run
+//   await ctx.lake().table(stock).merge(rows, { onDuplicate: 'last' });         // a key given twice: the last row
 //   const low = await ctx.lake().query(stock).where(stock.f.onHand.lt(min)).orderBy(stock.f.onHand.asc()).limit(50).all();
 //
 // Writes. A plugin writes only its own tables. Each write is one commit: its rows are all there, or none, and a reader
-// never sees half of it. A write holds at most 1,000,000 rows (422 `lake_rows_limit`, refused before anything is
-// sent; larger loads go partition by partition) in at most 1,000 partitions (422 `lake_partitions_limit`: write fewer
-// partitions at a time); the SDK sends them in chunks of at most 10,000 rows and 4 MiB (a row over 4 MiB, a large
-// geometry, goes alone in its chunk; one over 67 MiB is 422 `bulk_limit`). The writes of one table run one at a time across the workspace (one that waits
-// more than 60 s is 503 `lake_busy`); a plugin commits at most 120 writes a minute (`lake_busy` past them: write fewer,
-// larger ones) and stages at most two at once; a commit runs at most 50 s (422 `lake_time_limit`, nothing written).
+// never sees half of it. A write holds at most 1,000,000 rows in at most 1,000 partitions; past a million rows at most
+// 30,000,000 rows (`WRITE_ROWS`) in at most 200 partitions, as many as the workspace's room for a write's files takes,
+// sent within an hour; a keyed table with no partition column or one its key does not hold at most 5,000,000; a table
+// with a geometry column at most 1,000,000 (422 `lake_rows_limit`, refused before anything is sent past `WRITE_ROWS`;
+// 422 `lake_partitions_limit`: write fewer rows or partitions at a time). The SDK holds a write's rows (as JSON) until
+// it has sent them, in chunks of at most 10,000 rows and 4 MiB (a row over 4 MiB, a large geometry, goes alone in its
+// chunk; one over 67 MiB is 422 `bulk_limit`). The writes of one table run one at a time across the workspace (one that
+// waits more than 60 s is 503 `lake_busy`); a plugin commits at most 120 writes a minute (`lake_busy` past them: write
+// fewer, larger ones) and stages at most two at once; a commit runs at most 50 s (422 `lake_time_limit`, nothing
+// written).
 //  * `replace(filter, rows)` swaps the partitions the filter names for `rows`: the filter compares partition columns
 //    only, and a row it does not select refuses the write (400 `invalid`). A table without partition columns is
 //    replaced whole (`Filter.all()`). Run again, it leaves the same table.
@@ -41,7 +46,13 @@
 //    `invalid` before anything is sent): a write may answer an error although it was written, and only its key makes
 //    running it again safe.
 //  * `merge(rows)` writes each row over the row with the same declared key, or adds it; two rows of one write with the
-//    same key refuse it. Only on a table with a key.
+//    same key refuse it (below). Only on a table with a key.
+// Keys. On a table with a declared key every write keeps the key unique: two rows of the write with one key, an
+// append's key the table has, a replace's key of a row it keeps (outside its filter) refuse it with 422
+// `lake_duplicate_key`, nothing written: a permanent error (a job's run is not retried) naming the first keys
+// (`e.duplicateKeys`) and how many (`e.duplicates`). `{ onDuplicate: 'last' }` keeps the last row of each key the write
+// gives more than once instead. Declare the partition columns in the key: a key then lives in one partition, and a
+// replace never meets the rows it keeps.
 // A row the table cannot hold refuses the whole write (400 `invalid`): a decimal with more than 20 digits before the
 // point or 18 after, a text, bytes or JSON value over 1 MiB.
 //
@@ -54,17 +65,20 @@
 // 1,000 rows or pages of 100. Never inside a transaction. Decimals read back without trailing zeros (`1.5`). 503
 // `unavailable` when the workspace has no lake.
 //
-// Models. A lake table may be computed by the platform from other tables, when the plugin asks: its `model` is a
-// view's query whose row is the table's, over lake tables (the plugin's own its system context reads, or another
-// plugin's it declares and whose owner lets models copy it: `exportToModels`), or over the plugin's own entities and
-// analytic views, or over the history of one of its entities (never lake tables with entities or views).
-// `ctx.lake().refresh(t)` runs it and replaces the whole table with its rows (`{ partition: filter }`: only the
-// partitions the filter names), in one commit; the rows never pass through the plugin. A refresh holds at most
-// 1,000,000 rows (422 `lake_model_rows_limit`: refresh by partition); a text it parses that does not read as its type
-// fails it, naming the column (422 `lake_model_parse`); after the model's declaration changed, a refresh of
+// Models. A lake table may be computed by the platform from other tables (automatically after they change, or when
+// the plugin asks: "Automatic refreshes" below): its `model` is a view's query whose row is the table's, over lake
+// tables (the plugin's own its system context reads, or another plugin's it declares and whose owner lets models copy
+// it: `exportToModels`), or over the plugin's own entities and analytic views, or over the history of one of its
+// entities (never lake tables with entities or views). A refresh replaces the whole table with its rows
+// (`{ partition: filter }`: only the partitions the filter names), in one commit; the rows never pass through the
+// plugin. A refresh holds at most 1,000,000 rows; a model over lake tables only, without a spatial join or a geometry
+// column, past a million rows in at most 200 partitions (422 `lake_model_rows_limit`, `lake_partitions_limit`: refresh
+// by partition); a text it parses that does not read as its type fails it, naming the column (422 `lake_model_parse`);
+// on a table with a key, rows giving a key twice (or a key of a row the refresh keeps) fail it, naming the keys (422
+// `lake_model_duplicate`, read as `lake_duplicate_key`'s); after the model's declaration changed, a refresh of
 // partitions answers how many partitions still hold the earlier declaration's rows (`stalePartitions`): the table mixes
-// them until it is 0. A model over entities or views reads them as
-// the plugin's system context (its `authz:bypass` of `read` must cover every entity under it: 403
+// them until it is 0. A model over entities or views reads them as the plugin's system context (its `authz:bypass` of
+// `read` must cover every entity under it: 403
 // `capability_missing`), from the workspace's analytic copy, and the read is audited: 503 `unavailable` while the copy
 // is not ready or is older than what the table was last computed from (it waits up to 10 s for the copy to catch up:
 // retry later); `asOf` says when its data is from.
@@ -76,10 +90,28 @@
 //       .columns({ day: stockFile.f.loadedOn, sku: stockFile.f.sku, onHand: stockFile.f.onHand.parse('decimal') }),
 //   });
 //   const r = await ctx.lake().refresh(stock, { partition: stock.f.day.eq(day) });   // r.rows, r.asOf
+//
+// Automatic refreshes. A model over lake tables or histories, and a load of an entity stored in OLAP, refresh by
+// themselves (`RefreshPolicy.auto()`, their default): after a table they read changes, the platform runs them in a
+// refresh run, with every model and load that reads them after, in order: once the tables' writes have been quiet for
+// the quiet period (30 s), at once when the request or job run that wrote them settles (`ctx.lake().settle()`), and at
+// the latest after the longest lag (10 minutes), writes still coming or not. `ctx.lake().refresh(t)` of such a model
+// asks for it in the next run (`queued`, its `run`, no rows yet). A model over entities or views refreshes by itself
+// only with a longest lag (`RefreshPolicy.auto().maxLag('15m')`, at least a minute); without one it is manual. A model
+// or load declared `RefreshPolicy.manual()` runs only when the plugin asks.
+//
+//   model: (m) => m.from(stockFile).refresh(RefreshPolicy.auto().quiet('1m')).columns({..}),
+//
+//   const token = await ctx.lake().settle();              // the writer: done writing; pass `token.toString()` on
+//   await ctx.analytics().waitVisible(VisibilityToken.parse(text));   // the reader: its analytic reads see them
+//
+// Wait in the request that reads, or in a follow-up job given the token: never in the job that writes (a retried run
+// would write again, and its own writes keep the refresh waiting while it runs).
 import { checkCall, noted } from "./keys.js";
 import { stringify, encodeMessage, messageFields } from "./codec.js";
-import type { DbLink } from "./db.js";
+import type { DbLink, DbResult } from "./db.js";
 import type { JobInfo, RoleLike } from "./ctx.js";
+import { durationMs, type Duration } from "./declare.js";
 import { RpcError, internal } from "./errors.js";
 import { pascal } from "./names.js";
 import { startQuery, type ModelDecl, type ModelStart, type Query } from "./query.js";
@@ -87,7 +119,7 @@ import { historyOf, type HistoryDef } from "./history.js";
 import { EntityDef, Filter, copyFields, fieldRefs, type FieldRefs, type Infer, type Shape } from "./schema.js";
 
 /** The rows of one write, of one chunk of it, and the bytes of a chunk's rows. */
-export const WRITE_ROWS = 1_000_000;
+export const WRITE_ROWS = 30_000_000;
 export const CHUNK_ROWS = 10_000;
 export const CHUNK_BYTES = 4 << 20;
 
@@ -137,9 +169,10 @@ export interface LakeTableOptions<C extends Shape> {
    */
   exportToModels?: boolean;
   /**
-   * How the platform computes the table, when the plugin asks (`ctx.lake().refresh(t)`): a view's query whose columns
-   * are the table's, each given once (`m.from(stockFile).where(..).columns({..})`; `.unmasked()` to copy masked
-   * columns as they are).
+   * How the platform computes the table: a view's query whose columns are the table's, each given once
+   * (`m.from(stockFile).where(..).columns({..})`; `.unmasked()` to copy masked columns as they are; `.refresh(policy)`
+   * for when it runs: `RefreshPolicy`, automatic over lake tables and histories when not said, manual over entities or
+   * views).
    */
   model?: (m: ModelStart<C>) => ModelDecl<C>;
 }
@@ -199,12 +232,36 @@ export interface Written {
   skipped: boolean;
 }
 
-export interface AppendOptions {
+/**
+ * What a write of a table with a declared key (`key: [..]`) does with a key that is taken: given by two of its rows, by
+ * a row the table has (an append), or by a row a replace keeps (outside its filter). A merge writes over the table's
+ * rows with its keys, as always.
+ *  * `'reject'` (the default): nothing is written: the write is refused with 422 `lake_duplicate_key`, a permanent
+ *    error naming the first 10 keys (`RpcError.duplicateKeys`) and how many (`RpcError.duplicates`).
+ *  * `'last'`: of the write's rows with one key, the last one is kept; a key the table has is still refused as with
+ *    `'reject'` (an append adds new keys only: merge writes over rows). Only on a table with a declared key.
+ */
+export type OnDuplicate = "reject" | "last";
+
+/** The options of a `replace` or a `merge`. */
+export interface WriteOptions {
+  /** What the write does with a taken key (`OnDuplicate`; by default `'reject'`). */
+  onDuplicate?: OnDuplicate;
+}
+
+export interface AppendOptions extends WriteOptions {
   /**
    * The write key (at most 512 bytes): a write whose key the table has had within 32 days adds nothing. In a job's
    * run, by default, the run's id and the number of the append in the run.
    */
   key?: string;
+}
+
+/** The key rule as the platform names it; an unknown one refuses the write before anything is sent. */
+function onDuplicateWire(call: string, rule: OnDuplicate | undefined): "ON_DUPLICATE_REJECT" | "ON_DUPLICATE_LAST" {
+  if (rule === undefined || rule === "reject") return "ON_DUPLICATE_REJECT";
+  if (rule === "last") return "ON_DUPLICATE_LAST";
+  throw internal(new Error(`${call}: onDuplicate is 'reject' or 'last', not ${JSON.stringify(rule)}`));
 }
 
 /** @internal What the lake needs of its context. */
@@ -248,7 +305,8 @@ export class Lake<InRun extends boolean = boolean> {
   /**
    * Runs the model of one of the plugin's lake tables: the platform computes its rows and replaces the whole table
    * with them, or with `{ partition }` (partition columns only, as `replace`'s filter) only the partitions it names,
-   * in one commit.
+   * in one commit. A whole refresh of a model that refreshes automatically (`RefreshPolicy.auto()`) is asked for in the
+   * next refresh run instead (`queued`, its `run`): it runs after the models it reads, and the loads that read it after.
    */
   async refresh<C extends Shape>(table: LakeTableDef<C, false>, options: RefreshOptions<C> = {}): Promise<Refreshed> {
     checkCall("ctx.lake().refresh()", options);
@@ -266,9 +324,218 @@ export class Lake<InRun extends boolean = boolean> {
     const out = r.lakeRefreshed;
     if (!out) throw internal(new Error("the platform answered a lake refresh with something else"));
     const asOf = Number(out.asOf ?? 0);
-    const done: Refreshed = { rows: Number(out.rows ?? 0), stalePartitions: Number(out.stalePartitions ?? 0) };
+    const done: Refreshed = {
+      rows: Number(out.rows ?? 0),
+      stalePartitions: Number(out.stalePartitions ?? 0),
+      run: out.run ?? "",
+      queued: !!out.queued,
+    };
     if (asOf > 0) done.asOf = new Date(asOf);
     return done;
+  }
+
+  /**
+   * Says that the request is done writing the lake: the models and loads that refresh automatically and read what it
+   * wrote need not wait for their quiet period (they run in the next refresh run). Answers a token of what it wrote,
+   * which `ctx.analytics().waitVisible(token)` waits on, in this request or another one (pass it on as text:
+   * `token.toString()`, `VisibilityToken.parse(text)`). A request that never settles is done when it ends; one that
+   * wrote nothing answers a token that is visible at once. Wait in the request that reads, or in a follow-up job given
+   * the token: never in the job that writes (a retried run would write again). 503 `unavailable` when the workspace has
+   * no lake. Never inside a transaction.
+   */
+  async settle(): Promise<VisibilityToken> {
+    const r = await this.link.db.syscall({ lakeSettle: { requestId: this.link.db.requestId } });
+    const out = r.lakeSettled;
+    if (!out) throw internal(new Error("the platform answered a settle with something else"));
+    return new VisibilityToken(new Uint8Array(out.token ?? []));
+  }
+}
+
+/** The mode of a `RefreshPolicy`: by the platform after what it reads changes, or only when the plugin asks. */
+export type RefreshMode = "auto" | "manual";
+
+/**
+ * How the platform refreshes a model (`m.from(..).refresh(policy)`) or a load (`l.from(..).refresh(policy)`).
+ *
+ * `RefreshPolicy.auto()` (the default of a model over lake tables or histories, and of a load): after a table it reads
+ * changes, the platform runs it in a refresh run, with every model and load that reads it after, in order: once its
+ * sources had no write for the quiet period (30 s), once the request that wrote them settles (`ctx.lake().settle()`),
+ * and at the latest after the longest lag (10 minutes). `ctx.lake().refresh(t)` and a snapshot's `.request()` ask for
+ * it in the next run. A model over entities or views has nothing in the lake to watch: it refreshes automatically only
+ * with a longest lag (`RefreshPolicy.auto().maxLag('15m')`, at least a minute), and is manual without one.
+ *
+ * `RefreshPolicy.manual()`: only when the plugin asks.
+ */
+export class RefreshPolicy {
+  private constructor(
+    /** How it refreshes. */
+    readonly mode: RefreshMode,
+    /** @internal */ private readonly quietFor?: Duration,
+    /** @internal */ private readonly maxLagFor?: Duration,
+  ) {}
+
+  /** Refreshed by the platform after what it reads changes. */
+  static auto(): RefreshPolicy {
+    return new RefreshPolicy("auto");
+  }
+
+  /** Refreshed only when the plugin asks (`ctx.lake().refresh(t)`, a snapshot's `.request()`). */
+  static manual(): RefreshPolicy {
+    return new RefreshPolicy("manual");
+  }
+
+  /** How long its sources go without a write before it runs (1 s to 1 hour; 30 s when not said): `'1m'`, `60_000`. */
+  quiet(quiet: Duration): RefreshPolicy {
+    return new RefreshPolicy(this.mode, quiet, this.maxLagFor);
+  }
+
+  /**
+   * The longest it waits after a change of its sources, writes still coming or not (10 s to 1 day; 10 minutes when not
+   * said): `'15m'`, `900_000`. A model over entities or views runs this often.
+   */
+  maxLag(maxLag: Duration): RefreshPolicy {
+    return new RefreshPolicy(this.mode, this.quietFor, maxLag);
+  }
+
+  /** @internal The policy as the descriptor declares it (`refresh`), or what is wrong with it. */
+  describe(): { mode: RefreshMode; quiet_ms?: number; max_lag_ms?: number } | string {
+    const out: { mode: RefreshMode; quiet_ms?: number; max_lag_ms?: number } = { mode: this.mode };
+    for (const [key, name, d] of [["quiet_ms", "quiet", this.quietFor], ["max_lag_ms", "maxLag", this.maxLagFor]] as const) {
+      if (d === undefined) continue;
+      const ms = durationMs(d);
+      if (ms === undefined || ms < 0) return `RefreshPolicy.${name}(${JSON.stringify(d)}) is not a duration ('30s', '15m', or milliseconds)`;
+      out[key] = Math.min(Math.trunc(ms), 0xffff_ffff);
+    }
+    return out;
+  }
+}
+
+/**
+ * What a request wrote to the lake, as `ctx.lake().settle()` answers it: `ctx.analytics().waitVisible(token)` waits
+ * until every automatic model and load downstream of it is built from it. Valid 30 days, in this workspace and plugin
+ * only; as text (`toString()`, `VisibilityToken.parse(text)`) it is URL-safe.
+ */
+export class VisibilityToken {
+  constructor(/** The token's bytes. */ readonly bytes: Uint8Array) {}
+
+  /** A token from its text; 400 `invalid` when the text is not one. */
+  static parse(text: string): VisibilityToken {
+    const t = text.trim();
+    const bytes = Buffer.from(t, "base64url");
+    // the decoder skips what it cannot read: a token's text is exactly its bytes' encoding
+    if (bytes.toString("base64url") !== t) throw new RpcError(400, "invalid", "not a visibility token");
+    return new VisibilityToken(new Uint8Array(bytes));
+  }
+
+  /** The token as URL-safe text (base64url without padding). */
+  toString(): string {
+    return Buffer.from(this.bytes).toString("base64url");
+  }
+}
+
+/** What `waitVisible` found: the refresh run that built the last of it (empty: nothing reads what the token names). */
+export interface Visible {
+  run: string;
+}
+
+/** The options of `ctx.analytics().waitVisible(token, options)`. */
+export interface WaitVisibleOptions {
+  /** Waits at most this long (never past the request's deadline, less a margin to answer in): `'5s'`, `5_000`. */
+  deadline?: Duration;
+}
+
+/** How long before a request's deadline a wait gives up, to answer in time. */
+const WAIT_MARGIN_MS = 2_000;
+/** The longest one answer of the platform waits. */
+const WAIT_MS = 30_000;
+
+const WAITING: Record<string, string> = {
+  WAITING_QUIET: "quiet",
+  WAITING_OPEN_WRITE: "open_write",
+  WAITING_THROTTLED: "throttled",
+  WAITING_CATCHING_UP: "catching_up",
+  "1": "quiet",
+  "2": "open_write",
+  "3": "throttled",
+  "4": "catching_up",
+};
+
+const CLASSES: Record<string, string> = {
+  ERROR_CLASS_TRANSIENT: "transient",
+  ERROR_CLASS_PERMANENT: "permanent",
+  ERROR_CLASS_THROTTLED: "throttled",
+  "1": "transient",
+  "2": "permanent",
+  "3": "throttled",
+};
+
+function visibleState(s: string | number | undefined): "visible" | "pending" | "failed" | "" {
+  switch (s) {
+    case "STATE_VISIBLE":
+    case 1:
+      return "visible";
+    case "STATE_PENDING":
+    case 2:
+      return "pending";
+    case "STATE_FAILED":
+    case 3:
+      return "failed";
+    default:
+      return "";
+  }
+}
+
+/**
+ * @internal `ctx.analytics().waitVisible(token)`: asks until what the token names is visible, it failed, or the
+ * deadline comes.
+ */
+export async function waitVisible(link: DbLink, token: VisibilityToken, options: WaitVisibleOptions = {}): Promise<Visible> {
+  checkCall("ctx.analytics().waitVisible()", options);
+  if (!(token instanceof VisibilityToken)) {
+    throw new RpcError(400, "invalid", "ctx.analytics().waitVisible() takes a VisibilityToken (VisibilityToken.parse(text))");
+  }
+  const now = Date.now();
+  let end = link.deadline ? link.deadline.getTime() - WAIT_MARGIN_MS : Number.POSITIVE_INFINITY;
+  if (options.deadline !== undefined) {
+    const ms = durationMs(options.deadline);
+    if (ms === undefined || ms < 0) {
+      throw new RpcError(400, "invalid", `ctx.analytics().waitVisible(): ${JSON.stringify(options.deadline)} is not a deadline`);
+    }
+    end = Math.min(end, now + ms);
+  }
+  let last: NonNullable<DbResult["analyticsVisible"]> = {};
+  for (;;) {
+    // the whole seconds left, at most 30
+    const left = end === Number.POSITIVE_INFINITY ? WAIT_MS : Math.floor((end - Date.now() - 1) / 1000) * 1000;
+    if (left < 1000) {
+      const details: Record<string, unknown> = { waiting: WAITING[String(last.waiting ?? "")] ?? "", run: last.run ?? "" };
+      const until = Number(last.untilUnixMs ?? 0);
+      if (until > 0) details.until = until;
+      throw new RpcError(503, "visibility_timeout", "what the request wrote is not refreshed yet: retry later", details).withClass(
+        "transient",
+      );
+    }
+    const r = await link.syscall({
+      analyticsWaitVisible: { requestId: link.requestId, token: Buffer.from(token.bytes), waitMs: Math.min(left, WAIT_MS) },
+    });
+    if (!r.analyticsVisible) throw internal(new Error("the platform answered a wait for visibility with something else"));
+    last = r.analyticsVisible;
+    const state = visibleState(last.state);
+    if (state === "visible") return { run: last.run ?? "" };
+    if (state === "failed") {
+      const nodes = last.failed ?? [];
+      const names = nodes.map((n) => (n.code ? `${n.node ?? ""} (${n.code})` : (n.node ?? "")));
+      const failed = nodes.map((n) => ({
+        node: n.node ?? "",
+        code: n.code ?? "",
+        error: n.error ?? "",
+        class: CLASSES[String(n.errorClass ?? "")] ?? "",
+      }));
+      throw new RpcError(422, "lake_refresh_failed", `a refresh of what the request wrote failed: ${names.join(", ")}`, {
+        failed,
+        run: last.run ?? "",
+      }).withClass("permanent");
+    }
   }
 }
 
@@ -285,6 +552,7 @@ export interface RefreshOptions<C extends Shape> {
  * from (none for a model over lake tables; for a model over a history, the moment the lake had the history up to).
  */
 export interface Refreshed {
+  /** The rows written (0 while `queued`). */
   rows: number;
   asOf?: Date;
   /**
@@ -293,6 +561,15 @@ export interface Refreshed {
    * readers see it so: a plugin that must not show a mixed table refreshes every partition first.
    */
   stalePartitions: number;
+  /** The refresh run that runs it (`celobus lake runs show <run>`). */
+  run: string;
+  /**
+   * The model refreshes automatically (`RefreshPolicy.auto()`): it is asked for in the next refresh run, which runs it
+   * and everything downstream in order, and has not run yet (`rows` is 0): wait for it with a visibility token
+   * (`ctx.lake().settle()`, `ctx.analytics().waitVisible(token)`), never by reading the table at once. A whole refresh of
+   * a manual model, or a refresh of partitions, runs at once.
+   */
+  queued: boolean;
 }
 
 type AppendArgs<InRun extends boolean> = InRun extends true
@@ -308,25 +585,45 @@ export class LakeWriter<C extends Shape, InRun extends boolean = boolean> {
 
   /**
    * Swaps the partitions `filter` names (partition columns only) for `rows`; a table without partition columns is
-   * replaced whole with `Filter.all()`.
+   * replaced whole with `Filter.all()`. `{ onDuplicate }` sets its key rule (`OnDuplicate`, by default `'reject'`).
    */
-  replace(filter: Filter<Infer<C>>, rows: Iterable<Infer<C>>): Promise<Written> {
-    return send(this.link, this.table, "REPLACE", filter.node, "", rows);
+  replace(filter: Filter<Infer<C>>, rows: Iterable<Infer<C>>, options: WriteOptions = {}): Promise<Written> {
+    let rule;
+    try {
+      checkCall("ctx.lake().table(t).replace()", options);
+      rule = onDuplicateWire("ctx.lake().table(t).replace()", options.onDuplicate);
+    } catch (e) {
+      return Promise.reject(e);
+    }
+    return send(this.link, this.table, "REPLACE", filter.node, "", rule, rows);
   }
 
-  /** Writes each row over the row with the same key, or adds it. */
-  merge(rows: Iterable<Infer<C>>): Promise<Written> {
-    return send(this.link, this.table, "MERGE", undefined, "", rows);
+  /**
+   * Writes each row over the row with the same key, or adds it. `{ onDuplicate }` sets its key rule (two rows of the
+   * write with one key: `OnDuplicate`, by default `'reject'`).
+   */
+  merge(rows: Iterable<Infer<C>>, options: WriteOptions = {}): Promise<Written> {
+    let rule;
+    try {
+      checkCall("ctx.lake().table(t).merge()", options);
+      rule = onDuplicateWire("ctx.lake().table(t).merge()", options.onDuplicate);
+    } catch (e) {
+      return Promise.reject(e);
+    }
+    return send(this.link, this.table, "MERGE", undefined, "", rule, rows);
   }
 
   /**
    * Adds the rows, once per write key: `{ key }`, or in a job's run by default the run's id and the number of the
    * append in the run. Outside a run an append without a key is refused (400 `invalid`) before anything is sent.
+   * `{ onDuplicate }` sets its key rule (`OnDuplicate`, by default `'reject'`).
    */
   append(rows: Iterable<Infer<C>>, ...args: AppendArgs<InRun>): Promise<Written> {
     const options = (args[0] ?? {}) as AppendOptions;
+    let rule;
     try {
       checkCall("ctx.lake().table(t).append()", options);
+      rule = onDuplicateWire("ctx.lake().table(t).append()", options.onDuplicate);
     } catch (e) {
       return Promise.reject(e);
     }
@@ -342,7 +639,7 @@ export class LakeWriter<C extends Shape, InRun extends boolean = boolean> {
         ),
       );
     }
-    return send(this.link, this.table, "APPEND", undefined, key, rows);
+    return send(this.link, this.table, "APPEND", undefined, key, rule, rows);
   }
 }
 
@@ -353,7 +650,7 @@ export const ROW_BYTES = (68 << 20) - (1 << 20);
  * @internal The rows as chunks of at most `CHUNK_ROWS` rows and `CHUNK_BYTES` bytes, each row its JSON; a row larger
  * than `CHUNK_BYTES` (a large geometry) goes alone in a chunk of its own.
  */
-export function chunks(table: LakeTableDef<any, any>, rows: Iterable<unknown>): Buffer[][] {
+export function chunks(table: LakeTableDef<any, any>, rows: Iterable<unknown>, limit: number = WRITE_ROWS): Buffer[][] {
   const out: Buffer[][] = [[]];
   let size = 0;
   let n = 0;
@@ -363,8 +660,8 @@ export function chunks(table: LakeTableDef<any, any>, rows: Iterable<unknown>): 
       throw new RpcError(422, "bulk_limit", `a row of ${table.messageName()} is over ${ROW_BYTES >> 20} MiB`);
     }
     n += 1;
-    if (n > WRITE_ROWS) {
-      throw new RpcError(422, "lake_rows_limit", `a write holds at most ${WRITE_ROWS} rows: write the rest in another write`);
+    if (n > limit) {
+      throw new RpcError(422, "lake_rows_limit", `a write holds at most ${limit} rows: write the rest in another write`);
     }
     const last = out[out.length - 1]!;
     if (last.length > 0 && (last.length === CHUNK_ROWS || size + b.length > CHUNK_BYTES)) {
@@ -383,6 +680,7 @@ async function send(
   mode: "APPEND" | "REPLACE" | "MERGE",
   filter: unknown,
   key: string,
+  onDuplicate: "ON_DUPLICATE_REJECT" | "ON_DUPLICATE_LAST",
   rows: Iterable<unknown>,
 ): Promise<Written> {
   if (table.options.plugin) {
@@ -407,6 +705,8 @@ async function send(
         mode,
         ...(first && filter ? { filter } : {}),
         key: first ? key : "",
+        // read from the first chunk, as the filter and the key
+        ...(first ? { onDuplicate } : {}),
         rows: parts[i],
         write,
         last: i + 1 === parts.length,

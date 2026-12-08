@@ -115,6 +115,8 @@ message Syscall {
     AccessWho access_who = 58;          // access introspection
     AccessWhy access_why = 59;
     WorkspaceCall workspace_call = 61;      // a workspace operation as the request's caller
+    LakeSettle lake_settle = 62;
+    AnalyticsWaitVisible analytics_wait_visible = 63;
   }
 }
 
@@ -487,10 +489,13 @@ message QueryRead {
 // A write of the calling plugin's own lake table (`ctx.lake().table::<T>()`),
 // sent in chunks: the first chunk has `write` 0 and opens the write, whose id the answer gives (LakeWritten.write);
 // each later chunk names it; the chunk with `last` commits it, in one commit of the lake, or not at all. A chunk
-// carries at most 10,000 rows and 4 MiB of rows (`bulk_limit`); a write at most 1,000,000 rows (`lake_rows_limit`,
-// 422: nothing is written) in at most 1,000 partitions (`lake_partitions_limit`, 422: write fewer partitions at once;
-// nothing is written); a text, bytes or JSON value at most 1 MiB (`invalid`). `table`, `mode`, `filter` and
-// `key` are read from the first chunk. Rows are the table's
+// carries at most 10,000 rows and 4 MiB of rows (`bulk_limit`); a write at most 1,000,000 rows in at most 1,000
+// partitions, or past a million rows at most 30,000,000 rows (5,000,000 on a keyed table with no partition column
+// or one its key does not hold) in at most 200 partitions, at most the workspace's room for a write's files and
+// within an hour (`lake_rows_limit`, `lake_partitions_limit`, 422: write fewer rows or partitions at once; nothing is
+// written; a table with a geometry column: at most 1,000,000 rows); a text, bytes or JSON value at most 1 MiB
+// (`invalid`). `table`, `mode`, `filter`, `key` and
+// `on_duplicate` are read from the first chunk. Rows are the table's
 // row message in the protobuf JSON mapping, as DbCreate's; a row whose field the row message does not have, of the
 // wrong type, or without a partition or key column, refuses the write (`invalid`, nothing is written).
 //  * REPLACE swaps every row `filter` selects for the rows written: `filter` is required and names partition columns
@@ -500,7 +505,9 @@ message QueryRead {
 //    (LakeWritten.skipped). The key is required (`invalid` without one): a write may answer an error although it was
 //    committed, and only its key makes running it again safe.
 //  * MERGE writes each row over the row of the table with the same declared key, or adds it; two rows of the write
-//    with one key refuse it (`invalid`). Only on a table with a declared key.
+//    with one key refuse it (`lake_duplicate_key`, or `invalid` under ON_DUPLICATE_UNSPECIFIED) unless
+//    `on_duplicate` is LAST. Only on a table with a declared key.
+// On a table with a declared key, `on_duplicate` says what a write does with a key that is taken (OnDuplicate).
 // The writes of one table run one at a time across the workspace; one that waits more than 60 s for the others is
 // `lake_busy` (503), as is a plugin's write past 120 commits a minute, or a third write it stages while two are
 // open. A write left without a chunk with rows for 60 s, open for 10 minutes, or whose session ends, is dropped; a
@@ -519,14 +526,50 @@ message LakeWrite {
   // the reason of a system context (`ctx.as_system`); empty: the caller's. A handler of a public endpoint called
   // without a token writes only from a system context (403 `forbidden` otherwise)
   string as_system = 9;
+  // what a write does with rows whose declared key is already taken (read from the first chunk; see OnDuplicate)
+  OnDuplicate on_duplicate = 10;
+}
+// The key rule of a write of a table with a declared key (`key(..)`). Every mode is checked: two rows of the write
+// with one key; an APPEND's rows against the rows the table has; a REPLACE's rows against the rows it keeps (those
+// outside its filter: none when the key contains the partition columns). A MERGE writes over the rows of the table
+// with its keys, as it always did.
+//  * REJECT: a write with a taken key writes nothing and is refused with `lake_duplicate_key` (422, permanent): its
+//    `error_details` name the first 10 keys (`keys`, ordered by the key's values) and how many keys are taken
+//    (`duplicates`).
+//  * LAST: of the rows of the write with one key, the last one sent is kept (the others are dropped; LakeWritten.rows
+//    still counts every row sent); a key the table has is refused as with REJECT (an APPEND never overwrites a row:
+//    merge does). Only on a table with a declared key (`invalid` otherwise).
+//  * UNSPECIFIED (what SDKs before this rule send): for now a write with a taken key is written, and the plugin's log
+//    gets a warning naming the first keys and how many; a merge with two rows of one key is refused (`invalid`), as
+//    before. A later release refuses it as REJECT does.
+// On a table without a declared key nothing is checked (REJECT and UNSPECIFIED change nothing).
+enum OnDuplicate {
+  ON_DUPLICATE_UNSPECIFIED = 0;
+  ON_DUPLICATE_REJECT = 1;
+  ON_DUPLICATE_LAST = 2;
 }
 // The answer to each chunk: the write's id, the rows it holds so far; with the last chunk, whether it was
-// committed, or skipped (an APPEND whose key the table has).
+// committed, or skipped (an APPEND whose key the table has), and the table's version after it (`snapshot`: a number
+// that grows with every change of the lake; 0 before the last chunk, or when it is not known).
 message LakeWritten {
   uint64 write = 1;
   uint64 rows = 2;
   bool committed = 3;
   bool skipped = 4;
+  uint64 snapshot = 5;
+}
+
+// Ends the quiet period of what the request or job run has written so far (`ctx.lake().settle()`), and answers a visibility token of those writes: the lake tables the request wrote, each with
+// its version, bound to the workspace and the plugin, valid 30 days. The models and loads that refresh automatically
+// and read those tables (directly or through other models) start without waiting for their quiet period. The token
+// is opaque: keep it (a job's payload, an entity) and give it to `AnalyticsWaitVisible`, in this request or another
+// one. A request that wrote nothing answers a token that is visible at once. `unavailable` when the workspace has no
+// lake, or its keys have not arrived yet (retry). Never inside a declared transaction.
+message LakeSettle {
+  uint64 request_id = 1;
+}
+message LakeSettled {
+  bytes token = 1;
 }
 
 // Runs the model of one of the calling plugin's lake tables (`ctx.lake().refresh::<T>()`)
@@ -539,10 +582,13 @@ message LakeWritten {
 // table: it waits for the table's other writes, as they wait for it (`lake_busy` after 60 s), counts towards the
 // plugin's 120 commits a minute, and its commit is stopped past 50 s (`lake_time_limit`). A plugin runs one refresh at
 // a time beside its two staged writes (`lake_busy` for a second one while the first runs).
-//  * Its rows: at most 1,000,000 (`lake_model_rows_limit`, 422: refresh fewer partitions at once), in at most 1,000
-//    partitions (`lake_partitions_limit`, 422); a text a model
-//    parses that does not read as its type fails the refresh, naming the column (`lake_model_parse`, 422); nothing
-//    is written either way.
+//  * Its rows: at most 1,000,000 in at most 1,000 partitions; a model over lake tables only, without a spatial join
+//    or a geometry column, past a million rows in at most 200 partitions and the workspace's room for a write's files
+//    (`lake_model_rows_limit`, `lake_partitions_limit`, 422: refresh fewer partitions at once); a text a model
+//    parses that does not read as its type fails the refresh, naming the column (`lake_model_parse`, 422); on a
+//    table with a declared key, rows that give one key twice, or a key of a row the refresh keeps (outside its
+//    partitions), fail it (`lake_model_duplicate`, 422, the keys in `error_details` as `lake_duplicate_key`'s);
+//    nothing is written either way.
 //  * After the model's declaration changed (a new version of the plugin computes the table otherwise), a whole
 //    refresh makes every row the new declaration's; a refresh of partitions replaces those it names, and its answer
 //    says how many partitions still hold an earlier declaration's rows (`stale_partitions`): the table mixes the two
@@ -576,37 +622,52 @@ message LakeRefresh {
 // The rows written, and the time (unix milliseconds) of the analytic copy's data a model over entities or views
 // read (0 for a model over lake tables). `stale_partitions`: after a refresh of partitions, how many partitions the
 // table still holds that an earlier declaration of the model computed (0: every row is this declaration's).
+// `run`: the id of the refresh run the call is recorded in (`celobus lake runs show <run>`). A table whose model
+// refreshes automatically (`refresh` `auto` in the descriptor: `RefreshPolicy` auto, the SDKs' default for a model
+// over lake tables or histories) is not refreshed by a whole refresh: it asks for the model in the next run
+// (`queued`, with no rows yet), which refreshes the models it depends on first and the loads that read it after. A
+// reader waits for it with the visibility token of the writes it reads (`LakeSettle` in the request that wrote them,
+// `AnalyticsWaitVisible`), never by reading the table at once. A refresh of partitions runs at once.
 message LakeRefreshed {
   uint64 rows = 1;
   int64 as_of = 2;
   uint64 stale_partitions = 3;
+  string run = 4;
+  bool queued = 5;
 }
 
-// Asks for a new snapshot of the workspace's analytic copy that loads some of the calling plugin's entities stored in
+// Asks for an update of the workspace's analytic copy that loads some of the calling plugin's entities stored in
 // OLAP from the lake: `ctx.analytics().snapshot().load::<E>().request()`.
 // An entity stored in OLAP (`storage` `olap` in the descriptor) is read only by the analytic engine; its rows are
-// what its load (the descriptor's `loads`: a query over lake tables and histories) gave when a snapshot last ran it.
-// Nothing else writes it, and between two snapshots that load it it does not change, whatever happens in the lake.
-// The call returns at once with a ticket; the snapshot is made later, in the background, and takes effect for the
-// whole workspace (`AnalyticsLoadStatus` says when).
+// what its load (the descriptor's `loads`: a query over lake tables and histories) gave when an update last ran it.
+// Nothing else writes it, and between two updates that load it it does not change, whatever happens in the lake.
+// The call returns at once with a ticket; the load runs later, in the background, and takes effect for the whole
+// workspace at once (`AnalyticsLoadStatus` says when): the loaded entities' rows are replaced in the analytic copy in
+// place, every analytic read sees them all before or all after, and the rest of the copy is not rebuilt. The copy is
+// made whole again instead when it cannot be updated in place (an upgrade of the platform) or when the rows loaded
+// since it was last made whole are more than it holds (an entity that is most of the copy: about every other load).
 //  * `entities` names the plugin's own entities stored in OLAP (at least one, each with its load; `invalid`
 //    otherwise). A request that arrives while the plugin has one waiting is merged into it: the answer is that ticket,
-//    its entities widened. A request that arrives while a snapshot is being made waits for the next one. Requests of
-//    several plugins share one snapshot; the entities other plugins loaded, and this plugin's entities it does not
+//    its entities widened. A request that arrives while an update is being made waits for the next one. Requests of
+//    several plugins share one update; the entities other plugins loaded, and this plugin's entities it does not
 //    name, are carried into it as they are.
-//  * Snapshots with loads are at least 10 minutes apart (requests in between wait and share the next); a workspace
-//    makes at most 48 a day, and one plugin's loads are in at most 12 of them, failed ones included (the
-//    installation may set other bounds): `analytic_load_limit` (429) past either. A plugin asks at most 30 times a
-//    minute (`analytic_load_limit`); the same request again within a second is answered with the same ticket.
+//  * Updates with loads are at least 30 seconds apart (requests in between wait and share the next); a workspace's
+//    loads ship at most 20 GiB of rows a day (`analytic_load_limit`, 429, past it), and while another plugin's
+//    request waits, a plugin whose loads took more than half of what remains of the day's waits for it. Whole
+//    snapshots made for loads instead are at least 10 minutes apart, at most 48 a day, one plugin's loads in at most
+//    12 of them, failed ones included (`analytic_load_limit` past either). The installation may set other bounds. A
+//    plugin asks at most 30 times a minute (`analytic_load_limit`); the same request again within a second is
+//    answered with the same ticket. The loads that refresh automatically, asked for by their refresh run, count
+//    against these bounds as the plugin's own requests do.
 //  * Each load runs as the plugin's system context and is audited (who asked, which lake tables it read): the
 //    plugin's own lake tables and histories it reads are declared to be read so (`system_read`,
 //    `history_read_as_system`), another plugin's lake table only when its owner lets other plugins copy it
 //    (`export_models` of the owner's version installed then). It replaces the entity's rows whole.
-//  * Bounds of one load: 1,000,000 rows and 1 GiB of values (`analytic_load_rows_limit`: narrow the load's filter),
+//  * Bounds of one load: 50,000,000 rows and 1 GiB of values (`analytic_load_rows_limit`: narrow the load's filter),
 //    50 s of reading the lake (`analytic_load_time_limit`); two rows with the same key (`olap_key`) are
 //    `analytic_load_duplicate`; a row without a value of a field that is not optional, or a value that is not of its
 //    field's type (a text its load parses), is `analytic_load_invalid`. A load that fails leaves its entity as it
-//    was; the other loads of the snapshot stand.
+//    was; the other loads of the same update stand.
 // `unavailable` when the workspace has no analytic copy, no lake or no object storage for snapshots. Never inside a
 // declared transaction.
 message AnalyticsLoad {
@@ -622,32 +683,86 @@ message AnalyticsLoad {
 // The SDKs' wait in a request ends before its deadline (`analytic_load_pending`, 503, with the ticket's `not_before`);
 // in a job's run it waits within the run's timeout.
 // A plugin has at most 16 such waits at once (`analytic_load_busy`, 503, past it: retry).
+// A request of a load that refreshes automatically answers a ticket without an id and with its `run`: its status is
+// asked by `run` (and an empty `ticket`) until the run has asked for the load, then it answers that ticket.
 message AnalyticsLoadStatus {
   uint64 request_id = 1;
   string ticket = 2;
   uint32 wait_ms = 3;
+  string run = 4;
 }
 
-// A request for loads, as it stands. PENDING: waiting for the next snapshot; BUILDING: a snapshot that runs its loads
-// is being made or adopted; DONE: the snapshot that loaded every entity it names is the workspace's, and the analytic
-// reads of the plugin that asks answer from it (until they do, the ticket answers BUILDING: wait, then read); FAILED: a load failed (`loads` says which and why; the others of the snapshot
-// stand), or the snapshot could not be made (`code` `analytic_load_failed`).
+// A request for loads, as it stands. PENDING: waiting for the next update; BUILDING: an update (or a snapshot) that
+// runs its loads is being made or applied; DONE: the update that loaded every entity it names is the workspace's, and
+// the analytic reads of the plugin that asks answer from it (until they do, the ticket answers BUILDING: wait, then
+// read); FAILED: a load failed (`loads` says which and why; the others of the update stand), or the update could not
+// be made (`code` `analytic_load_failed`).
 message AnalyticsTicket {
   string ticket = 1;
   enum State { PENDING = 0; BUILDING = 1; DONE = 2; FAILED = 3; }
   State state = 2;
-  uint64 generation = 3;                  // the snapshot that ran its loads (0 before)
-  repeated AnalyticsLoadOutcome loads = 4; // one per entity, once the snapshot ran its loads
+  uint64 generation = 3;                  // the update (or snapshot) that ran its loads (0 before)
+  repeated AnalyticsLoadOutcome loads = 4; // one per entity, once the update ran its loads
   string code = 5;                        // FAILED: the first failure's code
   string error = 6;                       // FAILED: why
   int64 requested_at = 7;                 // unix milliseconds
   int64 finished_at = 8;                  // unix milliseconds; 0 before it ended
   repeated string entities = 9;           // the entities it loads
-  int64 not_before = 10;                  // PENDING: unix milliseconds, the earliest its snapshot may begin (builds
+  int64 not_before = 10;                  // PENDING: unix milliseconds, the earliest its update may begin (updates
                                           // with loads are spaced: the next slot, or now); 0 otherwise
+  // the refresh run the request is recorded in. A load that refreshes automatically (`RefreshPolicy` auto) is not
+  // asked for by the call: it is forced into the next run, after the models it reads; until that run asks for it,
+  // the ticket has no id, is PENDING and names its run
+  string run = 11;
 }
 
-// One entity's load in a snapshot: its rows and when they were read from the lake, or why it failed (`code`).
+// Waits until what a visibility token names (`LakeSettle`) is visible to the analytic reads of this request: every
+// model and load that refreshes automatically and reads those tables, directly or through other models, has been
+// built from them or later versions, and the update of the analytic copy with those loads is the one this request
+// reads (`ctx.analytics().wait_visible(token)`). `wait_ms` (at most 30,000) waits that long before it answers
+// PENDING; 0 answers now. The SDKs call again until the caller's deadline (`VisibilityTimeout`, transient, after it).
+// Models and loads that refresh by hand (`RefreshPolicy` manual) are not waited for. A token of another workspace or
+// plugin, changed, or older than 30 days is `invalid`. Never inside a declared transaction.
+message AnalyticsWaitVisible {
+  uint64 request_id = 1;
+  bytes token = 2;
+  uint32 wait_ms = 3;
+}
+// VISIBLE: every model and load downstream of the token's tables is built from them. PENDING: not yet; `waiting`
+// says why and `until_unix_ms` when it is expected to move on (0: not known). FAILED: a model or load downstream
+// failed after the token's writes and is not retried until one of its sources changes (`failed`: each, with its
+// error; another plugin's node is named, its error left out).
+message AnalyticsVisible {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_VISIBLE = 1;
+    STATE_PENDING = 2;
+    STATE_FAILED = 3;
+  }
+  enum Waiting {
+    WAITING_UNSPECIFIED = 0;
+    WAITING_QUIET = 1;        // the tables' writes are recent: the run starts once they are quiet (or settled)
+    WAITING_OPEN_WRITE = 2;   // a write of a table it reads is still open (a request or job run that wrote it runs)
+    WAITING_THROTTLED = 3;    // the workspace's refresh time of the hour is spent: the run starts at `until_unix_ms`
+    WAITING_CATCHING_UP = 4;  // built: the analytic copy this request reads has not caught up with it yet
+  }
+  State state = 1;
+  string run = 2;                  // the run that builds (or built, or failed) what is waited for, when there is one
+  repeated NodeOutcome failed = 3;
+  Waiting waiting = 4;
+  int64 until_unix_ms = 5;
+}
+// One model or load of a refresh run that failed: `node` is `<plugin>.<table>` for a model, `<plugin>.<entity>` for a
+// load; `code`, `error` and `details` as the refused call would have answered them.
+message NodeOutcome {
+  string node = 1;
+  ErrorClass error_class = 2;
+  string code = 3;
+  string error = 4;
+  DbErrorDetails details = 5;
+}
+
+// One entity's load in an update: its rows and when they were read from the lake, or why it failed (`code`).
 message AnalyticsLoadOutcome {
   string entity = 1;
   uint64 rows = 2;
@@ -1410,8 +1525,9 @@ message Invoke {
 // job's message, `at` more than a year ahead), `payload_too_large` (over 64 KiB: put larger input in an entity and
 // pass its id), `queue_full` (429: 10,000 pending runs of the plugin), `missing_role` (the caller holds none of the
 // job's `roles`; a job without roles is enqueued by the system only: a schedule, a run as the system, code with no
-// caller), `cancelled` (the request or run making the call has ended or was aborted). A singleton enqueue inside a
-// transaction may wait for a concurrent transaction enqueuing the same key.
+// caller), `cancelled` (the request or run making the call has ended or was aborted), `invalid` (a `coalesce` key
+// over 200 bytes). A singleton or coalesced enqueue inside a transaction may wait for a concurrent transaction
+// enqueuing the same key.
 message JobEnqueue {
   string job = 1;                // the job's key in the plugin (`remind_unpaid`)
   string payload = 2;            // the job's message, protobuf JSON mapping
@@ -1430,12 +1546,26 @@ message JobEnqueue {
   // without a token enqueues only from a system context (403 `forbidden` otherwise); a call of an agent's delegated
   // run enqueues nothing, in any context (403 `forbidden`)
   string as_system = 8;
+  // non-empty (at most 200 bytes): at most one pending run per key and job, and at most one running. An enqueue
+  // while a run of the key is pending joins it: that run takes this payload (and this caller, who it runs as),
+  // its due time becomes the earlier of the two, and the answer is its id with `replaced`. A run of the key is
+  // started only when no other run of the key is running, so a key has at most one running run and one waiting
+  // behind it. A run of the key that fails and is due a retry while another run of the key is pending is not
+  // retried: it ends `cancelled` with the code `coalesced`, folded into the pending run, which runs with the newer
+  // payload. With `singleton` too, the singleton key is decided first: a taken singleton key answers its run
+  // (`existing`) and changes nothing. Payloads that must not replace each other take a key per payload (the
+  // record's id, a URL). In a transaction the rule holds at its commit: a concurrent transaction enqueuing the
+  // same key waits for it
+  string coalesce = 9;
 }
-// existing: the key was taken by an earlier run, whose id and state are returned (its payload is kept, not replaced)
+// existing: the singleton key was taken by an earlier run, whose id and state are returned (its payload is kept, not
+// replaced). replaced: the coalesce key had a pending run, which took this payload; its id is returned (state
+// `pending`)
 message JobEnqueued {
   string run_id = 1;
   bool existing = 2;
   RunState state = 3;
+  bool replaced = 4;
 }
 // The state of a run. `failed` means failed for good: its retries used up, or it failed as permanent.
 enum RunState {
@@ -1682,14 +1812,41 @@ message SyscallResult {
     AccessList access_list = 38;            // AccessWho
     AccessExplanation access_explanation = 39;  // AccessWhy
     WorkspaceCallResult workspace_call = 40;    // WorkspaceCall
+    LakeSettled lake_settled = 42;              // LakeSettle
+    AnalyticsVisible analytics_visible = 43;    // AnalyticsWaitVisible
   }
   DbErrorDetails error_details = 17;        // with some `error` codes of the Db* calls
+  // whether calling again can succeed, for the codes the platform knows (see ErrorClass)
+  ErrorClass error_class = 41;
+}
+
+// What a refused call's `error` says about calling again.
+//  * PERMANENT: the same call fails the same way however often it is made (`invalid`, `lake_duplicate_key`,
+//    `lake_model_duplicate`, `lake_model_parse`, the size limits such as `lake_rows_limit`, `bulk_limit` or
+//    `query_rows_limit`): the SDKs end a job's run that fails with it as permanent, not retried.
+//  * TRANSIENT: the call may succeed later (`unavailable`, `lake_busy`, `lake_time_limit`).
+//  * THROTTLED: the plugin called too often; it may succeed later, after a pause.
+//  * UNSPECIFIED: the platform does not say (a plugin's own decision, by the code).
+enum ErrorClass {
+  ERROR_CLASS_UNSPECIFIED = 0;
+  ERROR_CLASS_TRANSIENT = 1;
+  ERROR_CLASS_PERMANENT = 2;
+  ERROR_CLASS_THROTTLED = 3;
 }
 
 message DbErrorDetails {
   int64 current_version = 1;   // version_conflict
   string column = 2;           // unique_conflict; the column of an invalid value
   uint32 row = 3;              // the row of a write's invalid value, from 1 (0: not a row's)
+  // lake_duplicate_key, lake_model_duplicate: the first 10 taken keys, ordered by their values, and how many keys
+  // are taken in all
+  repeated KeyTuple keys = 4;
+  uint64 duplicates = 5;
+}
+// A key's values in the order of the table's key columns, each as text (a date `2026-11-20`, a number `42`, a time
+// `2026-11-20 09:30:00+00`).
+message KeyTuple {
+  repeated string parts = 1;
 }
 
 message Empty {}

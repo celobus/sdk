@@ -1,7 +1,8 @@
 // Runtime errors of a handler, mapped to an HTTP status and the platform error body
 // `{ "code": "...", "message": "...", "details": {...} }`. Anything else a handler throws is 500 `internal`,
 // with its message hidden from the caller and written to the log. In a job's handler an error fails the attempt, and
-// the run is retried unless the error is permanent (`permanent(..)`, `.asPermanent()`, or an input-class code).
+// the run is retried unless the error is permanent (`permanent(..)`, `.asPermanent()`, a refusal the platform classes
+// permanent (`errorClass`: `lake_duplicate_key`, the size limits, ..), or an input-class code).
 import { fieldKeys, type AnyField } from "./schema.js";
 
 export type ErrorDetails = Record<string, unknown>;
@@ -9,9 +10,20 @@ export type ErrorDetails = Record<string, unknown>;
 /** The codes of input-class errors: a job's attempt failing with one of them is not retried. */
 const PERMANENT_CODES = new Set(["invalid", "not_found", "permission_denied", "payload_invalid"]);
 
+/**
+ * What a refusal of the platform says about calling again (`RpcError.errorClass`):
+ *  * `permanent`: the same call fails the same way again (`invalid`, `lake_duplicate_key`, `lake_model_duplicate`,
+ *    `lake_model_parse`, the size limits such as `lake_rows_limit`): a job's run failing with it is not retried.
+ *  * `transient`: the call may succeed later (`unavailable`, `lake_busy`, `lake_time_limit`).
+ *  * `throttled`: the plugin called too often; the call may succeed after a pause.
+ *  * `unspecified`: not said: the plugin's own error, or a refusal the platform does not class (judge it by its code).
+ */
+export type ErrorClass = "unspecified" | "transient" | "permanent" | "throttled";
+
 /** An error with a status, a stable code and details: what the caller receives. */
 export class RpcError extends Error {
   private marked = false;
+  private refusalClass: ErrorClass = "unspecified";
 
   constructor(
     readonly status: number,
@@ -31,11 +43,41 @@ export class RpcError extends Error {
   }
 
   /**
-   * Whether a job's run that fails with this error is not retried: marked permanent, or an input-class error
-   * (`invalid`, `not_found`, `permission_denied`, `payload_invalid`).
+   * What the platform said of calling again, when it refused a call (`unspecified` for the plugin's own errors and the
+   * refusals it does not class).
+   */
+  get errorClass(): ErrorClass {
+    return this.refusalClass;
+  }
+
+  /** @internal The same error with the class the platform gave its refusal. */
+  withClass(errorClass: ErrorClass): this {
+    this.refusalClass = errorClass;
+    return this;
+  }
+
+  /**
+   * Whether a job's run that fails with this error is not retried: marked permanent, a refusal the platform classes
+   * permanent (`errorClass`), or an input-class error (`invalid`, `not_found`, `permission_denied`, `payload_invalid`).
    */
   get permanent(): boolean {
-    return this.marked || PERMANENT_CODES.has(this.code);
+    return this.marked || this.errorClass === "permanent" || PERMANENT_CODES.has(this.code);
+  }
+
+  /**
+   * `lake_duplicate_key`, `lake_model_duplicate`: the first taken keys (each its values as text, in the order of the
+   * table's key columns), from `details.keys`; empty for other errors.
+   */
+  get duplicateKeys(): string[][] {
+    const keys = this.details.keys;
+    if (!Array.isArray(keys)) return [];
+    return keys.map((k) => (Array.isArray(k) ? k.map((p) => (typeof p === "string" ? p : String(p ?? ""))) : []));
+  }
+
+  /** `lake_duplicate_key`, `lake_model_duplicate`: how many keys were taken in all (`details.duplicates`); 0 otherwise. */
+  get duplicates(): number {
+    const n = this.details.duplicates;
+    return typeof n === "number" ? n : 0;
   }
 
   /** The response body. */

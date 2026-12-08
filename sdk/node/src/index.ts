@@ -42,11 +42,16 @@
 // partition: ['day'], key: ['day', 'sku'], read: [analyst] })`, listed in `plugin({ layers: { core }, lakeTables:
 // { stock } })`, written with `ctx.lake().table(stock).replace(..)`, `.append(rows, { key })` or `.merge(rows)`, read
 // with `ctx.lake().query(stock)`; a table computed by the platform declares its `model: (m) => m.from(stockFile)
-// ..columns({..})` and is refreshed with `ctx.lake().refresh(stock)`. An entity keeps its history with
+// ..columns({..})`; models and loads refresh automatically after the tables they read change (`RefreshPolicy.auto()`,
+// their default over lake tables and histories: after a quiet period of 30 s, at the latest after 10 minutes), or
+// only when asked (`RefreshPolicy.manual()`, `ctx.lake().refresh(stock)`); a writer settles its writes
+// (`ctx.lake().settle()` → a `VisibilityToken`) and a reader waits until they are visible to its analytic reads
+// (`ctx.analytics().waitVisible(token)`). An entity keeps its history with
 // `entity({ history: { layer: audit, read: [analyst] }, columns: { status: t.text().history() } })`, read with
 // `ctx.lake().history(ticket)` (`historyOf(ticket).f.validFrom`, `.eachDay()`). An entity stored in OLAP
-// (`entity({ storage: 'olap', olapKey: [..], load: (l) => l.from(mart)..columns({..}) })`) is filled when the plugin
-// asks (`ctx.analytics().snapshot().load(e).request()` → a `Ticket`) and read with `ctx.analytics().query(e)`.
+// (`entity({ storage: 'olap', olapKey: [..], load: (l) => l.from(mart)..columns({..}) })`) is filled automatically
+// after the tables its load reads change, or when the plugin asks (`ctx.analytics().snapshot().load(e).request()` → a
+// `Ticket`), and read with `ctx.analytics().query(e)`.
 // Geodata: a `t.geometry()` column holds a GeoJSON geometry (`point(lon, lat)`, `geometry(text | bytes)`); lake and
 // analytic queries, views, models and loads test it (`geom.within(..)`, `.dwithin(p, 5000)`, `.inBox(w, s, e, n)`),
 // measure it (`.distance(p)`, `.area()`, `.simplify(m)`) and join on it (`join(district, poi.f.geom.within(
@@ -245,6 +250,7 @@ export {
   unauthenticated,
   unavailable,
   type DomainErrorKind,
+  type ErrorClass,
   type ErrorDetails,
 } from "./errors.js";
 export {
@@ -312,12 +318,19 @@ export {
   LakeTableDef,
   LakeWriter,
   LayerDef,
+  RefreshPolicy,
+  VisibilityToken,
   lakeTable,
   layer,
   type AppendOptions,
+  type RefreshMode,
+  type Visible,
+  type WaitVisibleOptions,
   type LakeRow,
   type LakeTableOptions,
   type LayerOptions,
+  type OnDuplicate,
+  type WriteOptions,
   type Written,
   type RefreshOptions,
   type Refreshed,

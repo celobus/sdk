@@ -33,7 +33,23 @@ export interface DbResult {
   /** The answer to a chunk of a lake write (`lake.ts`). */
   lakeWritten?: { write: string | number; rows: string | number; committed: boolean; skipped: boolean } | null;
   /** The answer to a refresh of a lake table's model (`lake.ts`): its rows, and its data's time (unix ms, 0: none). */
-  lakeRefreshed?: { rows?: string | number; asOf?: string | number; stalePartitions?: string | number } | null;
+  lakeRefreshed?: {
+    rows?: string | number;
+    asOf?: string | number;
+    stalePartitions?: string | number;
+    run?: string;
+    queued?: boolean;
+  } | null;
+  /** The answer to a settle (`lake.ts`): the token of what the request wrote. */
+  lakeSettled?: { token?: Uint8Array | null } | null;
+  /** The answer to a wait for visibility (`lake.ts`). */
+  analyticsVisible?: {
+    state?: string | number;
+    run?: string;
+    failed?: { node?: string; errorClass?: string | number | null; code?: string; error?: string }[] | null;
+    waiting?: string | number;
+    untilUnixMs?: string | number;
+  } | null;
 }
 
 /** How a lock read waits for a row another transaction holds. */

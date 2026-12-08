@@ -1293,6 +1293,24 @@ impl Plugin {
                         };
                         m.columns.sort_by_key(|c| at(&c.name));
                     }
+                    // how it refreshes, always said: automatic, or manual over entities or views without a longest lag
+                    if m.refresh.is_none() {
+                        let over_copy = m.source_names().iter().any(|n| {
+                            reg.entities.iter().any(|e| e.name == *n)
+                                || self
+                                    .views
+                                    .iter()
+                                    .any(|(_, _, v)| v.as_ref().is_ok_and(|v| v.name == *n))
+                        });
+                        m.refresh = Some(
+                            if over_copy {
+                                crate::lake::RefreshPolicy::manual()
+                            } else {
+                                crate::lake::RefreshPolicy::auto()
+                            }
+                            .policy(),
+                        );
+                    }
                     lake_models.push(m);
                 }
                 Err(e) => err(
@@ -1317,6 +1335,9 @@ impl Plugin {
                                 .unwrap_or(usize::MAX)
                         };
                         l.columns.sort_by_key(|c| at(&c.name));
+                    }
+                    if l.refresh.is_none() {
+                        l.refresh = Some(crate::lake::RefreshPolicy::auto().policy());
                     }
                     loads.push(l);
                 }

@@ -1,5 +1,6 @@
 // Entities stored in OLAP: an entity whose rows are kept in the workspace's analytic copy only, filled by its load (a
-// query over lake tables and histories) when the plugin asks for a snapshot of the copy that loads it.
+// query over lake tables and histories) automatically after the tables it reads change, or when the plugin asks for an
+// update of the copy that loads it.
 //
 //   export const storeMetric = entity({
 //     storage: 'olap',
@@ -23,15 +24,23 @@
 // gone until the plugin asks again), a reinstall, a changed load or entity, or a withdrawn consent of a lake table's
 // owner. So request loads from a scheduled job, not once at install.
 //
-// The request answers a `LoadTicket` at once; the snapshot is made in the background. A request while the plugin has one
-// waiting is merged into it; snapshots with loads are at least 10 minutes apart (requests in between wait and share
-// the next); a workspace makes at most 48 a day and a plugin's loads are in at most 12 of them (429
-// `analytic_load_limit` past either, or past 30 requests a minute). `ticket.status()` asks now, `ticket.wait()` waits
-// for its end: `done` once the plugin's analytic reads answer from the snapshot that loaded it (a read right after
-// the wait sees the rows), `failed` with the load's error: 422 `analytic_load_rows_limit` (over 1,000,000 rows or
-// 1 GiB), `analytic_load_time_limit` (over 50 s), `analytic_load_duplicate` (a key twice), `analytic_load_invalid` (a
-// row its entity cannot hold), 503 `analytic_load_failed` (the snapshot could not be made). A plugin waits on at most
-// 16 tickets at once (503 `analytic_load_busy`: retry).
+// The request answers a `LoadTicket` at once; the load runs in the background and replaces the entity's rows in the
+// analytic copy in place. A request while the plugin has one waiting is merged into it; updates with loads are at
+// least 30 seconds apart (requests in between wait and share the next); a workspace's loads ship at most 20 GiB a day,
+// automatic ones included (429 `analytic_load_limit` past it, or past 30 requests a minute). The copy is made whole
+// instead in an upgrade of the platform or when the rows loaded since it last was are more than it holds: then 10
+// minutes apart, 48 a day, a plugin's in 12. `ticket.status()` asks now, `ticket.wait()` waits for its end: `done`
+// once the plugin's analytic reads answer from the update that loaded it (a read right after the wait sees the rows),
+// `failed` with the load's error: 422 `analytic_load_rows_limit` (over 50,000,000 rows or 1 GiB),
+// `analytic_load_time_limit` (over 50 s), `analytic_load_duplicate` (a key twice), `analytic_load_invalid` (a row its
+// entity cannot hold), 503 `analytic_load_failed` (the update could not be made). A plugin waits on at most 16
+// tickets at once (503 `analytic_load_busy`: retry).
+//
+// A load refreshes automatically when it does not say otherwise (`l.from(..).refresh(RefreshPolicy.auto())`, `lake.ts`):
+// after the lake tables it reads change, in the refresh run that rebuilds the models it reads, with the run's other
+// automatic loads in one update. A request for such a load asks for it in the next refresh run instead: its ticket
+// names the run (`run`) and has no id until the run asks for the update; `wait()` follows it by its run meanwhile.
+// After a write, `ctx.lake().settle()` and `ctx.analytics().waitVisible(token)` wait for the loads it feeds.
 import type { DbLink } from "./db.js";
 import { RpcError, internal } from "./errors.js";
 import { EntityDef, entityNames, foreignPlugin } from "./schema.js";
@@ -51,8 +60,11 @@ export interface Loaded {
 
 /** A ticket as the platform last answered it. */
 export interface LoadTicketStatus {
+  /** empty while the refresh run of automatic loads has not asked for their update yet (`run`) */
   id: string;
   state: LoadTicketState;
+  /** the refresh run its automatic loads run in (empty: the loads are manual) */
+  run: string;
   /** the snapshot that ran its loads (0 before) */
   generation: number;
   /** the entities it loads */
@@ -63,13 +75,14 @@ export interface LoadTicketStatus {
   error: string;
   requestedAt?: Date;
   finishedAt?: Date;
-  /** a pending ticket: the earliest its snapshot may begin (snapshots with loads are spaced: the next slot, or now) */
+  /** a pending ticket: the earliest its update may begin (updates with loads are spaced: the next slot, or now) */
   notBefore?: Date;
 }
 
 /** @internal An `AnalyticsTicket` as the session decodes it. */
 interface WireTicket {
   ticket?: string;
+  run?: string;
   state?: string | number;
   generation?: string | number;
   entities?: string[];
@@ -93,6 +106,7 @@ function statusOf(t: WireTicket): LoadTicketStatus {
     typeof t.state === "number" ? STATES[t.state] : (String(t.state ?? "PENDING").toLowerCase() as LoadTicketState);
   const out: LoadTicketStatus = {
     id: t.ticket ?? "",
+    run: t.run ?? "",
     state: STATES.includes(state as LoadTicketState) ? (state as LoadTicketState) : "pending",
     generation: Number(t.generation ?? 0),
     entities: [...(t.entities ?? [])],
@@ -160,10 +174,13 @@ export class LoadTicket {
   /** A ticket of the plugin by its id (one a request answered earlier, perhaps in another call). */
   static of(ctx: { analytics(): { snapshot(): Snapshot } }, id: string): LoadTicket {
     const link = ctx.analytics().snapshot().link;
-    return new LoadTicket(link, { id, state: "pending", generation: 0, entities: [], loads: [], code: "", error: "" });
+    return new LoadTicket(link, { id, state: "pending", run: "", generation: 0, entities: [], loads: [], code: "", error: "" });
   }
 
-  /** The ticket's id (another call may follow it: `LoadTicket.of(ctx, id)`). */
+  /**
+   * The ticket's id (another call may follow it: `LoadTicket.of(ctx, id)`); empty while a ticket of automatic loads
+   * waits for its refresh run to ask for their update (`last.run`).
+   */
   get id(): string {
     return this.current.id;
   }
@@ -174,8 +191,10 @@ export class LoadTicket {
   }
 
   private async ask(waitMs: number): Promise<LoadTicketStatus> {
+    const { id, run } = this.current;
+    // a ticket of automatic loads is followed by its run until the run asks for their update
     const r = (await this.link.syscall({
-      analyticsLoadStatus: { requestId: this.link.requestId, ticket: this.current.id, waitMs },
+      analyticsLoadStatus: { requestId: this.link.requestId, ticket: id, waitMs, ...(id === "" ? { run } : {}) },
     })) as { analyticsTicket?: WireTicket | null };
     if (!r.analyticsTicket) throw internal(new Error("the platform answered a ticket's state with something else"));
     this.current = statusOf(r.analyticsTicket);
@@ -189,7 +208,8 @@ export class LoadTicket {
 
   /**
    * Waits until the ticket ends: its state when every load ran, the failure's error otherwise (the other loads of the
-   * snapshot stand). A request made within ten minutes of the last snapshot with loads waits for the next one: in an
+   * update stand). A request made within 30 seconds of the last update with loads (ten minutes when the loads make
+   * the copy whole again) waits for the next one, and one of automatic loads waits for its refresh run first: in an
    * endpoint, answer the ticket and let the caller ask later. In an endpoint the wait ends before the request's
    * deadline: 503 `analytic_load_pending` (`ticketPending`) when the ticket has not ended by then; in a job's run it
    * waits within the run's timeout.
@@ -234,7 +254,9 @@ export class Snapshot {
 
   /**
    * Asks for the snapshot: answers at once with its `LoadTicket` (a request while the plugin has one waiting is merged into
-   * that one). Between two snapshots that load an entity its rows do not change, whatever happens in the lake.
+   * that one). Between two snapshots that load an entity its rows do not change, whatever happens in the lake. The loads
+   * that refresh automatically (`RefreshPolicy.auto()`) are asked for in the next refresh run instead, after the models
+   * they read: the ticket names the run (`last.run`) and has its id once the run asks.
    */
   async request(): Promise<LoadTicket> {
     if (this.error) throw new RpcError(400, "invalid", this.error);

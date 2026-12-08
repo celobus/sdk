@@ -138,6 +138,7 @@ fn lake_platform() -> (Ctx, Seen) {
                 rows: *n,
                 committed: w.last && w.key != "seen",
                 skipped: w.last && w.key == "seen",
+                ..Default::default()
             }))
         }
         syscall::Call::Query(_) => Ok(syscall_result::Result::DbRows(pb::DbRows {
@@ -310,14 +311,22 @@ async fn another_plugin_s_table_is_not_written() {
 }
 
 #[test]
-fn rows_past_a_million_are_refused_before_anything_is_sent() {
-    let rows = (0..=crate::lake::WRITE_ROWS).map(|_| StockFileRow {
+fn rows_past_the_limit_are_refused_before_anything_is_sent() {
+    let row = || StockFileRow {
         loaded_on: day("2026-01-01"),
         sku: String::new(),
         on_hand: String::new(),
-    });
-    let err = crate::lake::chunks(rows).unwrap_err();
+    };
+    assert_eq!(crate::lake::WRITE_ROWS, 30_000_000);
+    // the check of WRITE_ROWS, at a limit of a thousand rows
+    let err = crate::lake::chunks_within((0..=1_000).map(|_| row()), 1_000).unwrap_err();
     assert_eq!(err.code(), "lake_rows_limit");
+    assert_eq!(
+        crate::lake::chunks_within((0..1_000).map(|_| row()), 1_000)
+            .unwrap()
+            .len(),
+        1
+    );
     // chunks by size too
     let big = "x".repeat(1 << 20);
     let rows = (0..9).map(|_| StockFileRow {

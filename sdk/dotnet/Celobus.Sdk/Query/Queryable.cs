@@ -81,6 +81,25 @@ public sealed class Analytics
     /// (<c>.Load&lt;T&gt;().RequestAsync()</c>, Olap.cs).
     /// </summary>
     public Snapshot Snapshot() => new(_ctx);
+
+    /// <summary>
+    /// Waits until what a request wrote to the lake (<c>ctx.Lake().SettleAsync()</c>'s token) is built into every model
+    /// and load that refreshes automatically downstream of it, and this request's analytic reads see it: until the
+    /// request's deadline (less a margin to answer in), or <paramref name="deadline"/> when it is sooner. Each answer of
+    /// the platform waits at most 30 s; between them, it asks again. Models and loads that refresh by hand
+    /// (<see cref="RefreshPolicy.Manual"/>) are not waited for. Wait in the request that reads, or in a follow-up job
+    /// given the token: never in the job that writes.
+    /// <para>
+    /// Returns the refresh run that built the last of it. 422 <c>lake_refresh_failed</c> (permanent) when one of them
+    /// failed after the writes (its details: <c>failed</c>, each <c>node</c> with its <c>code</c>, <c>error</c> and
+    /// <c>class</c>, and the <c>run</c>); 503 <c>visibility_timeout</c> (transient: retry later) when the deadline came
+    /// first (its details: what it waits for, <c>waiting</c>: <c>quiet</c>, <c>open_write</c>, <c>throttled</c> or
+    /// <c>catching_up</c>; until when, <c>until</c>, unix milliseconds; the <c>run</c>). A token of another workspace or
+    /// plugin, changed, or older than 30 days is 400 <c>invalid</c>.
+    /// </para>
+    /// </summary>
+    public Task<Visible> WaitVisibleAsync(VisibilityToken token, TimeSpan? deadline = null) =>
+        Lake.WaitVisible(_ctx, token, deadline);
 }
 
 /// <summary>

@@ -431,6 +431,7 @@ pub(crate) fn ctx_with_a_cell(
                     error,
                     result,
                     error_details: None,
+                    error_class: 0,
                 });
             }
         });
@@ -1022,6 +1023,7 @@ async fn session_with_a_fake_celld() {
                             error: String::new(),
                             result: Some(result),
                             error_details: None,
+                            error_class: 0,
                         },
                     )))
                     .await
@@ -1087,6 +1089,7 @@ async fn session_with_a_fake_celld() {
                             error: String::new(),
                             result: Some(result),
                             error_details: None,
+                            error_class: 0,
                         },
                     )))
                     .await

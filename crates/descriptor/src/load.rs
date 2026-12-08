@@ -60,6 +60,9 @@ pub struct Load {
     pub having: Option<Expr>,
     /// The entity's fields, one each (an optional one may be left out).
     pub columns: Vec<ViewColumn>,
+    /// When it is loaded ([`crate::refresh`]); absent: when the plugin asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh: Option<crate::refresh::Policy>,
 }
 
 /// The name of the row message a load is checked against: the entity's fields but `id` (and the optional ones it
@@ -94,6 +97,7 @@ impl Load {
             having: self.having.clone(),
             columns: vec![],
             unmasked: false,
+            refresh: None,
         }
         .source_names()
     }
@@ -111,7 +115,12 @@ impl Load {
                 e.olap_key.clone(),
             )
         });
-        let json = serde_json::to_string(&(self, entity)).unwrap_or_default();
+        // when it is loaded is not what it loads: a changed policy keeps the entity's rows
+        let load = Load {
+            refresh: None,
+            ..self.clone()
+        };
+        let json = serde_json::to_string(&(load, entity)).unwrap_or_default();
         sha2::Sha256::digest(json)
             .iter()
             .map(|b| format!("{b:02x}"))

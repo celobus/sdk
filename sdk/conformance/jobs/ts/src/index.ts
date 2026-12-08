@@ -1,14 +1,20 @@
 // The SDK conformance plugin `jobsdemo`, TypeScript: background jobs as one small plugin, the same as the Rust and C#
 // versions. A task is created and its processing enqueued in one transaction (a request that asks to fail rolls both
-// back); a daily report is enqueued once per day (a singleton); a heartbeat runs every minute and logs a few lines; a
+// back); a daily report is enqueued once per day (a singleton) and refreshed with one pending run per day (a coalesce
+// key); a heartbeat runs every minute and logs a few lines; a
 // flaky job fails its first attempt and succeeds on the second; a doomed job fails for good; a slow job works in steps
 // of a second and stops when it is aborted (its timeout is 10 s); an admin starts those three (Run now). Files: a document keeps the files it was given (a
 // field with a size limit and accepted types), its first file is imported by a job that reads it line by line, and an
-// export answers a file it writes. `--describe` must print sdk/conformance/jobs/descriptor.json.
+// export answers a file it writes. Each model and the load say how they refresh: automatically after a quiet minute
+// (`task_hours`), automatically by default (`issue_week`, the geodata's), automatically every 15 minutes over an entity
+// (`budget_copy`), manual by default over a view (`long_estimate_copy`), manual (`open_by_day`), and the load
+// automatically with its own quiet period and longest lag. `SettleWrites` settles the request's writes and answers
+// their token; `WaitVisible` waits until the token's writes are visible to analytic reads (a reader's request, never
+// the job that writes). `--describe` must print sdk/conformance/jobs/descriptor.json.
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Decimal, Filter, LoadTicket, daysAgo, endpoint, entity, historyOf, invalid, job, lakeTable, layer, permanent, plugin, point, role, t, unavailable, view, type Geometry } from '@celobus/sdk';
+import { Decimal, Filter, LoadTicket, RefreshPolicy, VisibilityToken, daysAgo, endpoint, entity, historyOf, invalid, job, lakeTable, layer, permanent, plugin, point, role, t, unavailable, view, type Geometry } from '@celobus/sdk';
 import { count, sum, type Query } from '@celobus/sdk/query';
-import type { LoadTicketStatus } from '@celobus/sdk';
+import type { LoadTicketStatus, OnDuplicate } from '@celobus/sdk';
 
 export const member = role({ title: 'Member', defaultFor: 'member' });
 
@@ -201,8 +207,9 @@ export const slow = job({
 // Two layers, a table of tasks as an outside tracker sends them (partitioned by the day of the load; its message is
 // named apart from the table), a table of the tasks of a day by stage (partitioned and keyed, read by members and by
 // the plugin's system context, exported), and another plugin's exported table it reads. `LoadTasks` writes them in
-// each mode, `TaskDays` reads one back grouped, and the job `task_batch` appends with the run's default keys. What
-// each SDK sends for them is sdk/conformance/jobs/lake.json.
+// each mode with a key rule (the default, or the last row of a key kept), `TaskDays` reads one back grouped, and the
+// job `task_batch` appends with the run's default keys (a refusal the platform classes permanent ends its run as
+// permanent). What each SDK sends for them is sdk/conformance/jobs/lake.json.
 
 export const taskLoad = lakeTable({
   layer: raw,
@@ -245,6 +252,7 @@ export const stageDay = entity({
     l
       .from(taskDay)
       .where(taskDay.f.tasks.gt(0n))
+      .refresh(RefreshPolicy.auto().quiet('2m').maxLag('30m'))
       .columns({ day: taskDay.f.day, stage: taskDay.f.stage, tasks: taskDay.f.tasks, hours: taskDay.f.hours }),
 });
 
@@ -262,6 +270,7 @@ export const taskHours = lakeTable({
     m
       .from(taskLoad)
       .where(taskLoad.f.title.ne(''))
+      .refresh(RefreshPolicy.auto().quiet('1m'))
       .columns({ day: taskLoad.f.loadedOn, title: taskLoad.f.title, hours: taskLoad.f.hours.parse('decimal') }),
 });
 
@@ -283,7 +292,12 @@ export const budgetCopy = lakeTable({
   layer: mart,
   description: 'The budgets with their notes: computed from the entity, its masked column as it is.',
   columns: { id: t.ref(budget), title: t.text(), notes: t.text().optional() },
-  model: (m) => m.from(budget).unmasked().columns({ id: budget.f.id, title: budget.f.title, notes: budget.f.notes }),
+  model: (m) =>
+    m
+      .from(budget)
+      .unmasked()
+      .refresh(RefreshPolicy.auto().maxLag('15m'))
+      .columns({ id: budget.f.id, title: budget.f.title, notes: budget.f.notes }),
 });
 
 /** The rows of the view `long_estimate`. */
@@ -308,6 +322,7 @@ export const openByDay = lakeTable({
       .eachDay()
       .where(task.f.status.ne('processed'))
       .groupBy(taskHistory.f.day, task.f.status)
+      .refresh(RefreshPolicy.manual())
       .columns({ day: taskHistory.f.day, status: task.f.status, tasks: count() }),
 });
 
@@ -333,21 +348,23 @@ export const loadTasks = endpoint({
     rows: t.int(),
     width: t.int(), // the x's after each title
     key: t.text(), // append: the write key (none: refused outside a job's run)
+    onDuplicate: t.text(), // `last`: keep the last row of a key the write gives twice; else refuse it (the default)
   }),
   output: t.message('LoadTasksReply', { rows: t.bigint(), skipped: t.bool() }),
   roles: [member],
   async handler(ctx, req) {
     const lake = ctx.lake();
+    const onDuplicate: OnDuplicate = req.onDuplicate === 'last' ? 'last' : 'reject';
     let written;
     switch (req.mode) {
       case 'replace':
-        written = await lake.table(taskLoad).replace(taskLoad.f.loadedOn.eq(DAY), loads(req.rows, req.width));
+        written = await lake.table(taskLoad).replace(taskLoad.f.loadedOn.eq(DAY), loads(req.rows, req.width), { onDuplicate });
         break;
       case 'append':
-        written = await lake.table(taskLoad).append(loads(req.rows, req.width), { key: req.key });
+        written = await lake.table(taskLoad).append(loads(req.rows, req.width), { key: req.key, onDuplicate });
         break;
       case 'merge':
-        written = await lake.table(taskDay).merge(days(req.rows));
+        written = await lake.table(taskDay).merge(days(req.rows), { onDuplicate });
         break;
       default:
         throw invalid(`${req.mode} is not replace, append or merge`);
@@ -390,6 +407,9 @@ export const refreshTables = endpoint({
     rows: t.bigint(),
     asOf: t.bigint(), // when the data read is from, unix milliseconds (0: a model over lake tables)
     stalePartitions: t.bigint(), // the partitions still holding an earlier declaration's rows
+    // the refresh run that runs it, and whether it is only asked for (an automatic model)
+    run: t.text(),
+    queued: t.bool(),
   }),
   roles: [member],
   async handler(ctx, req) {
@@ -411,10 +431,19 @@ export const refreshTables = endpoint({
       case 'open_by_day':
         done = await lake.refresh(openByDay, req.day ? { partition: openByDay.f.day.eq(DAY) } : {});
         break;
+      case 'poi_per_district':
+        done = await lake.refresh(poiPerDistrict);
+        break;
       default:
         throw invalid(`${req.table} has no model`);
     }
-    return { rows: BigInt(done.rows), asOf: BigInt(done.asOf?.getTime() ?? 0), stalePartitions: BigInt(done.stalePartitions) };
+    return {
+      rows: BigInt(done.rows),
+      asOf: BigInt(done.asOf?.getTime() ?? 0),
+      stalePartitions: BigInt(done.stalePartitions),
+      run: done.run,
+      queued: done.queued,
+    };
   },
 });
 
@@ -471,13 +500,14 @@ const ticketReply = (t: LoadTicketStatus) => ({
   entities: t.entities,
   rows: BigInt(t.loads[0]?.rows ?? 0),
   code: t.code,
+  run: t.run,
 });
 
 /** Asks for a snapshot that loads `stage_day`, asks how its ticket stands, or waits for its end. */
 export const loadStageDays = endpoint({
   description: 'Asks for the load of the days by stage, or follows its ticket.',
   input: t.message('LoadStageDaysRequest', {
-    step: t.text(), // request, status or wait
+    step: t.text(), // request, status, wait, or request_wait (asks, then waits: a ticket of automatic loads is followed by its run)
     ticket: t.text(), // status and wait: the ticket asked about
   }),
   output: t.message('LoadStageDaysReply', {
@@ -488,6 +518,7 @@ export const loadStageDays = endpoint({
     entities: t.array(t.text()),
     rows: t.bigint(),
     code: t.text(), // a failed ticket's first failure
+    run: t.text(), // the refresh run its automatic loads run in
   }),
   roles: [member],
   async handler(ctx, req) {
@@ -498,8 +529,10 @@ export const loadStageDays = endpoint({
         return ticketReply(await LoadTicket.of(ctx, req.ticket).status());
       case 'wait':
         return ticketReply(await LoadTicket.of(ctx, req.ticket).wait());
+      case 'request_wait':
+        return ticketReply(await (await ctx.analytics().snapshot().load(stageDay).request()).wait());
       default:
-        throw invalid(`${req.step} is not request, status or wait`);
+        throw invalid(`${req.step} is not request, status, wait or request_wait`);
     }
   },
 });
@@ -521,6 +554,37 @@ export const readStageDays = endpoint({
       .orderBy(stageDay.f.day.asc())
       .all();
     return { rows: rows.length };
+  },
+});
+
+/** The request is done writing: its token. */
+export const settleWrites = endpoint({
+  description: "Settles the request's lake writes and answers their token.",
+  input: t.message('SettleWritesRequest', {}),
+  output: t.message('SettleWritesReply', {
+    token: t.text(), // what the request wrote, as text: a reader waits on it
+  }),
+  roles: [member],
+  async handler(ctx) {
+    return { token: (await ctx.lake().settle()).toString() };
+  },
+});
+
+/** Waits until what the token names is visible to the plugin's analytic reads. */
+export const waitVisible = endpoint({
+  description: "Waits until a token's writes are visible to analytic reads.",
+  input: t.message('WaitVisibleRequest', {
+    token: t.text(),
+    deadlineMs: t.bigint(), // at most this long (0: until the request's deadline)
+  }),
+  output: t.message('WaitVisibleReply', {
+    run: t.text(), // the refresh run that built the last of it
+  }),
+  roles: [member],
+  async handler(ctx, req) {
+    const token = VisibilityToken.parse(req.token);
+    const visible = await ctx.analytics().waitVisible(token, req.deadlineMs > 0n ? { deadline: Number(req.deadlineMs) } : {});
+    return { run: visible.run };
   },
 });
 
@@ -572,6 +636,24 @@ export const enqueueReport = endpoint({
   async handler(ctx, req) {
     const run = await ctx.jobs.enqueue(dailyReport, { day: req.day }, { singleton: `report:${req.day}` });
     return { runId: run.runId, existing: run.existing };
+  },
+});
+
+/**
+ * Refreshes the day's report: a burst of requests joins the day's one pending run, which runs once more after the
+ * running one, with the newest request.
+ */
+export const refreshReport = endpoint({
+  description: "Refreshes the day's report, once more after a running one.",
+  input: t.message('RefreshReportRequest', { day: t.text() }), // 2026-11-20
+  output: t.message('RefreshReportReply', {
+    runId: t.text(),
+    replaced: t.bool(), // the day's pending report took this request
+  }),
+  roles: [member],
+  async handler(ctx, req) {
+    const run = await ctx.jobs.enqueue(dailyReport, { day: req.day }, { coalesce: `report:${req.day}` });
+    return { runId: run.runId, replaced: run.replaced };
   },
 });
 
@@ -637,7 +719,7 @@ export const district = lakeTable({
   description: 'Administrative boundaries, by level.',
   columns: { osmId: t.bigint(), name: t.text(), level: t.int(), geom: t.geometry() },
   partition: ['level'],
-  key: ['osmId'],
+  key: ['level', 'osmId'],
   read: [member],
   systemRead: true,
 });
@@ -774,7 +856,7 @@ export default plugin({
   },
   entities: { task, stage, estimate, budget, document, stageDay, place, zone },
   views: { recentTask, tasksByWeek, longEstimate, placeZone },
-  endpoints: { createTask, enqueueReport, cancelRun, addDocument, exportTasks, loadTasks, taskDays: readTaskDays, refreshTables, taskTrail, loadStageDays, stageDays: readStageDays, loadDistricts, nearPharmacies },
+  endpoints: { createTask, enqueueReport, refreshReport, cancelRun, addDocument, exportTasks, loadTasks, taskDays: readTaskDays, refreshTables, taskTrail, loadStageDays, stageDays: readStageDays, settleWrites, waitVisible, loadDistricts, nearPharmacies },
   jobs: { processTask, importFile, dailyReport, heartbeat, flaky, doomed, slow, taskBatch },
   layers: { raw, mart, audit, geo },
   lakeTables: { taskLoad, taskDay, taskHours, issueWeek, budgetCopy, longEstimateCopy, openByDay, district, poi, poiPerDistrict, districtShape },

@@ -27,8 +27,9 @@ pub const MAX_COLUMNS: usize = 256;
 pub const MAX_PARTITION: usize = 4;
 pub const MAX_KEY: usize = 8;
 
-/// The rows of one write, of one chunk of it, and the bytes of a chunk's rows.
-pub const WRITE_ROWS: u64 = 1_000_000;
+/// The rows of one write, of one chunk of it, and the bytes of a chunk's rows. A write past a million rows is staged as
+/// files and holds at most 200 partitions.
+pub const WRITE_ROWS: u64 = 30_000_000;
 pub const CHUNK_ROWS: usize = 10_000;
 pub const CHUNK_BYTES: usize = 4 << 20;
 /// The largest text, bytes or JSON value of a lake row (1 MiB): a quarter of a read's answer (4 MiB), so a row of
@@ -197,6 +198,46 @@ pub fn columns(d: &Descriptor, t: &LakeTable) -> Result<Vec<Column>, String> {
 /// A layer's or a table's name: snake_case, at most 32 characters.
 fn name_ok(s: &str) -> bool {
     s.len() <= 32 && crate::validate::snake(s)
+}
+
+/// What the lake declarations of a valid descriptor are warned of: `E_LAKE_KEY_PARTITION`, a key without every
+/// partition column (a key then may sit in two partitions: a replace of one of them cannot see the other's rows by
+/// it). A warning for now; a later release refuses it.
+pub fn warnings(d: &Descriptor) -> Vec<Error> {
+    d.lake_tables
+        .iter()
+        .filter(|t| !t.key.is_empty() && t.partition.iter().any(|p| !t.key.contains(p)))
+        .map(|t| {
+            let missing: Vec<&str> = t
+                .partition
+                .iter()
+                .filter(|p| !t.key.contains(p))
+                .map(String::as_str)
+                .collect();
+            Error::new(
+                "E_LAKE_KEY_PARTITION",
+                format!("lake_tables[{}].key", t.name),
+                format!(
+                    "the key of {} ({}) does not hold its partition columns {}: one key may then be in two \
+                     partitions, and its uniqueness is checked across partitions",
+                    t.name,
+                    t.key.join(", "),
+                    missing.join(", ")
+                ),
+            )
+            .help(format!(
+                "add {} to the key (key({})), or drop the partitioning (a published table: declare a new one); a later release refuses such a key",
+                missing.join(", "),
+                t.partition
+                    .iter()
+                    .filter(|p| !t.key.contains(p))
+                    .chain(t.key.iter())
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+        })
+        .collect()
 }
 
 /// Every problem of the descriptor's lake declarations (`E_LAKE_*`).

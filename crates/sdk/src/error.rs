@@ -16,8 +16,9 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// `anyhow::Error`, an I/O or a JSON error gives `internal`.
 ///
 /// In a job's handler an error fails the attempt, and the run is retried unless the error is permanent
-/// ([`Error::is_permanent`]): [`Error::permanent`], an error marked with [`Error::into_permanent`], or an input-class
-/// error (`invalid`, `not_found`, `permission_denied`, `payload_invalid`).
+/// ([`Error::is_permanent`]): [`Error::permanent`], an error marked with [`Error::into_permanent`], a refusal the
+/// platform classes permanent ([`Error::class`]: `lake_duplicate_key`, the size limits, …), or an input-class error
+/// (`invalid`, `not_found`, `permission_denied`, `payload_invalid`).
 #[derive(Debug, Clone)]
 pub struct Error {
     status: u16,
@@ -25,6 +26,33 @@ pub struct Error {
     message: String,
     details: Map<String, Value>,
     permanent: bool,
+    class: ErrorClass,
+}
+
+/// What a refusal of the platform says about calling again ([`Error::class`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ErrorClass {
+    /// Not said: the plugin's own error, or a refusal the platform does not class (judge it by its code).
+    #[default]
+    Unspecified,
+    /// The call may succeed later (`unavailable`, `lake_busy`, `lake_time_limit`).
+    Transient,
+    /// The same call fails the same way again (`invalid`, `lake_duplicate_key`, `lake_model_duplicate`,
+    /// `lake_model_parse`, the size limits such as `lake_rows_limit`): a job's run failing with it is not retried.
+    Permanent,
+    /// The plugin called too often: the call may succeed after a pause.
+    Throttled,
+}
+
+impl ErrorClass {
+    pub(crate) fn from_wire(v: i32) -> Self {
+        match celobus_proto::ErrorClass::try_from(v) {
+            Ok(celobus_proto::ErrorClass::Transient) => Self::Transient,
+            Ok(celobus_proto::ErrorClass::Permanent) => Self::Permanent,
+            Ok(celobus_proto::ErrorClass::Throttled) => Self::Throttled,
+            _ => Self::Unspecified,
+        }
+    }
 }
 
 /// The codes of input-class errors: a job's attempt failing with one of them is not retried.
@@ -48,6 +76,7 @@ impl Error {
             message: message.into(),
             details: Map::new(),
             permanent: false,
+            class: ErrorClass::Unspecified,
         }
     }
 
@@ -62,10 +91,50 @@ impl Error {
         self
     }
 
-    /// Whether a job's run that fails with this error is not retried: marked permanent, or an input-class error
-    /// (`invalid`, `not_found`, `permission_denied`, `payload_invalid`).
+    /// Whether a job's run that fails with this error is not retried: marked permanent, a refusal the platform
+    /// classes permanent, or an input-class error (`invalid`, `not_found`, `permission_denied`, `payload_invalid`).
     pub fn is_permanent(&self) -> bool {
-        self.permanent || PERMANENT_CODES.contains(&self.code.as_ref())
+        self.permanent
+            || self.class == ErrorClass::Permanent
+            || PERMANENT_CODES.contains(&self.code.as_ref())
+    }
+
+    /// What the platform said of calling again, when it refused a call ([`ErrorClass::Unspecified`] for the plugin's
+    /// own errors and the refusals it does not class).
+    pub fn class(&self) -> ErrorClass {
+        self.class
+    }
+
+    /// The same error with the class the platform gave its refusal.
+    pub(crate) fn with_class(mut self, class: ErrorClass) -> Self {
+        self.class = class;
+        self
+    }
+
+    /// `lake_duplicate_key`, `lake_model_duplicate`: the first taken keys (each its values as text, in the order of
+    /// the table's key columns), from `details.keys`; empty for other errors.
+    pub fn duplicate_keys(&self) -> Vec<Vec<String>> {
+        self.details
+            .get("keys")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|k| {
+                k.as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|p| p.as_str().unwrap_or_default().to_string())
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// `lake_duplicate_key`, `lake_model_duplicate`: how many keys were taken in all (`details.duplicates`).
+    pub fn duplicates(&self) -> u64 {
+        self.details
+            .get("duplicates")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
     }
 
     /// 400 `invalid`; name the fields with [`Error::field`].

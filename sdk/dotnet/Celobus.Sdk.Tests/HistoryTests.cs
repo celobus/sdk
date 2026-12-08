@@ -79,6 +79,8 @@ public class HistoryTests
             model["sources"]), model["sources"]!.ToJsonString());
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""[{ "source": "ticket", "field": "day" }, { "source": "ticket", "field": "assignee" }]"""),
             model["group_by"]), model["group_by"]!.ToJsonString());
+        // a model over a history refreshes automatically when not said
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{ "mode": "auto" }"""), model["refresh"]), model["refresh"]?.ToJsonString());
         // another plugin's history read: named in its dependency's lake
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""[{ "plugin": "support", "calls": [], "lake": ["case"] }]"""), d["dependencies"]));
     }

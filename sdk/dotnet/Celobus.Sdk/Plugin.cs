@@ -63,11 +63,17 @@ internal sealed class PluginDefinition(string id, string version)
     /// </summary>
     public List<Type> LakeDependencies { get; } = [];
 
-    /// <summary>The models of lake tables (<c>.Model(..)</c>): each its table, its query, whether it copies masked columns.</summary>
-    public List<(Type Table, System.Linq.Expressions.Expression Query, bool Unmasked)> LakeModels { get; } = [];
+    /// <summary>
+    /// The models of lake tables (<c>.Model(..)</c>): each its table, its query, whether it copies masked columns, how it
+    /// refreshes (null: the default of its sources).
+    /// </summary>
+    public List<(Type Table, System.Linq.Expressions.Expression Query, bool Unmasked, RefreshPolicy? Refresh)> LakeModels { get; } = [];
 
-    /// <summary>The loads of the entities stored in OLAP (<c>.Load&lt;T&gt;(..)</c>): each its entity and its query.</summary>
-    public List<(Type Entity, System.Linq.Expressions.Expression Query)> Loads { get; } = [];
+    /// <summary>
+    /// The loads of the entities stored in OLAP (<c>.Load&lt;T&gt;(..)</c>): each its entity, its query and how it refreshes
+    /// (null: automatic).
+    /// </summary>
+    public List<(Type Entity, System.Linq.Expressions.Expression Query, RefreshPolicy? Refresh)> Loads { get; } = [];
 
     /// <summary>Who reads the entities' histories (History.cs).</summary>
     public List<(Type Entity, Role[] Roles)> HistoryReads { get; } = [];
@@ -375,8 +381,7 @@ public sealed class Plugin
     }
 
     /// <summary>
-    /// How the platform computes the lake table <typeparamref name="T"/> of the plugin, when the plugin asks
-    /// (<c>ctx.Lake().RefreshAsync&lt;T&gt;()</c>): LINQ over <see cref="LakeModel.From{T}"/> (a lake table, or an entity or
+    /// How the platform computes the lake table <typeparamref name="T"/> of the plugin: LINQ over <see cref="LakeModel.From{T}"/> (a lake table, or an entity or
     /// an analytic view of the plugin; never both in one model) or <see cref="LakeModel.History{T}"/> ending in
     /// <c>select new T(..)</c>, each of the table's columns a column of a source (a bucket, a parsed text:
     /// <c>Query.Parse&lt;decimal&gt;(f.OnHand)</c>) or, grouped, an aggregate:
@@ -388,16 +393,21 @@ public sealed class Plugin
     /// </code>
     /// <paramref name="unmasked"/>: the masked columns of the entities under it go to the lake as they are (the lake has
     /// no masks; whoever reads the table reads every row of it).
+    /// <paramref name="refresh"/>: when the platform runs it (<see cref="RefreshPolicy"/>). Not given, a model over lake
+    /// tables or a history refreshes automatically (<see cref="RefreshPolicy.Auto"/>: after the tables it reads change,
+    /// once they are quiet for 30 s or the request that wrote them settles, at the latest after 10 minutes), and a model
+    /// over the plugin's entities or analytic views only when the plugin asks (<c>ctx.Lake().RefreshAsync&lt;T&gt;()</c>;
+    /// automatic only with a longest lag: <c>RefreshPolicy.Auto().MaxLag(TimeSpan.FromMinutes(15))</c>, at least 1 minute).
     /// </summary>
-    public Plugin Model<T>(IQueryable<T> query, bool unmasked = false) where T : class
+    public Plugin Model<T>(IQueryable<T> query, bool unmasked = false, RefreshPolicy? refresh = null) where T : class
     {
-        _def.LakeModels.Add((typeof(T), query.Expression, unmasked));
+        _def.LakeModels.Add((typeof(T), query.Expression, unmasked, refresh));
         return this;
     }
 
     /// <summary>
     /// How the platform fills the entity stored in OLAP <typeparamref name="T"/> (<c>[Entity(Storage =
-    /// EntityStorage.Olap, OlapKey = [..])]</c>) from the lake, when the plugin asks for a snapshot that loads it: LINQ
+    /// EntityStorage.Olap, OlapKey = [..])]</c>) from the lake: LINQ
     /// over <see cref="LakeModel.From{T}"/> (a lake table the plugin's system context reads, or another plugin's whose
     /// owner lets models copy it) or <see cref="LakeModel.History{T}"/>, ending in <c>select new { .. }</c> whose members
     /// are the entity's properties (<c>Id</c> aside: it is made from the key; an optional one may be left out):
@@ -407,10 +417,15 @@ public sealed class Plugin
     ///                         where m.Day &gt;= Query.DaysAgo(400)
     ///                         select new { m.Day, Store = m.StoreId, m.Metric, Value = Query.Parse&lt;decimal&gt;(m.Value) })
     /// </code>
+    /// <paramref name="refresh"/>: when the platform runs it (<see cref="RefreshPolicy"/>). Not given, automatically
+    /// (<see cref="RefreshPolicy.Auto"/>): in the refresh run after the tables it reads change, after the models it reads,
+    /// with the other automatic loads of the run in one update of the analytic copy. With
+    /// <see cref="RefreshPolicy.Manual"/>, when the plugin asks for an update that loads it
+    /// (<c>ctx.Analytics().Snapshot().Load&lt;T&gt;().RequestAsync()</c>).
     /// </summary>
-    public Plugin Load<T>(IQueryable query) where T : class
+    public Plugin Load<T>(IQueryable query, RefreshPolicy? refresh = null) where T : class
     {
-        _def.Loads.Add((typeof(T), query.Expression));
+        _def.Loads.Add((typeof(T), query.Expression, refresh));
         return this;
     }
 

@@ -88,7 +88,9 @@ fn a_plugin_declares_its_models() {
                 { "name": "sku", "value": col("stock_file", "sku") },
                 { "name": "on_hand",
                   "value": { "column": { "source": "stock_file", "field": "on_hand", "parse": "decimal" } } }
-              ] },
+              ],
+              // automatic when not said: a model over lake tables
+              "refresh": { "mode": "auto" } },
             { "table": "stock_by_month",
               "sources": [{ "entity": "stock", "alias": "stock" }],
               "group_by": [{ "source": "stock", "field": "day", "bucket": "month" }],
@@ -98,7 +100,8 @@ fn a_plugin_declares_its_models() {
                   "value": { "aggregate": { "fn": "count_distinct", "column": { "source": "stock", "field": "sku" } } } },
                 { "name": "on_hand",
                   "value": { "aggregate": { "fn": "sum", "column": { "source": "stock", "field": "on_hand" } } } }
-              ] }
+              ],
+              "refresh": { "mode": "auto" } }
         ])
     );
     // the table other plugins' models may copy
@@ -179,6 +182,7 @@ async fn a_refresh_sends_its_table_and_partitions_and_reads_what_it_did() {
                     1_767_225_600_000
                 },
                 stale_partitions: if r.filter.is_some() { 3 } else { 0 },
+                ..Default::default()
             }))
         }
         _ => Err(("unavailable: not here".into(), None)),
@@ -189,7 +193,9 @@ async fn a_refresh_sends_its_table_and_partitions_and_reads_what_it_did() {
         Refreshed {
             rows: 12,
             as_of: None,
-            stale_partitions: 0
+            stale_partitions: 0,
+            run: String::new(),
+            queued: false
         }
     );
     let day: Date = "2026-01-01".parse().unwrap();

@@ -39,6 +39,10 @@ public sealed partial record LongEstimate(string Title, decimal Hours);
 [Message] public sealed partial record EnqueueReportRequest(string Day);
 // Existing: the day's report was enqueued before
 [Message] public sealed partial record EnqueueReportReply(string RunId, bool Existing);
+// Day: 2026-11-20
+[Message] public sealed partial record RefreshReportRequest(string Day);
+// Replaced: the day's pending report took this request
+[Message] public sealed partial record RefreshReportReply(string RunId, bool Replaced);
 
 [Message] public sealed partial record CancelRunRequest(string RunId);
 // Cancelled false: the run had already ended

@@ -1,11 +1,19 @@
 // jobsdemo's part of the Data Lakehouse, the same in the three SDKs: two layers, a table of tasks as an outside tracker
 // sends them (partitioned by the day of the load; its message is named apart from the table), a table of the tasks of
 // a day by stage (partitioned and keyed, read by members and by the plugin's system context, exported), and another
-// plugin's exported table it reads. `LoadTasks` writes them in each mode, `TaskDays` reads one back grouped, and the
-// job `task_batch` appends with the run's default keys. Five tables are computed by models, one of each kind of source:
-// the plugin's own table (a text parsed), another plugin's table (grouped by week), an entity (a masked column copied as
-// it is), an analytic view, and the history of tasks per day; `RefreshTables` refreshes them, whole or by partition, and
-// `TaskTrail` reads the history of tasks. What each SDK sends for them is ../lake.json.
+// plugin's exported table it reads. `LoadTasks` writes them in each mode with a key rule (the default, or the last row
+// of a key kept), `TaskDays` reads one back grouped, and the job `task_batch` appends with the run's default keys (a
+// refusal the platform classes permanent ends its run as permanent). Five tables are computed by models, one of each
+// kind of source: the plugin's own table (a text parsed), another plugin's table (grouped by week), an entity (a masked
+// column copied as it is), an analytic view, and the history of tasks per day; `RefreshTables` refreshes them, whole
+// or by partition, and `TaskTrail` reads the history of tasks. What each SDK sends for them is ../lake.json. An entity
+// stored in OLAP, the tasks of a day by stage, is loaded from `task_day`; `LoadStageDays` asks for its snapshot and
+// follows the ticket, `StageDays` reads it from the analytic copy. Each model and the load say how they refresh:
+// automatically after a quiet minute (`task_hours`), automatically by default (`issue_week`, the geodata's),
+// automatically every 15 minutes over an entity (`budget_copy`), manual by default over a view (`long_estimate_copy`),
+// manual (`open_by_day`), and the load automatically with its own quiet period and longest lag. `SettleWrites` settles
+// the request's writes and answers their token; `WaitVisible` waits until the token's writes are visible to analytic
+// reads (a reader's request, never the job that writes).
 using Celobus.Sdk;
 using Celobus.Sdk.Linq;
 using Done = System.Threading.Tasks.Task;
@@ -27,17 +35,27 @@ public sealed partial record TrackerIssueDay(DateOnly Day, long Issues);
  Describe("The tasks of a day by stage with tasks, kept in the analytic copy only: loaded from `task_day`.")]
 public sealed partial record StageDay(Id<StageDay> Id, DateOnly Day, string Stage, long Tasks, decimal? Hours);
 
-// Step: request, status or wait; Ticket: status and wait: the ticket asked about
+// Step: request, status, wait, or request_wait (asks, then waits: a ticket of automatic loads is followed by its run);
+// Ticket: status and wait: the ticket asked about
 [Message] public sealed partial record LoadStageDaysRequest(string Step, string Ticket);
 // State: pending, building, done or failed; Entities: the entities it loads, Rows: the rows of its first load (0
-// before); Code: a failed ticket's first failure
+// before); Code: a failed ticket's first failure; Run: the refresh run its automatic loads run in
 [Message]
 public sealed partial record LoadStageDaysReply(string Ticket, string State, long Generation, List<string> Entities, long Rows,
-    string Code);
+    string Code, string Run);
 
 [Message] public sealed partial record StageDaysRequest;
 // Rows: the rows the analytic copy answered
 [Message] public sealed partial record StageDaysReply(int Rows);
+
+[Message] public sealed partial record SettleWritesRequest;
+// Token: what the request wrote, as text: a reader waits on it
+[Message] public sealed partial record SettleWritesReply(string Token);
+
+// DeadlineMs: at most this long (0: until the request's deadline)
+[Message] public sealed partial record WaitVisibleRequest(string Token, long DeadlineMs);
+// Run: the refresh run that built the last of it
+[Message] public sealed partial record WaitVisibleReply(string Run);
 
 /// <summary>The tracker's issues, whose history the plugin <c>tracker</c> exports.</summary>
 [Entity(Plugin = "tracker")]
@@ -58,12 +76,13 @@ public sealed partial record LongEstimateCopy(string Title, decimal Hours);
 [LakeTable(Layer = "mart", Partition = [nameof(Day)]), Describe("The tasks not processed at the end of each day, by status: computed from the history of tasks.")]
 public sealed partial record OpenByDay(DateOnly Day, string? Status, long Tasks);
 
-// Table: task_hours, issue_week, budget_copy, long_estimate_copy or open_by_day; Day: only the conformance day's partition
+// Table: task_hours, issue_week, budget_copy, long_estimate_copy, open_by_day or poi_per_district; Day: only the conformance day's partition
 // Every: task_hours: a refresh of partitions naming none (refused)
 [Message] public sealed partial record RefreshTablesRequest(string Table, bool Day, bool Every);
 // AsOf: when the data read is from, unix milliseconds (0: a model over lake tables); StalePartitions: the partitions
-// still holding an earlier declaration's rows
-[Message] public sealed partial record RefreshTablesReply(long Rows, long AsOf, long StalePartitions);
+// still holding an earlier declaration's rows; Run: the refresh run that runs it, Queued: only asked for (an automatic
+// model)
+[Message] public sealed partial record RefreshTablesReply(long Rows, long AsOf, long StalePartitions, string Run, bool Queued);
 
 // EachDay: one row per day instead of one per change
 [Message] public sealed partial record TaskTrailRequest(bool EachDay);
@@ -73,8 +92,9 @@ public sealed partial record OpenByDay(DateOnly Day, string? Status, long Tasks)
 public sealed partial record TaskTrailReply(int Rows, string Change, string ChangedByKind, string ChangedByPlugin, string Day,
     string Status, long ValidFrom, long ValidTo);
 
-// Mode: replace, append or merge; Width: the x's after each title; Key: append's write key (none: refused outside a run)
-[Message] public sealed partial record LoadTasksRequest(string Mode, int Rows, int Width, string Key);
+// Mode: replace, append or merge; Width: the x's after each title; Key: append's write key (none: refused outside a run);
+// OnDuplicate: `last` keeps the last row of a key the write gives twice, else it is refused (the default)
+[Message] public sealed partial record LoadTasksRequest(string Mode, int Rows, int Width, string Key, string OnDuplicate);
 [Message] public sealed partial record LoadTasksReply(long Rows, bool Skipped);
 
 [Message] public sealed partial record TaskDaysRequest;
@@ -162,12 +182,13 @@ public sealed class LoadTasks : Endpoint<LoadTasksRequest, LoadTasksReply>
     public override async Task<LoadTasksReply> Handle(Ctx ctx, LoadTasksRequest req)
     {
         var lake = ctx.Lake();
+        var rule = req.OnDuplicate == "last" ? OnDuplicate.Last : OnDuplicate.Reject;
         var written = req.Mode switch
         {
             "replace" => await lake.Table<TaskLoadRow>()
-                .ReplaceAsync(Filter<TaskLoadRow>.Eq(x => x.LoadedOn, LakeRows.Day), LakeRows.Loads(req.Rows, req.Width)),
-            "append" => await lake.Table<TaskLoadRow>().AppendAsync(LakeRows.Loads(req.Rows, req.Width), req.Key),
-            "merge" => await lake.Table<TaskDay>().MergeAsync(LakeRows.Days(req.Rows)),
+                .ReplaceAsync(Filter<TaskLoadRow>.Eq(x => x.LoadedOn, LakeRows.Day), LakeRows.Loads(req.Rows, req.Width), rule),
+            "append" => await lake.Table<TaskLoadRow>().AppendAsync(LakeRows.Loads(req.Rows, req.Width), req.Key, rule),
+            "merge" => await lake.Table<TaskDay>().MergeAsync(LakeRows.Days(req.Rows), rule),
             _ => throw PluginError.Invalid($"{req.Mode} is not replace, append or merge"),
         };
         return new LoadTasksReply(written.Rows, written.Skipped);
@@ -221,9 +242,10 @@ public sealed class RefreshTables : Endpoint<RefreshTablesRequest, RefreshTables
             ("long_estimate_copy", _) => await lake.RefreshAsync<LongEstimateCopy>(),
             ("open_by_day", false) => await lake.RefreshAsync<OpenByDay>(),
             ("open_by_day", true) => await lake.RefreshAsync(Filter<OpenByDay>.Eq(x => x.Day, LakeRows.Day)),
+            ("poi_per_district", _) => await lake.RefreshAsync<PoiPerDistrict>(),
             _ => throw PluginError.Invalid($"{req.Table} has no model"),
         };
-        return new RefreshTablesReply(done.Rows, done.AsOf?.ToUnixTimeMilliseconds() ?? 0, done.StalePartitions);
+        return new RefreshTablesReply(done.Rows, done.AsOf?.ToUnixTimeMilliseconds() ?? 0, done.StalePartitions, done.Run, done.Queued);
     }
 }
 
@@ -257,14 +279,16 @@ public sealed class LoadStageDays : Endpoint<LoadStageDaysRequest, LoadStageDays
         e.Describe("Asks for the load of the days by stage, or follows its ticket.").Roles(JobsdemoPlugin.Member);
 
     private static LoadStageDaysReply Reply(LoadTicketStatus t) =>
-        new(t.Id, t.State.ToString().ToLowerInvariant(), t.Generation, [.. t.Entities], t.Loads.FirstOrDefault()?.Rows ?? 0, t.Code);
+        new(t.Id, t.State.ToString().ToLowerInvariant(), t.Generation, [.. t.Entities], t.Loads.FirstOrDefault()?.Rows ?? 0, t.Code,
+            t.Run);
 
     public override async Task<LoadStageDaysReply> Handle(Ctx ctx, LoadStageDaysRequest req) => req.Step switch
     {
         "request" => Reply((await ctx.Analytics().Snapshot().Load<StageDay>().RequestAsync()).Last),
         "status" => Reply(await LoadTicket.Of(ctx, req.Ticket).StatusAsync()),
         "wait" => Reply(await LoadTicket.Of(ctx, req.Ticket).WaitAsync()),
-        _ => throw PluginError.Invalid($"{req.Step} is not request, status or wait"),
+        "request_wait" => Reply(await (await ctx.Analytics().Snapshot().Load<StageDay>().RequestAsync()).WaitAsync()),
+        _ => throw PluginError.Invalid($"{req.Step} is not request, status, wait or request_wait"),
     };
 }
 
@@ -279,4 +303,29 @@ public sealed class StageDays : Endpoint<StageDaysRequest, StageDaysReply>
                     where s.Tasks > 0
                     orderby s.Day
                     select new { s.Day, s.Stage, s.Tasks, s.Hours }).ToListAsync()).Count);
+}
+
+/// <summary>The request is done writing: its token.</summary>
+public sealed class SettleWrites : Endpoint<SettleWritesRequest, SettleWritesReply>
+{
+    public override void Configure(EndpointOptions e) =>
+        e.Describe("Settles the request's lake writes and answers their token.").Roles(JobsdemoPlugin.Member);
+
+    public override async Task<SettleWritesReply> Handle(Ctx ctx, SettleWritesRequest req) =>
+        new((await ctx.Lake().SettleAsync()).ToString());
+}
+
+/// <summary>Waits until what the token names is visible to the plugin's analytic reads.</summary>
+public sealed class WaitVisible : Endpoint<WaitVisibleRequest, WaitVisibleReply>
+{
+    public override void Configure(EndpointOptions e) =>
+        e.Describe("Waits until a token's writes are visible to analytic reads.").Roles(JobsdemoPlugin.Member);
+
+    public override async Task<WaitVisibleReply> Handle(Ctx ctx, WaitVisibleRequest req)
+    {
+        var token = VisibilityToken.Parse(req.Token);
+        var visible = await ctx.Analytics().WaitVisibleAsync(token,
+            req.DeadlineMs > 0 ? TimeSpan.FromMilliseconds(req.DeadlineMs) : null);
+        return new(visible.Run);
+    }
 }

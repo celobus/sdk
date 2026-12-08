@@ -87,8 +87,8 @@ public readonly struct Workspace
             // an `unavailable` refusal comes as `unavailable: <why>`: keep the why
             const string unavailable = "unavailable: ";
             throw r.Error.StartsWith(unavailable, StringComparison.Ordinal)
-                ? PluginError.Unavailable(r.Error[unavailable.Length..])
-                : Ctx.SyscallFailed(r.Error, r.ErrorDetails);
+                ? PluginError.Unavailable(r.Error[unavailable.Length..]).WithClass(Ctx.ClassOf(r))
+                : Ctx.Refused(r);
         }
         var result = r.WorkspaceCall ?? throw PluginError.Unavailable("platform: unexpected syscall result");
         var status = (int)result.Status;

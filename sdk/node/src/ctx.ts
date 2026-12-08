@@ -7,7 +7,7 @@
 import { checkCall } from "./keys.js";
 import { decodeMessage, encodeMessage, stringify, type FieldErrors } from "./codec.js";
 import { Repository, TxRepository, type DbLink, type DbResult } from "./db.js";
-import { RpcError, internal, invalid, unauthenticated, unavailable } from "./errors.js";
+import { RpcError, internal, invalid, unauthenticated, unavailable, type ErrorClass } from "./errors.js";
 import { durationMs, type AgentEngine, type AgentTimeout, type Duration, type JobDef, type JobPayload, type JobPayloadType } from "./declare.js";
 import type { ResolvedJob } from "./descriptor.js";
 import type { Logger } from "./log.js";
@@ -33,7 +33,9 @@ let noTexts: Catalogs | undefined;
 export interface SyscallResult extends DbResult, FilesResult {
   id: string;
   error: string;
-  errorDetails?: { currentVersion: string | number; column: string; row?: number } | null;
+  errorDetails?: WireErrorDetails | null;
+  /** `ErrorClass` by its name (`ERROR_CLASS_PERMANENT`); absent or unspecified: not classed. */
+  errorClass?: string | number | null;
   result?: string;
   invokeResponse?: { status: number; headers: { name: string; value: string }[]; body: Buffer } | null;
   membersPage?: { members: WireMember[]; nextPageToken: string } | null;
@@ -50,7 +52,7 @@ export interface SyscallResult extends DbResult, FilesResult {
   agentInput?: { seq: string | number } | null;
   agentsAvailable?: { agents?: WireAvailableAgent[] } | null;
   notifyFollowState?: { following: boolean } | null;
-  jobEnqueued?: { runId: string; existing: boolean; state: string } | null;
+  jobEnqueued?: { runId: string; existing: boolean; state: string; replaced?: boolean } | null;
   jobCancelled?: { cancelled: boolean } | null;
   workspaceCall?: { status: number; bodyJson: string } | null;
 }
@@ -97,14 +99,46 @@ interface WireRun {
   chain?: string[];
 }
 
-/** @internal A syscall that the platform answered with an error string (and the details some db refusals have). */
+/** @internal `DbErrorDetails` as the platform sends it (64-bit numbers as strings). */
+export interface WireErrorDetails {
+  currentVersion: string | number;
+  column: string;
+  row?: number;
+  /** lake_duplicate_key, lake_model_duplicate: the first taken keys, each its values as text. */
+  keys?: { parts?: string[] | null }[] | null;
+  /** lake_duplicate_key, lake_model_duplicate: how many keys are taken in all. */
+  duplicates?: string | number | null;
+}
+
+/**
+ * @internal A syscall that the platform answered with an error string (and the details some db refusals have, and
+ * what the platform said of calling again: `errorClass`, `ErrorClass` by its name or number).
+ */
 export class SyscallError extends Error {
   constructor(
     message: string,
-    readonly details?: { currentVersion: string | number; column: string; row?: number } | null,
+    readonly details?: WireErrorDetails | null,
+    readonly errorClass?: string | number | null,
   ) {
     super(message);
     this.name = "SyscallError";
+  }
+}
+
+/** @internal The class of a refusal as the platform sends it (`ERROR_CLASS_PERMANENT`, or its number). */
+export function errorClassOf(wire: string | number | null | undefined): ErrorClass {
+  switch (wire) {
+    case "ERROR_CLASS_TRANSIENT":
+    case 1:
+      return "transient";
+    case "ERROR_CLASS_PERMANENT":
+    case 2:
+      return "permanent";
+    case "ERROR_CLASS_THROTTLED":
+    case 3:
+      return "throttled";
+    default:
+      return "unspecified";
   }
 }
 
@@ -411,9 +445,10 @@ const NOTIFY_REFUSALS = new Map([
 ]);
 
 /**
- * What the platform refuses a `Db*` or `Tx*` syscall with, and the status each code answers; `version_conflict` carries
- * `details.current`, `unique_conflict` `details.column`, an invalid value of a write (a geometry) `details.row` (from 1)
- * and `details.column`.
+ * What the platform refuses a `Db*`, `Tx*` or lake syscall with, and the status each code answers; `version_conflict`
+ * carries `details.current`, `unique_conflict` `details.column`, an invalid value of a write (a geometry) `details.row`
+ * (from 1) and `details.column`, `lake_duplicate_key` and `lake_model_duplicate` the first taken keys (`details.keys`)
+ * and how many (`details.duplicates`).
  */
 const DB_REFUSALS = new Map([
   ["not_found", 404],
@@ -445,6 +480,8 @@ const DB_REFUSALS = new Map([
   ["lake_partitions_limit", 422],
   ["lake_model_parse", 422],
   ["lake_model_changed", 409],
+  ["lake_duplicate_key", 422],
+  ["lake_model_duplicate", 422],
   ["not_loaded", 409],
   ["analytic_load_limit", 429],
   ["analytic_load_busy", 503],
@@ -453,10 +490,21 @@ const DB_REFUSALS = new Map([
 
 /**
  * A syscall error as the handler sees it: an admission refusal is 403 with its code, a refusal of an agent, a
- * notification or a db call its own status and code (with the details a db refusal has), anything else 503 `unavailable`.
+ * notification or a db call its own status and code (with the details a db refusal has), anything else 503 `unavailable`;
+ * each with the class the platform gave the refusal (`errorClass`), an unknown code's too.
  */
 export function syscallFailed(e: unknown): unknown {
   if (!(e instanceof SyscallError)) return e;
+  return classed(refusal(e), e);
+}
+
+/** @internal `err` with the class the platform gave the refusal `e`. */
+export function classed(err: RpcError, e: SyscallError): RpcError {
+  return err.withClass(errorClassOf(e.errorClass));
+}
+
+/** The error a refused syscall maps to, by its code. */
+function refusal(e: SyscallError): RpcError {
   const i = e.message.indexOf(": ");
   const code = i > 0 ? e.message.slice(0, i) : "";
   const message = e.message.slice(i + 2);
@@ -472,6 +520,11 @@ export function syscallFailed(e: unknown): unknown {
     if (code === "invalid" && e.details?.column) {
       details.column = e.details.column;
       if (e.details.row) details.row = Number(e.details.row);
+    }
+    // a lake write's taken keys: the first ones, and how many
+    if ((code === "lake_duplicate_key" || code === "lake_model_duplicate") && e.details) {
+      details.keys = (e.details.keys ?? []).map((k) => [...(k.parts ?? [])]);
+      details.duplicates = Number(e.details.duplicates ?? 0);
     }
     return new RpcError(db, code, message, details);
   }
@@ -942,13 +995,15 @@ export const NO_RUN: JobInfo = Object.freeze({
 export type RunState = "pending" | "running" | "done" | "failed" | "cancelled" | "unknown";
 
 /**
- * A run started by an enqueue: `runId`, and `existing` when its singleton key was taken by an earlier run (whose id and
- * state these are; its payload is kept).
+ * A run started by an enqueue: `runId`; `existing` when its singleton key was taken by an earlier run (whose id and
+ * state these are; its payload is kept); `replaced` when its coalesce key had a pending run, which took this payload
+ * (its id; state `pending`).
  */
 export interface Enqueued {
   runId: string;
   existing: boolean;
   state: RunState;
+  replaced: boolean;
 }
 
 export interface EnqueueOptions {
@@ -961,6 +1016,16 @@ export interface EnqueueOptions {
    * key taken answers the earlier run (`existing`) and keeps its payload.
    */
   singleton?: string;
+  /**
+   * At most one pending run per key and job, and one running (at most 200 bytes). An enqueue while a run of the key is
+   * pending joins it: that run takes this payload (and this caller, who it runs as), comes due at the earlier of the
+   * two times, and the answer is its id with `replaced`. A run of the key starts only when none of the key is running,
+   * so the work of a burst of enqueues runs once more after the current run, with the newest payload. A run of the key
+   * due a retry while another is pending is not retried: it ends `cancelled` with the code `coalesced`, folded into the
+   * pending one. With `singleton` too, a taken singleton key answers its run first (`existing`) and changes nothing.
+   * Payloads that must not replace each other take a key per payload.
+   */
+  coalesce?: string;
 }
 
 /** The plugin's background jobs: `ctx.jobs`, `tx.jobs` in a declared transaction. */
@@ -969,9 +1034,9 @@ export interface Jobs {
    * Starts a run of `job` (one of `plugin({ jobs })`) with `payload`, as the caller of the request or run in progress (a
    * job declared `as: 'system'` runs as the system, and so does every run enqueued from `ctx.asSystem(..)`, the plugin's
    * own system context, as from code with no caller). In a declared transaction (`tx.jobs`) the run is written in it and
-   * exists only if it commits; a singleton enqueue there may wait for a concurrent transaction enqueuing the same key.
-   * Errors: 400 `invalid` (the job is not the plugin's, the payload does not fit its message, `at` more than a year
-   * ahead), 413 `payload_too_large` (over 64 KiB as JSON: put larger input in an entity and pass its id), 429
+   * exists only if it commits; a singleton or coalesced enqueue there may wait for a concurrent transaction enqueuing the
+   * same key. Errors: 400 `invalid` (the job is not the plugin's, the payload does not fit its message, `at` more than a
+   * year ahead, a `coalesce` key over 200 bytes), 413 `payload_too_large` (over 64 KiB as JSON: put larger input in an entity and pass its id), 429
    * `queue_full` (10,000 pending runs of the plugin), 403 `missing_role` (the caller holds none of the job's `roles`; a
    * job without `roles` is enqueued by the system only: a schedule, a run as the system, code with no caller,
    * `ctx.asSystem(..)`), 403 `forbidden` (a call of an agent's delegated run, in any context: a job runs as one member,
@@ -988,6 +1053,8 @@ export interface Jobs {
 
 /** The most a job's payload may weigh, as JSON. */
 const MAX_PAYLOAD = 64 << 10;
+/** The longest coalesce key of an enqueue, in bytes. */
+const MAX_COALESCE = 200;
 
 const RUN_STATES: Record<string, RunState> = {
   RUN_STATE_PENDING: "pending",
@@ -1166,6 +1233,11 @@ export class Ctx {
           throw new RpcError(413, "payload_too_large",
             `the payload of ${found.name} is ${size} bytes, over 64 KiB: put larger input in an entity and pass its id`);
         }
+        const coalesce = options.coalesce ?? "";
+        const keySize = Buffer.byteLength(coalesce, "utf8");
+        if (keySize > MAX_COALESCE) {
+          throw invalid(`the coalesce key of ${found.name} is ${keySize} bytes, over ${MAX_COALESCE}`);
+        }
         const when: Record<string, string> = {};
         if (options.at !== undefined) {
           const ms = options.at instanceof Date ? options.at.getTime() : options.at;
@@ -1182,6 +1254,7 @@ export class Ctx {
             payload: json,
             ...when,
             singleton: options.singleton ?? "",
+            coalesce,
             requestId: this.request.id,
             tx: this.tx,
             asSystem: this.system,
@@ -1189,7 +1262,12 @@ export class Ctx {
         });
         const e = r.jobEnqueued;
         if (!e) throw internal(new Error("the platform answered an enqueue with something else"));
-        return { runId: e.runId, existing: !!e.existing, state: RUN_STATES[e.state] ?? "unknown" };
+        return {
+          runId: e.runId,
+          existing: !!e.existing,
+          state: RUN_STATES[e.state] ?? "unknown",
+          replaced: !!e.replaced,
+        };
       },
       cancel: async (run) => {
         const runId = typeof run === "string" ? run : run.runId;
@@ -1257,7 +1335,7 @@ export class Ctx {
       r = await this.session.syscall({ connection: { name, requestId: this.request.id } });
     } catch (e) {
       // an `unavailable` refusal comes as `unavailable: <why>`: keep the why
-      if (e instanceof SyscallError && e.message.startsWith("unavailable: ")) throw unavailable(e.message.slice(13));
+      if (e instanceof SyscallError && e.message.startsWith("unavailable: ")) throw classed(unavailable(e.message.slice(13)), e);
       throw syscallFailed(e);
     }
     const c = r.connection;

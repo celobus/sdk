@@ -13,6 +13,18 @@ public sealed record StockClean(DateOnly Day, string Sku, decimal OnHand);
 [LakeTable(Layer = "mart", Name = "stock_by_month", Partition = [nameof(Month)])]
 public sealed record StockByMonth(DateOnly Month, long Skus, decimal OnHand);
 
+[LakeTable(Layer = "mart", Name = "rack_copy")]
+public sealed record RackCopy(Id<Rack> Id, string Title);
+
+[View(Name = "rack_title")]
+public sealed record RackTitle(string Title);
+
+[LakeTable(Layer = "mart", Name = "rack_title_copy")]
+public sealed record RackTitleCopy(string Title);
+
+[LakeTable(Layer = "mart", Name = "delivery_copy")]
+public sealed record DeliveryCopy(DateOnly Day, string Sku);
+
 /// <summary>
 /// Models of the lake: what a plugin declares (<c>.Model(..)</c>, <c>Query.Parse</c>, <c>.LakeExportToModels</c>) and
 /// what a refresh sends and answers, against a fake platform (the same cases as the Rust SDK's lake_model_tests.rs).
@@ -56,7 +68,8 @@ public class LakeModelTests
                   { "name": "day", "value": { "column": { "source": "stock_file", "field": "loaded_on" } } },
                   { "name": "sku", "value": { "column": { "source": "stock_file", "field": "sku" } } },
                   { "name": "on_hand", "value": { "column": { "source": "stock_file", "field": "on_hand", "parse": "decimal" } } }
-                ] },
+                ],
+                "refresh": { "mode": "auto" } },
               { "table": "stock_by_month",
                 "sources": [{ "entity": "stock_clean", "alias": "stock_clean" }],
                 "group_by": [{ "source": "stock_clean", "field": "day", "bucket": "month" }],
@@ -64,7 +77,8 @@ public class LakeModelTests
                   { "name": "month", "value": { "column": { "source": "stock_clean", "field": "day", "bucket": "month" } } },
                   { "name": "skus", "value": { "aggregate": { "fn": "count_distinct", "column": { "source": "stock_clean", "field": "sku" } } } },
                   { "name": "on_hand", "value": { "aggregate": { "fn": "sum", "column": { "source": "stock_clean", "field": "on_hand" } } } }
-                ] }
+                ],
+                "refresh": { "mode": "auto" } }
             ]
             """)!;
         Assert.True(JsonNode.DeepEquals(expected, d["lake_models"]), d["lake_models"]!.ToJsonString());
@@ -74,6 +88,56 @@ public class LakeModelTests
         Assert.False(byMonth.ContainsKey("export"));
         var plain = JsonNode.Parse(Plugin.Create("plain").Version("1.0.0").DescriptorJson())!.AsObject();
         Assert.False(plain.ContainsKey("lake_models"));
+    }
+
+    [Fact]
+    public void AModelSaysHowItRefreshesAlwaysAndByDefaultFromItsSources()
+    {
+        var plugin = Retail()
+            .Entity<Rack>()
+            .View(from r in Views.From<Rack>() select new RackTitle(r.Title))
+            .LakeDependency<Delivery>()
+            .LakeTable<RackCopy>().Model(from r in LakeModel.From<Rack>() select new RackCopy(r.Id, r.Title))
+            .LakeTable<RackTitleCopy>().Model(from t in LakeModel.From<RackTitle>() select new RackTitleCopy(t.Title))
+            .LakeTable<DeliveryCopy>().Model(from x in LakeModel.From<Delivery>() select new DeliveryCopy(x.Day, x.Sku));
+        var d = JsonNode.Parse(plugin.DescriptorJson())!;
+        string Refresh(string table) =>
+            d["lake_models"]!.AsArray().First(m => (string)m!["table"]! == table)!["refresh"]!.ToJsonString();
+        // over the plugin's lake tables, another plugin's: automatic; over an entity or a view: manual
+        Assert.Equal("""{"mode":"auto"}""", Refresh("stock_clean"));
+        Assert.Equal("""{"mode":"auto"}""", Refresh("stock_by_month"));
+        Assert.Equal("""{"mode":"auto"}""", Refresh("delivery_copy"));
+        Assert.Equal("""{"mode":"manual"}""", Refresh("rack_copy"));
+        Assert.Equal("""{"mode":"manual"}""", Refresh("rack_title_copy"));
+    }
+
+    [Fact]
+    public void AModelsDeclaredRefreshIsWrittenAsSaid()
+    {
+        var plugin = Plugin.Create("retail").Version("1.0.0").Layer(Raw).Layer(Core).Layer(Mart)
+            .LakeTable<StockFileRow>().LakeReadAsSystem<StockFileRow>()
+            .LakeTable<StockClean>().LakeReadAsSystem<StockClean>()
+            .Model(Clean, refresh: RefreshPolicy.Auto().Quiet(TimeSpan.FromSeconds(60)))
+            .LakeTable<StockByMonth>().Model(ByMonth, refresh: RefreshPolicy.Manual())
+            .Entity<Rack>()
+            .LakeTable<RackCopy>().Model(from r in LakeModel.From<Rack>() select new RackCopy(r.Id, r.Title), unmasked: true,
+                refresh: RefreshPolicy.Auto().MaxLag(TimeSpan.FromMinutes(15)));
+        var models = JsonNode.Parse(plugin.DescriptorJson())!["lake_models"]!.AsArray();
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{ "mode": "auto", "quiet_ms": 60000 }"""), models[0]!["refresh"]));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{ "mode": "manual" }"""), models[1]!["refresh"]));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{ "mode": "auto", "max_lag_ms": 900000 }"""), models[2]!["refresh"]));
+        Assert.True((bool)models[2]!["unmasked"]!);
+        // a policy is a value: each step answers a new one
+        var auto = RefreshPolicy.Auto();
+        Assert.NotEqual(auto, auto.Quiet(TimeSpan.FromSeconds(5)));
+        Assert.Equal(RefreshPolicy.Auto().Quiet(TimeSpan.FromSeconds(5)), auto.Quiet(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task ARefreshOfAnAutomaticModelIsQueuedInARun()
+    {
+        var ctx = CtxWith(_ => new SyscallResult { LakeRefreshed = new LakeRefreshed { Run = "run-7", Queued = true } }, out _);
+        Assert.Equal(new Refreshed(0, null, 0, "run-7", true), await ctx.Lake().RefreshAsync<StockClean>());
     }
 
     [Fact]

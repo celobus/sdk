@@ -187,3 +187,44 @@ fn a_lake_table_only_grows_between_versions() {
         up.changes
     );
 }
+
+#[test]
+fn a_key_without_the_partition_columns_is_warned_of_not_refused() {
+    // the key holds the partition column: nothing to say
+    let d = parse(retail().to_string().as_bytes()).unwrap();
+    assert!(
+        crate::warnings(&d)
+            .iter()
+            .all(|w| w.code != "E_LAKE_KEY_PARTITION")
+    );
+    // a key without it: valid, warned of, and told how to fix it
+    let mut v = retail();
+    v["lake_tables"][1]["key"] = json!(["sku", "warehouse"]);
+    assert_eq!(errors(&v), vec![]);
+    let d = parse(v.to_string().as_bytes()).unwrap();
+    let w: Vec<_> = crate::warnings(&d)
+        .into_iter()
+        .filter(|w| w.code == "E_LAKE_KEY_PARTITION")
+        .collect();
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!(w[0].path, "lake_tables[stock].key");
+    assert!(w[0].message.contains("day"), "{}", w[0].message);
+    assert!(
+        w[0].help
+            .as_deref()
+            .is_some_and(|h| h.contains("key(day, sku, warehouse)")),
+        "{:?}",
+        w[0].help
+    );
+    // a table without partition columns, or without a key, has nothing to warn of
+    let mut v = retail();
+    v["lake_tables"][0]["key"] = json!([]);
+    v["lake_tables"][1]["partition"] = json!([]);
+    v["lake_tables"][1]["key"] = json!(["sku"]);
+    let d = parse(v.to_string().as_bytes()).unwrap();
+    assert!(
+        crate::warnings(&d)
+            .iter()
+            .all(|w| w.code != "E_LAKE_KEY_PARTITION")
+    );
+}

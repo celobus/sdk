@@ -544,7 +544,7 @@ export function runSession(model: ServeModel, options: ServeOptions = {}): Promi
           const p = current.pending.get(String(r.id));
           if (!p) break;
           current.pending.delete(String(r.id));
-          if (r.error) p.reject(new SyscallError(r.error, r.errorDetails));
+          if (r.error) p.reject(new SyscallError(r.error, r.errorDetails, r.errorClass));
           else p.resolve(r);
           break;
         }

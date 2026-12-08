@@ -321,8 +321,8 @@ mod tests {
 
     #[test]
     fn geojson_shapes() {
-        assert!(check_geojson(&json!({"type": "Point", "coordinates": [44.8, 41.7]})).is_ok());
-        assert!(check_geojson(&json!("{\"type\":\"Point\",\"coordinates\":[44.8,41.7]}")).is_ok());
+        assert!(check_geojson(&json!({"type": "Point", "coordinates": [-118.24, 34.05]})).is_ok());
+        assert!(check_geojson(&json!("{\"type\":\"Point\",\"coordinates\":[-118.24,34.05]}")).is_ok());
         let square = json!({"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]]});
         assert!(check_geojson(&square).is_ok());
         let open = json!({"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1]]]});

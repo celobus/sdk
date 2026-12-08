@@ -17,7 +17,7 @@ const district = lakeTable({
   name: "district",
   columns: { osmId: t.bigint(), name: t.text(), level: t.int(), geom: t.geometry() },
   partition: ["level"],
-  key: ["osmId"],
+  key: ["level", "osmId"],
   read: [member],
   systemRead: true,
 });

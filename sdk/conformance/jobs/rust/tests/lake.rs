@@ -57,12 +57,52 @@ fn member() -> pb::Principal {
 }
 
 /// How the fake answers a lake write's chunk: the write's id is 41; with `last` it commits, unless its key is `seen`
-/// (an append written before: skipped) or `busy` (refused as `lake_busy`).
+/// (an append written before: skipped), `busy` (refused as `lake_busy`, transient), `partitions`
+/// (`lake_partitions_limit`, permanent), `dup` or a run's `run-dup#..` (`lake_duplicate_key`, permanent, two keys
+/// named of three) or a run's `run-odd#..` (a code no SDK knows, permanent), each refusal with its class.
 struct Writes {
     rows: u64,
 }
 
+/// A refusal of a chunk: its error, its details, its class.
+type Refusal = (String, Option<pb::DbErrorDetails>, pb::ErrorClass);
+
 impl Writes {
+    fn refusal(w: &pb::LakeWrite) -> Option<Refusal> {
+        let key = w.key.as_str();
+        if key == "dup" || key.starts_with("run-dup#") {
+            let tuple = |t: &str| pb::KeyTuple {
+                parts: vec!["2026-11-20".into(), t.into()],
+            };
+            return Some((
+                "lake_duplicate_key: the append gives 3 keys the table has, the first: (2026-11-20, t0), \
+                 (2026-11-20, t1), …; nothing was written"
+                    .into(),
+                Some(pb::DbErrorDetails {
+                    keys: vec![tuple("t0"), tuple("t1")],
+                    duplicates: 3,
+                    ..Default::default()
+                }),
+                pb::ErrorClass::Permanent,
+            ));
+        }
+        if key.starts_with("run-odd#") {
+            return Some((
+                "lake_novel_refusal: a refusal no SDK knows".into(),
+                None,
+                pb::ErrorClass::Permanent,
+            ));
+        }
+        if key.starts_with("run-busy#") {
+            return Some((
+                "lake_busy: other writes of this table ran for more than 60 s; retry".into(),
+                None,
+                pb::ErrorClass::Transient,
+            ));
+        }
+        None
+    }
+
     fn answer(&mut self, w: &pb::LakeWrite) -> (Option<syscall_result::Result>, String) {
         if w.write == 0 {
             self.rows = 0;
@@ -87,6 +127,7 @@ impl Writes {
             rows: self.rows,
             committed: w.last && w.key != "seen",
             skipped: w.last && w.key == "seen",
+            ..Default::default()
         });
         (Some(result), String::new())
     }
@@ -103,6 +144,7 @@ fn refresh_answer(r: &pb::LakeRefresh) -> (Option<syscall_result::Result>, Strin
                 rows,
                 as_of,
                 stale_partitions,
+                ..Default::default()
             })),
             String::new(),
         )
@@ -115,6 +157,15 @@ fn refresh_answer(r: &pb::LakeRefresh) -> (Option<syscall_result::Result>, Strin
         );
     }
     match (r.table.as_str(), r.filter.is_some()) {
+        // an automatic model: asked for in the next refresh run
+        ("poi_per_district", false) => (
+            Some(syscall_result::Result::LakeRefreshed(pb::LakeRefreshed {
+                run: "run-7".into(),
+                queued: true,
+                ..Default::default()
+            })),
+            String::new(),
+        ),
         ("task_hours", false) => done(25, 0),
         ("task_hours", true) => done(5, 0),
         ("budget_copy", _) => done(3, 1_795_000_000_000),
@@ -170,6 +221,23 @@ fn ticket_answer(
         )
     };
     match s.ticket.as_str() {
+        // a ticket of automatic loads, followed by its run: the run asked for their snapshot, which is done
+        "" if s.run == "run-9" => {
+            let mut t = ticket(State::Done, "");
+            t.ticket = "t-2".into();
+            t.run = s.run.clone();
+            t.generation = 8;
+            t.loads = vec![pb::AnalyticsLoadOutcome {
+                entity: "stage_day".into(),
+                rows: 4,
+                loaded_at: 1_795_000_500_000,
+                ..Default::default()
+            }];
+            (
+                Some(syscall_result::Result::AnalyticsTicket(t)),
+                String::new(),
+            )
+        }
         "t-1" if asked < 2 => (
             Some(syscall_result::Result::AnalyticsTicket(ticket(
                 State::Building,
@@ -204,6 +272,55 @@ fn ticket_answer(
         ),
         _ => (None, "not_found: no such ticket of the plugin".into()),
     }
+}
+
+/// How the fake answers a wait for visibility, by the token's bytes: `tok-1` is pending (its quiet period) the first
+/// time and visible the next; `tok-fail` failed (a model of the run, permanent); `slow` stays pending (an open write),
+/// answered after the wait asked for.
+async fn visible_answer(
+    w: &pb::AnalyticsWaitVisible,
+    asked: u32,
+) -> (Option<syscall_result::Result>, String) {
+    use pb::analytics_visible::{State, Waiting};
+    let v = |state: State, waiting: Waiting| pb::AnalyticsVisible {
+        state: state as i32,
+        run: "run-8".into(),
+        waiting: waiting as i32,
+        until_unix_ms: if state == State::Pending {
+            1_795_000_030_000
+        } else {
+            0
+        },
+        failed: vec![],
+    };
+    let out = match &w.token[..] {
+        b"tok-1" if asked < 2 => v(State::Pending, Waiting::Quiet),
+        b"tok-1" => v(State::Visible, Waiting::Unspecified),
+        b"tok-fail" => pb::AnalyticsVisible {
+            failed: vec![pb::NodeOutcome {
+                node: "jobsdemo.task_hours".into(),
+                error_class: pb::ErrorClass::Permanent as i32,
+                code: "lake_model_parse".into(),
+                error: "a text of the column hours does not read as a decimal".into(),
+                details: None,
+            }],
+            ..v(State::Failed, Waiting::Unspecified)
+        },
+        b"slow" => {
+            tokio::time::sleep(Duration::from_millis(w.wait_ms.into())).await;
+            v(State::Pending, Waiting::OpenWrite)
+        }
+        _ => {
+            return (
+                None,
+                "invalid: not a visibility token of this plugin".into(),
+            );
+        }
+    };
+    (
+        Some(syscall_result::Result::AnalyticsVisible(out)),
+        String::new(),
+    )
 }
 
 /// A refresh as the fixture lists it: its table and, by partition, its filter.
@@ -284,9 +401,11 @@ fn chunk_json(w: &pb::LakeWrite) -> Value {
         v
     };
     let mode = pb::lake_write::Mode::try_from(w.mode).unwrap();
+    let rule = pb::OnDuplicate::try_from(w.on_duplicate).unwrap();
     let mut v = json!({
         "table": w.table,
         "mode": mode.as_str_name(),
+        "onDuplicate": rule.as_str_name(),
         "key": w.key,
         "write": w.write.to_string(),
         "last": w.last,
@@ -352,6 +471,10 @@ async fn run_step(
     let mut refreshes = vec![];
     let mut loads = vec![];
     let mut asked = 0u32;
+    let mut settles = 0u32;
+    let mut visibles = vec![];
+    // the step's request for loads is answered as one of automatic loads: a ticket by run
+    let auto = step["auto"].as_bool().unwrap_or(false);
     // what the step asks the fake to refuse its requests for loads and its queries with
     let refuse = step["refuse"].as_str().map(str::to_string);
     let answer = loop {
@@ -362,11 +485,18 @@ async fn run_step(
             .expect("a message");
         match msg.kind {
             Some(plugin_message::Kind::Syscall(sc)) => {
+                let (mut details, mut class) = (None, pb::ErrorClass::Unspecified);
                 let (result, error) = match sc.call.unwrap() {
                     syscall::Call::LakeWrite(w) => {
                         assert_eq!(w.request_id, id, "a lake write carries the request's id");
                         chunks.push(chunk_json(&w));
-                        writes.answer(&w)
+                        match Writes::refusal(&w).filter(|_| w.last) {
+                            Some((error, d, c)) => {
+                                (details, class) = (d, c);
+                                (None, error)
+                            }
+                            None => writes.answer(&w),
+                        }
                     }
                     syscall::Call::Query(q) if refuse.is_some() => {
                         let engine = pb::Engine::try_from(q.engine).unwrap();
@@ -389,6 +519,17 @@ async fn run_step(
                         loads.push(json!({ "request": r.entities }));
                         match &refuse {
                             Some(code) => (None, format!("{code}: refused by the fake")),
+                            None if auto => (
+                                Some(syscall_result::Result::AnalyticsTicket(
+                                    pb::AnalyticsTicket {
+                                        run: "run-9".into(),
+                                        entities: r.entities.clone(),
+                                        requested_at: 1_795_000_000_000,
+                                        ..Default::default()
+                                    },
+                                )),
+                                String::new(),
+                            ),
                             None => (
                                 Some(syscall_result::Result::AnalyticsTicket(
                                     pb::AnalyticsTicket {
@@ -407,7 +548,11 @@ async fn run_step(
                             s.request_id, id,
                             "a ticket's state carries the request's id"
                         );
-                        loads.push(json!({ "ticket": s.ticket, "waitMs": s.wait_ms }));
+                        let mut asked_for = json!({ "ticket": s.ticket, "waitMs": s.wait_ms });
+                        if !s.run.is_empty() {
+                            asked_for["run"] = json!(s.run);
+                        }
+                        loads.push(asked_for);
                         asked += 1;
                         ticket_answer(&s, asked)
                     }
@@ -428,6 +573,27 @@ async fn run_step(
                             String::new(),
                         )
                     }
+                    syscall::Call::LakeSettle(r) => {
+                        assert_eq!(r.request_id, id, "a settle carries the request's id");
+                        settles += 1;
+                        (
+                            Some(syscall_result::Result::LakeSettled(pb::LakeSettled {
+                                token: bytes::Bytes::from_static(b"tok-1"),
+                            })),
+                            String::new(),
+                        )
+                    }
+                    syscall::Call::AnalyticsWaitVisible(w) => {
+                        assert_eq!(
+                            w.request_id, id,
+                            "a wait for visibility carries the request's id"
+                        );
+                        visibles.push(json!({
+                            "token": String::from_utf8_lossy(&w.token),
+                            "waitMs": w.wait_ms,
+                        }));
+                        visible_answer(&w, visibles.len() as u32).await
+                    }
                     syscall::Call::LakeRefresh(r) => {
                         assert_eq!(r.request_id, id, "a refresh carries the request's id");
                         refreshes.push(refresh_json(&r));
@@ -441,7 +607,8 @@ async fn run_step(
                             id: sc.id,
                             error,
                             result,
-                            error_details: None,
+                            error_details: details,
+                            error_class: class as i32,
                         },
                     )))
                     .await
@@ -453,13 +620,20 @@ async fn run_step(
                 break if r.status == 200 {
                     json!({ "status": 200, "body": body })
                 } else {
-                    json!({ "status": r.status, "code": body["code"] })
+                    let mut a = json!({ "status": r.status, "code": body["code"] });
+                    // the details a refusal carries (a lake write's taken keys), when it has some
+                    if body["details"].as_object().is_some_and(|d| !d.is_empty()) {
+                        a["details"] = body["details"].clone();
+                    }
+                    a
                 };
             }
             Some(plugin_message::Kind::JobDone(d)) if job => {
                 break match d.outcome {
                     Some(pb::job_done::Outcome::Ok(_)) => json!({ "done": "ok" }),
-                    Some(pb::job_done::Outcome::Error(e)) => json!({ "done": e.code }),
+                    Some(pb::job_done::Outcome::Error(e)) => {
+                        json!({ "done": e.code, "permanent": e.permanent })
+                    }
                     None => json!({ "done": null }),
                 };
             }
@@ -476,6 +650,12 @@ async fn run_step(
     }
     if !loads.is_empty() {
         out["loads"] = Value::Array(loads);
+    }
+    if settles > 0 {
+        out["settles"] = json!(settles);
+    }
+    if !visibles.is_empty() {
+        out["visibles"] = Value::Array(visibles);
     }
     out
 }

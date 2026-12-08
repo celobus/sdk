@@ -31,6 +31,22 @@ public sealed class EnqueueReport : Endpoint<EnqueueReportRequest, EnqueueReport
     }
 }
 
+/// <summary>
+/// Refreshes the day's report: a burst of requests joins the day's one pending run, which runs once more after the
+/// running one, with the newest request.
+/// </summary>
+public sealed class RefreshReport : Endpoint<RefreshReportRequest, RefreshReportReply>
+{
+    public override void Configure(EndpointOptions e) =>
+        e.Describe("Refreshes the day's report, once more after a running one.").Roles(JobsdemoPlugin.Member);
+
+    public override async Task<RefreshReportReply> Handle(Ctx ctx, RefreshReportRequest req)
+    {
+        var run = await ctx.Jobs.Enqueue(new DailyReport(req.Day)).Coalesce($"report:{req.Day}");
+        return new RefreshReportReply(run.RunId, run.Replaced);
+    }
+}
+
 public sealed class CancelRun : Endpoint<CancelRunRequest, CancelRunReply>
 {
     public override void Configure(EndpointOptions e) => e.Describe("Cancels a run.").Roles(JobsdemoPlugin.Member);

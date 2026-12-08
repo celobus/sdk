@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Caller, Ctx, SyscallError } from "../dist/ctx.js";
-import { Decimal, Filter, entity, historyOf, lakeTable, layer, plugin, role, t } from "../dist/index.js";
+import { Decimal, Filter, entity, historyOf, lakeTable, layer, plugin, role, t, view } from "../dist/index.js";
 import { count, countDistinct, sum } from "../dist/query.js";
 import * as platform from "../dist/platform.js";
 
@@ -72,6 +72,8 @@ test("a plugin declares its models", () => {
         { name: "sku", value: col("stock_file", "sku") },
         { name: "on_hand", value: { column: { source: "stock_file", field: "on_hand", parse: "decimal" } } },
       ],
+      // automatic when not said: a model over lake tables
+      refresh: { mode: "auto" },
     },
     {
       table: "stock_by_month",
@@ -82,6 +84,7 @@ test("a plugin declares its models", () => {
         { name: "skus", value: { aggregate: { fn: "count_distinct", column: { source: "stock", field: "sku" } } } },
         { name: "on_hand", value: { aggregate: { fn: "sum", column: { source: "stock", field: "on_hand" } } } },
       ],
+      refresh: { mode: "auto" },
     },
   ]);
   // the table other plugins' models may copy, apart from export
@@ -131,7 +134,7 @@ test("a refresh sends its table and partitions and reads what it did", async () 
   const { ctx, seen } = ctxWith((call) => ({
     lakeRefreshed: { rows: "12", asOf: call.lakeRefresh.table === "stock" ? "0" : "1767225600000", stalePartitions: call.lakeRefresh.filter ? "3" : "0" },
   }));
-  assert.deepEqual(await ctx.lake().refresh(stock), { rows: 12, stalePartitions: 0 });
+  assert.deepEqual(await ctx.lake().refresh(stock), { rows: 12, stalePartitions: 0, run: "", queued: false });
   const out = await ctx.lake().refresh(stockByMonth, { partition: stockByMonth.f.month.eq("2026-01-01") });
   assert.equal(out.asOf.toISOString(), "2026-01-01T00:00:00.000Z");
   assert.equal(out.stalePartitions, 3);
@@ -385,4 +388,82 @@ test("read roles are listed once each, where first named, a history's and a lake
   const d = plugin({ id: "roles", version: "1.0.0", roles: { analyst, agent }, layers: { audit, mart }, entities: { t1 }, lakeTables: { t2 } }).describe();
   assert.deepEqual(d.entities[0].history.read, ["analyst", "agent"]);
   assert.deepEqual(d.lake_tables[0].read, ["agent", "analyst"]);
+});
+
+// --- how models and loads refresh -----------------------------------------------------------------------------------
+
+test("a model says how it refreshes: automatic over lake tables and histories, manual over entities or views", async () => {
+  const { RefreshPolicy } = await import("../dist/index.js");
+  const { exists } = await import("../dist/query.js");
+  const product = entity({ columns: { sku: t.text(), title: t.text() }, access: (a) => a.read(analyst) });
+  const titled = view({
+    columns: { sku: t.text() },
+    query: (q) => q.from(product).columns({ sku: product.f.sku }),
+  });
+  const statusTrail = entity({ columns: { status: t.text().history() }, history: { layer: audit, systemRead: true } });
+  const fromEntity = lakeTable({ layer: mart, name: "from_entity", columns: { sku: t.text() }, model: (m) => m.from(product).columns({ sku: product.f.sku }) });
+  const fromView = lakeTable({ layer: mart, name: "from_view", columns: { sku: t.text() }, model: (m) => m.from(titled).columns({ sku: titled.f.sku }) });
+  // a lake table filtered by a row of an entity: it reads the entity too
+  const withExists = lakeTable({
+    layer: mart,
+    name: "with_exists",
+    columns: { sku: t.text() },
+    model: (m) => m.from(stockFile).where(exists(product, product.f.sku.eqCol(stockFile.f.sku))).columns({ sku: stockFile.f.sku }),
+  });
+  const fromHistory = lakeTable({
+    layer: mart,
+    name: "from_history",
+    columns: { status: t.text().optional() },
+    model: (m) => m.fromHistory(statusTrail).columns({ status: statusTrail.f.status }),
+  });
+  // said: kept as said, durations in milliseconds
+  const everyQuarter = lakeTable({
+    layer: mart,
+    name: "every_quarter",
+    columns: { sku: t.text() },
+    model: (m) => m.from(product).refresh(RefreshPolicy.auto().maxLag("15m")).columns({ sku: product.f.sku }),
+  });
+  const quietMinute = lakeTable({
+    layer: mart,
+    name: "quiet_minute",
+    columns: { sku: t.text() },
+    model: (m) => m.from(stockFile).refresh(RefreshPolicy.auto().quiet(60_000).maxLag("30m")).columns({ sku: stockFile.f.sku }),
+  });
+  const byHand = lakeTable({
+    layer: mart,
+    name: "by_hand",
+    columns: { sku: t.text() },
+    model: (m) => m.from(stockFile).refresh(RefreshPolicy.manual()).columns({ sku: stockFile.f.sku }),
+  });
+  const p = plugin({
+    id: "retail",
+    version: "1.0.0",
+    roles: { analyst },
+    layers: { raw, mart, audit },
+    entities: { product, statusTrail },
+    views: { titled },
+    lakeTables: { stockFile, fromEntity, fromView, withExists, fromHistory, everyQuarter, quietMinute, byHand },
+  });
+  const refresh = Object.fromEntries(p.describe().lake_models.map((m) => [m.table, m.refresh]));
+  assert.deepEqual(refresh, {
+    from_entity: { mode: "manual" },
+    from_view: { mode: "manual" },
+    with_exists: { mode: "manual" },
+    from_history: { mode: "auto" },
+    every_quarter: { mode: "auto", max_lag_ms: 900_000 },
+    quiet_minute: { mode: "auto", quiet_ms: 60_000, max_lag_ms: 1_800_000 },
+    by_hand: { mode: "manual" },
+  });
+  // a policy that is not one, or a duration that does not read, is a mistake of the model
+  const odd = lakeTable({ layer: mart, name: "odd", columns: { sku: t.text() }, model: (m) => m.from(stockFile).refresh(/** @type {any} */ ({ mode: "auto" })).columns({ sku: stockFile.f.sku }) });
+  const late = lakeTable({ layer: mart, name: "late", columns: { sku: t.text() }, model: (m) => m.from(stockFile).refresh(RefreshPolicy.auto().quiet(/** @type {any} */ ("soon"))).columns({ sku: stockFile.f.sku }) });
+  for (const bad of [odd, late]) {
+    const codes = plugin({ id: "retail", version: "1.0.0", layers: { raw, mart }, lakeTables: { stockFile, bad } }).check().map((e) => e.code);
+    assert.ok(codes.includes("E_LAKE_MODEL_DEFINE"), JSON.stringify(codes));
+  }
+});
+
+test("a refresh of an automatic model is asked for in the next run: its run, queued", async () => {
+  const { ctx } = ctxWith(() => ({ lakeRefreshed: { rows: "0", asOf: "0", stalePartitions: "0", run: "run-7", queued: true } }));
+  assert.deepEqual(await ctx.lake().refresh(stock), { rows: 0, stalePartitions: 0, run: "run-7", queued: true });
 });

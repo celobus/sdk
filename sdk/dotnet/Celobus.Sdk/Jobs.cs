@@ -238,16 +238,20 @@ public enum RunState
 }
 
 /// <summary>
-/// A run started by an enqueue: its id, and <c>Existing</c> when its singleton key was taken by an earlier run (whose
-/// id and state these are; its payload is kept).
+/// A run started by an enqueue: its id; <c>Existing</c> when its singleton key was taken by an earlier run (whose id
+/// and state these are; its payload is kept); <c>Replaced</c> when its coalesce key had a pending run, which took this
+/// payload (its id; state <c>Pending</c>).
 /// </summary>
-public sealed record Enqueued(string RunId, bool Existing, RunState State);
+public sealed record Enqueued(string RunId, bool Existing, RunState State, bool Replaced = false);
 
 /// <summary>The plugin's background jobs: <c>ctx.Jobs</c>, <c>tx.Jobs</c> in a declared transaction.</summary>
 public sealed class Jobs
 {
     /// <summary>The most a payload may weigh, as JSON (64 KiB).</summary>
     public const int MaxPayload = 64 << 10;
+
+    /// <summary>The longest coalesce key of an enqueue, in bytes.</summary>
+    public const int MaxCoalesce = 200;
 
     private readonly Ctx _ctx;
 
@@ -256,10 +260,11 @@ public sealed class Jobs
     /// <summary>
     /// Starts a run of the job whose payload this is, as the caller of the request or run in progress (a job declared
     /// <c>AsSystem()</c> runs as the system, and so does every run enqueued from <c>ctx.AsSystem(..)</c>, the plugin's
-    /// own system context, as from code with no caller); <c>.Delay(..)</c>, <c>.At(..)</c> and <c>.Singleton(..)</c> before
-    /// <c>await</c>. In a declared transaction (<c>tx.Jobs</c>) the run is written in it and exists only if it commits;
-    /// a singleton enqueue there may wait for a concurrent transaction enqueuing the same key. Errors: 400
-    /// <c>invalid</c> (no job takes this payload, <c>At</c> more than a year ahead), 413 <c>payload_too_large</c> (over
+    /// own system context, as from code with no caller); <c>.Delay(..)</c>, <c>.At(..)</c>, <c>.Singleton(..)</c> and
+    /// <c>.Coalesce(..)</c> before <c>await</c>. In a declared transaction (<c>tx.Jobs</c>) the run is written in it and
+    /// exists only if it commits; a singleton or coalesced enqueue there may wait for a concurrent transaction enqueuing
+    /// the same key. Errors: 400 <c>invalid</c> (no job takes this payload, <c>At</c> more than a year ahead, a coalesce
+    /// key over 200 bytes), 413 <c>payload_too_large</c> (over
     /// 64 KiB: put larger input in an entity and pass its id), 429 <c>queue_full</c> (10,000 pending runs of the plugin),
     /// 403 <c>missing_role</c> (the caller holds none of the job's roles, <c>JobOptions.Roles</c>; a job without roles is
     /// enqueued by the system only: a schedule, a run as the system, code with no caller, <c>ctx.AsSystem(..)</c>), 403
@@ -307,6 +312,7 @@ public sealed class Enqueue
     private ulong? _delayMs;
     private long? _atUnixMs;
     private string _singleton = "";
+    private string _coalesce = "";
 
     internal Enqueue(Ctx ctx, object payload)
     {
@@ -340,9 +346,27 @@ public sealed class Enqueue
         return this;
     }
 
+    /// <summary>
+    /// At most one pending run per key and job, and one running (at most 200 bytes). An enqueue while a run of the key
+    /// is pending joins it: that run takes this payload (and this caller, who it runs as), comes due at the earlier of
+    /// the two times, and the answer is its id with <c>Replaced</c>. A run of the key starts only when none of the key is
+    /// running, so the work of a burst of enqueues runs once more after the current run, with the newest payload. A run
+    /// of the key due a retry while another is pending is not retried: it ends <c>Cancelled</c> with the code
+    /// <c>coalesced</c>, folded into the pending one. With <c>.Singleton(..)</c> too, a taken singleton key answers its
+    /// run first (<c>Existing</c>) and changes nothing. Payloads that must not replace each other take a key per payload.
+    /// </summary>
+    public Enqueue Coalesce(string key)
+    {
+        _coalesce = key ?? "";
+        return this;
+    }
+
     public TaskAwaiter<Enqueued> GetAwaiter() => Send().GetAwaiter();
 
-    /// <summary>The enqueue as sent; refused locally when no job takes the payload or it is over 64 KiB.</summary>
+    /// <summary>
+    /// The enqueue as sent; refused locally when no job takes the payload, it is over 64 KiB or the coalesce key is over
+    /// 200 bytes.
+    /// </summary>
     internal V1.JobEnqueue Message()
     {
         var type = _payload.GetType();
@@ -352,9 +376,12 @@ public sealed class Enqueue
         if (size > Jobs.MaxPayload)
             throw new PluginError(413, "payload_too_large",
                 $"the payload of {job} is {size} bytes, over 64 KiB: put larger input in an entity and pass its id");
+        var keySize = Encoding.UTF8.GetByteCount(_coalesce);
+        if (keySize > Jobs.MaxCoalesce)
+            throw PluginError.Invalid($"the coalesce key of {job} is {keySize} bytes, over {Jobs.MaxCoalesce}");
         var m = new V1.JobEnqueue
         {
-            Job = job, Payload = payload, Singleton = _singleton, RequestId = _ctx.Request.Id, Tx = _ctx.Tx, AsSystem = _ctx.System,
+            Job = job, Payload = payload, Singleton = _singleton, Coalesce = _coalesce, RequestId = _ctx.Request.Id, Tx = _ctx.Tx, AsSystem = _ctx.System,
         };
         if (_delayMs is { } d) m.DelayMs = d;
         if (_atUnixMs is { } a) m.AtUnixMs = a;
@@ -373,7 +400,7 @@ public sealed class Enqueue
             V1.RunState.Failed => RunState.Failed,
             V1.RunState.Cancelled => RunState.Cancelled,
             _ => RunState.Unknown,
-        });
+        }, e.Replaced);
     }
 }
 

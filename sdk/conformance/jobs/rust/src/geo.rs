@@ -15,7 +15,7 @@ pub const GEO: Layer = Layer::new("geo").title("Geodata");
 
 /// Administrative boundaries, by level.
 #[derive(LakeTable, Clone, Debug)]
-#[lake(layer = GEO, name = "district", partition(level), key(osm_id))]
+#[lake(layer = GEO, name = "district", partition(level), key(level, osm_id))]
 pub struct District {
     pub osm_id: i64,
     pub name: String,

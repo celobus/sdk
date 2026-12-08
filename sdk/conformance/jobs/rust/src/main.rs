@@ -1,6 +1,7 @@
 //! The SDK conformance plugin `jobsdemo`: background jobs as one small plugin, the same in Rust, TypeScript and C#.
 //! A task is created and its processing enqueued in one transaction (a request that asks to fail rolls both back);
-//! a daily report is enqueued once per day (a singleton); a heartbeat runs every minute and logs a few lines; a flaky
+//! a daily report is enqueued once per day (a singleton) and refreshed with one pending run per day (a coalesce
+//! key); a heartbeat runs every minute and logs a few lines; a flaky
 //! job fails its first attempt and succeeds on the second; a doomed job fails for good; a slow job works in steps of
 //! a second and stops when it is aborted (its timeout is 10 s); an admin starts those three (Run now). Files: a document keeps the files it was given (a
 //! field with a size limit and accepted types), its first file is imported by a job that reads it line by line, and
@@ -148,6 +149,19 @@ pub struct EnqueueReportReply {
 }
 
 #[derive(Message, Clone, Debug)]
+pub struct RefreshReportRequest {
+    // 2026-11-20
+    pub day: String,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct RefreshReportReply {
+    pub run_id: String,
+    // the day's pending report took this request
+    pub replaced: bool,
+}
+
+#[derive(Message, Clone, Debug)]
 pub struct CancelRunRequest {
     pub run_id: String,
 }
@@ -258,6 +272,22 @@ pub async fn enqueue_report(ctx: Ctx, req: EnqueueReportRequest) -> Result<Enque
     Ok(EnqueueReportReply {
         run_id: run.run_id,
         existing: run.existing,
+    })
+}
+
+/// Refreshes the day's report: a burst of requests joins the day's one pending run, which runs once more after the
+/// running one, with the newest request.
+pub async fn refresh_report(ctx: Ctx, req: RefreshReportRequest) -> Result<RefreshReportReply> {
+    let run = ctx
+        .jobs()
+        .enqueue(DailyReport {
+            day: req.day.clone(),
+        })
+        .coalesce(format!("report:{}", req.day))
+        .await?;
+    Ok(RefreshReportReply {
+        run_id: run.run_id,
+        replaced: run.replaced,
     })
 }
 
@@ -413,6 +443,11 @@ pub fn plugin() -> Plugin {
         .endpoint(
             Endpoint::new(enqueue_report)
                 .describe("Enqueues the day's report once.")
+                .roles([MEMBER]),
+        )
+        .endpoint(
+            Endpoint::new(refresh_report)
+                .describe("Refreshes the day's report, once more after a running one.")
                 .roles([MEMBER]),
         )
         .endpoint(

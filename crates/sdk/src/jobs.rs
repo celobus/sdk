@@ -49,6 +49,8 @@ use crate::types::Timestamp;
 
 /// The most a payload may weigh, as JSON.
 pub const MAX_PAYLOAD: usize = 64 << 10;
+/// The longest coalesce key of an enqueue, in bytes.
+pub const MAX_COALESCE: usize = 200;
 /// The runs a process starts at once by default, and the most it may announce.
 pub const DEFAULT_JOB_SLOTS: u32 = 16;
 pub const MAX_JOB_SLOTS: u32 = 64;
@@ -337,13 +339,15 @@ impl RunState {
     }
 }
 
-/// A run started by an enqueue: `run_id`, and `existing` when its singleton key was taken by an earlier run (whose
-/// id and state these are; its payload is kept).
+/// A run started by an enqueue: `run_id`; `existing` when its singleton key was taken by an earlier run (whose id
+/// and state these are; its payload is kept); `replaced` when its coalesce key had a pending run, which took this
+/// payload (its id; state `Pending`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Enqueued {
     pub run_id: String,
     pub existing: bool,
     pub state: RunState,
+    pub replaced: bool,
 }
 
 impl AsRef<str> for Enqueued {
@@ -364,11 +368,11 @@ impl Jobs {
 
     /// Starts a run of the job whose payload this is, as the caller of the request or run in progress (a job
     /// declared `.as_system()` runs as the system, and so does every run enqueued from `ctx.as_system(..)`, the
-    /// plugin's own system context, as from code with no caller); `.delay(..)`, `.at(..)` and `.singleton(..)`
-    /// before `.await`.
-    /// In a declared transaction (`tx.jobs()`) the run is written in it and exists only if it commits; a singleton
-    /// enqueue there may wait for a concurrent transaction enqueuing the same key. Errors: `invalid` (no job takes
-    /// this payload, `at` more than a year ahead), `payload_too_large` (over 64 KiB: put larger input in an entity
+    /// plugin's own system context, as from code with no caller); `.delay(..)`, `.at(..)`, `.singleton(..)` and
+    /// `.coalesce(..)` before `.await`.
+    /// In a declared transaction (`tx.jobs()`) the run is written in it and exists only if it commits; a singleton or
+    /// coalesced enqueue there may wait for a concurrent transaction enqueuing the same key. Errors: `invalid` (no job
+    /// takes this payload, `at` more than a year ahead, a coalesce key over 200 bytes), `payload_too_large` (over 64 KiB: put larger input in an entity
     /// and pass its id), `queue_full` (429: 10,000 pending runs of the plugin), `missing_role` (403: the caller holds
     /// none of the job's roles, `Job::roles`; a job without roles is enqueued by the system only: a schedule, a run
     /// as the system, code with no caller, `ctx.as_system(..)`), `forbidden` (403: a call of an agent's delegated
@@ -381,6 +385,7 @@ impl Jobs {
             payload: payload.to_json(),
             when: None,
             singleton: String::new(),
+            coalesce: String::new(),
         }
     }
 
@@ -412,6 +417,7 @@ pub struct Enqueue {
     payload: Value,
     when: Option<pb::job_enqueue::When>,
     singleton: String,
+    coalesce: String,
 }
 
 impl Enqueue {
@@ -434,6 +440,18 @@ impl Enqueue {
         self
     }
 
+    /// At most one pending run per key and job, and one running (at most 200 bytes). An enqueue while a run of the
+    /// key is pending joins it: that run takes this payload (and this caller, who it runs as), comes due at the
+    /// earlier of the two times, and the answer is its id with `replaced`. A run of the key starts only when none of
+    /// the key is running, so the work of a burst of enqueues runs once more after the current run, with the newest
+    /// payload. A run of the key due a retry while another is pending is not retried: it ends `Cancelled` with the
+    /// code `coalesced`, folded into the pending one. With `.singleton(..)` too, a taken singleton key answers its
+    /// run first (`existing`) and changes nothing. Payloads that must not replace each other take a key per payload.
+    pub fn coalesce(mut self, key: impl Into<String>) -> Self {
+        self.coalesce = key.into();
+        self
+    }
+
     pub(crate) fn message(&self) -> Result<pb::JobEnqueue> {
         let job = self.job.clone()?;
         let payload = serde_json::to_string(&self.payload)?;
@@ -447,11 +465,18 @@ impl Enqueue {
                 ),
             ));
         }
+        if self.coalesce.len() > MAX_COALESCE {
+            return Err(Error::invalid(format!(
+                "the coalesce key of {job} is {} bytes, over {MAX_COALESCE}",
+                self.coalesce.len()
+            )));
+        }
         Ok(pb::JobEnqueue {
             job,
             payload,
             when: self.when,
             singleton: self.singleton.clone(),
+            coalesce: self.coalesce.clone(),
             request_id: self.ctx.request().id(),
             tx: self.ctx.tx(),
             as_system: self.ctx.system(),
@@ -470,6 +495,7 @@ impl IntoFuture for Enqueue {
                     run_id: e.run_id,
                     existing: e.existing,
                     state: RunState::from_wire(e.state),
+                    replaced: e.replaced,
                 }),
                 _ => Err(Error::internal(
                     "the platform answered an enqueue with something else",

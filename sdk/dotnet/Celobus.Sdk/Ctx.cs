@@ -233,8 +233,8 @@ public sealed class Ctx
             // an `unavailable` refusal comes as `unavailable: <why>`: keep the why
             const string unavailable = "unavailable: ";
             throw r.Error.StartsWith(unavailable, StringComparison.Ordinal)
-                ? PluginError.Unavailable(r.Error[unavailable.Length..])
-                : SyscallFailed(r.Error, r.ErrorDetails);
+                ? PluginError.Unavailable(r.Error[unavailable.Length..]).WithClass(ClassOf(r))
+                : Refused(r);
         }
         var c = r.Connection ?? throw new PluginError(500, "internal", "the platform answered connection with something else");
         return new ConnectionAuth(
@@ -505,12 +505,13 @@ public sealed class Ctx
     /// <summary>
     /// A syscall; an admission refusal (<c>call_undeclared: …</c>, <c>missing_role: …</c>, <c>missing_scope: …</c>) becomes 403 with its code,
     /// a refusal of an agent or a notification call (<c>unknown_agent: …</c>, <c>follow_limit: …</c>) its own status and code, any other
-    /// error result <see cref="PluginError.Unavailable(string)"/>.
+    /// error result <see cref="PluginError.Unavailable(string)"/>; each with the class the platform gave it
+    /// (<see cref="PluginError.ErrorClass"/>).
     /// </summary>
     internal async Task<SyscallResult> Syscall(Syscall call)
     {
         var r = await RawSyscall(call);
-        if (!string.IsNullOrEmpty(r.Error)) throw SyscallFailed(r.Error, r.ErrorDetails);
+        if (!string.IsNullOrEmpty(r.Error)) throw Refused(r);
         return r;
     }
 
@@ -564,8 +565,10 @@ public sealed class Ctx
     };
 
     /// <summary>
-    /// What the platform refuses a <c>Db*</c> or <c>Tx*</c> syscall with, and the status each code answers;
-    /// <c>version_conflict</c> carries <c>details.current</c>, <c>unique_conflict</c> <c>details.column</c>.
+    /// What the platform refuses a <c>Db*</c>, <c>Tx*</c> or lake syscall with, and the status each code answers;
+    /// <c>version_conflict</c> carries <c>details.current</c>, <c>unique_conflict</c> <c>details.column</c>,
+    /// <c>lake_duplicate_key</c> and <c>lake_model_duplicate</c> <c>details.keys</c> (the first taken keys) and
+    /// <c>details.duplicates</c> (how many).
     /// </summary>
     private static readonly Dictionary<string, int> DbRefusals = new()
     {
@@ -577,7 +580,23 @@ public sealed class Ctx
         ["analytic_memory_limit"] = 422, ["analytic_busy"] = 503, ["lake_rows_limit"] = 422,
         ["lake_time_limit"] = 422, ["lake_memory_limit"] = 422, ["lake_busy"] = 503,
         ["lake_model_rows_limit"] = 422, ["lake_partitions_limit"] = 422, ["lake_model_parse"] = 422, ["lake_model_changed"] = 409,
+        ["lake_duplicate_key"] = 422, ["lake_model_duplicate"] = 422,
         ["not_loaded"] = 409, ["analytic_load_limit"] = 429, ["analytic_load_busy"] = 503, ["analytic_load_pending"] = 503,
+    };
+
+    /// <summary>
+    /// The error of a refused syscall (<see cref="SyscallFailed"/>), whatever its code maps to (an unknown code's
+    /// <c>unavailable</c> too) with the class the platform gave it.
+    /// </summary>
+    internal static PluginError Refused(SyscallResult r) => SyscallFailed(r.Error, r.ErrorDetails).WithClass(ClassOf(r));
+
+    /// <summary>The class the platform gave a refusal (an unknown value: <see cref="ErrorClass.Unspecified"/>).</summary>
+    internal static ErrorClass ClassOf(SyscallResult r) => r.ErrorClass switch
+    {
+        V1.ErrorClass.Transient => ErrorClass.Transient,
+        V1.ErrorClass.Permanent => ErrorClass.Permanent,
+        V1.ErrorClass.Throttled => ErrorClass.Throttled,
+        _ => ErrorClass.Unspecified,
     };
 
     internal static PluginError SyscallFailed(string error, DbErrorDetails? details = null)
@@ -599,6 +618,12 @@ public sealed class Ctx
                 ("invalid", { Column.Length: > 0 }) => details.Row > 0
                     ? new JsonObject { ["column"] = details.Column, ["row"] = details.Row }
                     : new JsonObject { ["column"] = details.Column },
+                // a lake write's taken keys: the first ones, and how many
+                ("lake_duplicate_key" or "lake_model_duplicate", not null) => new JsonObject
+                {
+                    ["keys"] = new JsonArray([.. details.Keys.Select(k => (JsonNode)new JsonArray([.. k.Parts.Select(p => (JsonNode?)p)]))]),
+                    ["duplicates"] = (long)details.Duplicates,
+                },
                 _ => null,
             };
             return new PluginError(db, code, error[(i + 2)..], d);
@@ -936,7 +961,7 @@ public readonly struct Members
     {
         var r = await _ctx.RawSyscall(new Syscall { MemberGet = new MemberGet { UserId = userId.Value } });
         if (r.Error == "not found") return null;
-        if (!string.IsNullOrEmpty(r.Error)) throw Ctx.SyscallFailed(r.Error);
+        if (!string.IsNullOrEmpty(r.Error)) throw Ctx.Refused(r);
         return Member.From(r.Member ?? throw PluginError.Unavailable("platform: unexpected syscall result"));
     }
 }

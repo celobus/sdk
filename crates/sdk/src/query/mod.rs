@@ -174,6 +174,13 @@ impl Analytics {
     pub fn snapshot(&self) -> crate::lake::Snapshot {
         crate::lake::Snapshot::new(self.ctx.clone())
     }
+
+    /// Waits until what a request wrote to the lake (`ctx.lake().settle()`'s token) is built into every model and load
+    /// that refreshes automatically downstream of it, and this request's analytic reads see it: until the request's
+    /// deadline, or `.deadline(..)`. Each answer of the platform waits at most 30 s; between them, it asks again.
+    pub fn wait_visible(&self, token: &crate::lake::VisibilityToken) -> crate::lake::WaitVisible {
+        crate::lake::WaitVisible::new(self.ctx.clone(), token)
+    }
 }
 
 /// When an answer's data is from (unix milliseconds; 0: not an analytic answer).

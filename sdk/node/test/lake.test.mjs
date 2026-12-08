@@ -185,9 +185,11 @@ test("another plugin's table is not written", async () => {
   await assert.rejects(ctx.lake().table(delivery).merge([{ day: "2026-01-01", sku: "a" }]), internalOf(/another plugin/));
 });
 
-test("rows past a million are refused before anything is sent, and chunks keep under 4 MiB", async () => {
-  const many = { *[Symbol.iterator]() { for (let i = 0; i <= WRITE_ROWS; i++) yield { loadedOn: "2026-01-01", sku: "", onHand: "" }; } };
-  assert.throws(() => chunks(stockFile, many), { status: 422, code: "lake_rows_limit" });
+test("rows past the limit are refused before anything is sent, and chunks keep under 4 MiB", async () => {
+  assert.equal(WRITE_ROWS, 30_000_000);
+  // the check of WRITE_ROWS, at a limit of a thousand rows
+  const many = { *[Symbol.iterator]() { for (let i = 0; i <= 1_000; i++) yield { loadedOn: "2026-01-01", sku: "", onHand: "" }; } };
+  assert.throws(() => chunks(stockFile, many, 1_000), { status: 422, code: "lake_rows_limit" });
   const big = "x".repeat(1 << 20);
   const sized = chunks(stockFile, Array.from({ length: 9 }, () => ({ loadedOn: "2026-01-01", sku: big, onHand: "" })));
   assert.deepEqual(sized.map((c) => c.length), [3, 3, 3]);
@@ -198,7 +200,9 @@ test("rows past a million are refused before anything is sent, and chunks keep u
   assert.deepEqual(chunks(stockFile, [huge]).map((c) => c.length), [1]);
   assert.throws(() => chunks(stockFile, [{ loadedOn: "2026-01-01", sku: "x".repeat(ROW_BYTES), onHand: "" }]), { code: "bulk_limit" });
   const { ctx, seen } = lakeCtx();
-  await assert.rejects(ctx.lake().table(stockFile).merge(many), { code: "lake_rows_limit" });
+  // a row refused after others: nothing is sent
+  const tooLarge = { loadedOn: "2026-01-01", sku: "x".repeat(ROW_BYTES), onHand: "" };
+  await assert.rejects(ctx.lake().table(stockFile).merge([small, small, tooLarge]), { code: "bulk_limit" });
   assert.equal(seen.length, 0);
 });
 
@@ -222,5 +226,64 @@ test("the lake's refusals carry their status", async () => {
       status,
       code: answer.split(":")[0],
     });
+  }
+});
+
+test("the first chunk carries the key rule: reject by default, last when asked; later chunks none", async () => {
+  const { ctx, seen } = lakeCtx();
+  const loads = Array.from({ length: 10_001 }, (_, i) => ({ loadedOn: "2026-01-01", sku: `s${i}`, onHand: "1" }));
+  const row = { day: "2026-01-01", sku: "a", onHand: Decimal.from("1.5") };
+  const rules = () => seen.splice(0).map((c) => c.lakeWrite.onDuplicate);
+  await ctx.lake().table(stockFile).replace(stockFile.f.loadedOn.eq("2026-01-01"), loads);
+  assert.deepEqual(rules(), ["ON_DUPLICATE_REJECT", undefined]);
+  await ctx.lake().table(stockFile).replace(stockFile.f.loadedOn.eq("2026-01-01"), loads, { onDuplicate: "last" });
+  assert.deepEqual(rules(), ["ON_DUPLICATE_LAST", undefined]);
+  // an empty replace is one chunk, and carries it too
+  await ctx.lake().table(stockFile).replace(Filter.all(), [], { onDuplicate: "reject" });
+  assert.deepEqual(rules(), ["ON_DUPLICATE_REJECT"]);
+  await ctx.lake().table(stock).merge([row]);
+  await ctx.lake().table(stock).merge([row, row], { onDuplicate: "last" });
+  await ctx.lake().table(stock).append([row], { key: "k1" });
+  await ctx.lake().table(stock).append([row], { key: "k2", onDuplicate: "last" });
+  assert.deepEqual(rules(), ["ON_DUPLICATE_REJECT", "ON_DUPLICATE_LAST", "ON_DUPLICATE_REJECT", "ON_DUPLICATE_LAST"]);
+  // a run's default key with a rule
+  const run = lakeCtx({ runId: "run-9", attempt: 1 });
+  await run.ctx.lake().table(stock).append([row], { onDuplicate: "last" });
+  assert.deepEqual(run.seen.map((c) => [c.lakeWrite.key, c.lakeWrite.onDuplicate]), [["run-9#1", "ON_DUPLICATE_LAST"]]);
+  // the rule as it goes on the wire: the enum's name, on the first chunk only
+  const { celldDefinition } = await import("../dist/serve.js");
+  const session = celldDefinition().service.Session;
+  const encoded = (call) => session.requestDeserialize(session.requestSerialize({ syscall: { id: "1", ...call } })).syscall.lakeWrite;
+  await ctx.lake().table(stockFile).replace(stockFile.f.loadedOn.eq("2026-01-01"), loads, { onDuplicate: "last" });
+  assert.deepEqual(seen.splice(0).map((c) => encoded(c).onDuplicate), ["ON_DUPLICATE_LAST", "ON_DUPLICATE_UNSPECIFIED"]);
+  // a rule or an option the SDK does not know refuses the write before anything is sent
+  await assert.rejects(ctx.lake().table(stock).merge([row], /** @type {any} */ ({ onDuplicate: "first" })), internalOf(/'reject' or 'last'/));
+  await assert.rejects(ctx.lake().table(stock).append([row], /** @type {any} */ ({ key: "k", onDuplicate: "keep" })), internalOf(/'reject' or 'last'/));
+  await assert.rejects(
+    ctx.lake().table(stockFile).replace(Filter.all(), [], /** @type {any} */ ({ onDuplicates: "last" })),
+    internalOf(/replace\(\) has no option `onDuplicates`/),
+  );
+  assert.equal(seen.length, 0);
+});
+
+test("lake_duplicate_key and lake_model_duplicate: 422, permanent, the taken keys and how many", async () => {
+  const details = { currentVersion: "0", column: "", row: 0, keys: [{ parts: ["2026-11-20", "s1"] }, { parts: ["2026-11-20", "s2"] }], duplicates: "12" };
+  for (const code of ["lake_duplicate_key", "lake_model_duplicate"]) {
+    const session = {
+      invalidate() {},
+      syscall: async () => {
+        throw new SyscallError(`${code}: 12 keys are taken`, details, "ERROR_CLASS_PERMANENT");
+      },
+    };
+    const request = { id: "1", deadline: new Date(Date.now() + 30_000), signal: new AbortController().signal };
+    const ctx = new Ctx(session, new Caller(undefined, "retail", () => undefined), request, { id: "retail", version: "1.0.0" }, quiet);
+    const e = await ctx.lake().table(stock).merge([{ day: "2026-01-01", sku: "a", onHand: Decimal.from("1") }]).catch((e) => e);
+    assert.deepEqual([e.status, e.code, e.message], [422, code, "12 keys are taken"]);
+    assert.deepEqual(e.details, { keys: [["2026-11-20", "s1"], ["2026-11-20", "s2"]], duplicates: 12 });
+    assert.deepEqual(e.duplicateKeys, [["2026-11-20", "s1"], ["2026-11-20", "s2"]]);
+    assert.equal(e.duplicates, 12);
+    assert.equal(e.errorClass, "permanent");
+    assert.equal(e.permanent, true);
+    assert.deepEqual(e.toJSON(), { code, message: "12 keys are taken", details: e.details });
   }
 });

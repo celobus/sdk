@@ -237,6 +237,8 @@ public class JobsTests
         Syscall.CallOneofCase.TxBegin => new SyscallResult { TxBegun = new TxBegun { Tx = 5 } },
         Syscall.CallOneofCase.JobEnqueue when call.JobEnqueue.Job == "big" =>
             new SyscallResult { Error = "queue_full: 10,000 pending runs" },
+        Syscall.CallOneofCase.JobEnqueue when call.JobEnqueue.Coalesce != "" =>
+            new SyscallResult { JobEnqueued = new JobEnqueued { RunId = "run-2", Replaced = true, State = V1.RunState.Pending } },
         Syscall.CallOneofCase.JobEnqueue when call.JobEnqueue.Singleton != "" =>
             new SyscallResult { JobEnqueued = new JobEnqueued { RunId = "run-1", Existing = true, State = V1.RunState.Done } },
         Syscall.CallOneofCase.JobEnqueue =>
@@ -259,6 +261,10 @@ public class JobsTests
         var again = await ctx.Jobs.Enqueue(new RemindUnpaid(3)).At(DateTimeOffset.FromUnixTimeMilliseconds(1_800_000_000_000))
             .Singleton("report:2026-11-20");
         Assert.Equal(new Enqueued("run-1", true, Sdk.RunState.Done), again);
+        var joined = await ctx.Jobs.Enqueue(new RemindUnpaid(1)).Coalesce("los-angeles");
+        Assert.Equal(new Enqueued("run-2", false, Sdk.RunState.Pending, true), joined);
+        var tooLong = await Assert.ThrowsAsync<PluginError>(async () => await ctx.Jobs.Enqueue(new RemindUnpaid(1)).Coalesce(new string('k', 201)));
+        Assert.Equal((400, "invalid"), (tooLong.Status, tooLong.Code));
         await ctx.Transaction(async tx => { await tx.Jobs.Enqueue(new Reindex()); });
         Assert.True(await ctx.Jobs.Cancel(run));
 
@@ -274,7 +280,8 @@ public class JobsTests
             (enqueues[0].Job, enqueues[0].Payload, enqueues[0].DelayMs, enqueues[0].RequestId, enqueues[0].Tx));
         Assert.Equal((JobEnqueue.WhenOneofCase.AtUnixMs, 1_800_000_000_000, "report:2026-11-20"),
             (enqueues[1].WhenCase, enqueues[1].AtUnixMs, enqueues[1].Singleton));
-        Assert.Equal(("reindex_all", 5ul, JobEnqueue.WhenOneofCase.None), (enqueues[2].Job, enqueues[2].Tx, enqueues[2].WhenCase));
+        Assert.Equal(("los-angeles", ""), (enqueues[2].Coalesce, enqueues[2].Singleton));
+        Assert.Equal(("reindex_all", 5ul, JobEnqueue.WhenOneofCase.None), (enqueues[3].Job, enqueues[3].Tx, enqueues[3].WhenCase));
         Assert.Contains(syscalls.Calls, c => c.JobCancel is { RunId: "run-remind_unpaid", RequestId: 77 });
     }
 

@@ -1,5 +1,5 @@
 {
-  "about": "The lake calls of jobsdemo, the same from every SDK: each step is a request (`endpoint`, `body`) or a job's run (`job`, `run`, `attempt`, `payload`) a fake platform sends, and what the plugin must send and answer (`expect`): its answer, each LakeWrite chunk (its members, its rows counted, the first and last row as JSON, a text over 64 bytes as its length), each query (`query/lake.json` and `query/geo_near.json`: the shared trees) and each LakeRefresh (its table and partition filter). The fake answers a chunk with write 41 and the rows so far, commits with `last`, skips an append keyed `seen` and refuses one keyed `busy` with lake_busy and one keyed `partitions` with lake_partitions_limit; it answers a refresh of partitions with 2 stale partitions; it answers a refresh of task_hours, budget_copy and a whole open_by_day, refuses a refresh whose filter names no partition (invalid), and refuses the others each with a code of its own (lake_model_rows_limit, lake_model_parse, lake_model_changed, unavailable); it answers a history read with two changes of a task as objects and a query of poi with two pharmacies (an id, a GeoJSON point, metres); it answers a request for loads with the ticket t-1, pending, and follows a ticket by its id (t-1 is building until it is asked twice, then done; rows, time, dup, invalid, failed and blank failed with that code or none; busy and gone are refused), each request and ticket's state listed under `loads`; a step's `refuse` is the code the fake refuses its request for loads and its queries with. sdk/conformance/jobs/rust/tests/lake.rs runs it.",
+  "about": "The lake calls of jobsdemo, the same from every SDK: each step is a request (`endpoint`, `body`) or a job's run (`job`, `run`, `attempt`, `payload`) a fake platform sends, and what the plugin must send and answer (`expect`): its answer, each LakeWrite chunk (its members, its rows counted, the first and last row as JSON, a text over 64 bytes as its length), each query (`query/lake.json` and `query/geo_near.json`: the shared trees) and each LakeRefresh (its table and partition filter). Each chunk lists its key rule (`onDuplicate`: the first chunk's REJECT by default, LAST when the body asks for `last`; later chunks UNSPECIFIED). The fake answers a chunk with write 41 and the rows so far, commits with `last`, skips an append keyed `seen` and refuses one keyed `busy` with lake_busy (transient), one keyed `partitions` with lake_partitions_limit, one keyed `dup` or a run's `run-dup#..` with lake_duplicate_key (permanent; two keys named of three, in the error's details, which the answer then lists), a run's `run-odd#..` with a code no SDK knows (permanent) and a run's `run-busy#..` with lake_busy (transient): a run's error lists whether it ended permanent; it answers a refresh of partitions with 2 stale partitions; it answers a refresh of task_hours, budget_copy and a whole open_by_day, refuses a refresh whose filter names no partition (invalid), and refuses the others each with a code of its own (lake_model_rows_limit, lake_model_parse, lake_model_changed, unavailable); it answers a history read with two changes of a task as objects and a query of poi with two pharmacies (an id, a GeoJSON point, metres); it answers a request for loads with the ticket t-1, pending, and follows a ticket by its id (t-1 is building until it is asked twice, then done; rows, time, dup, invalid, failed and blank failed with that code or none; busy and gone are refused), each request and ticket's state listed under `loads` (a step with `auto` is answered as a request of automatic loads: ticket none, run run-9, which a wait follows by run until it is done as t-2); it answers a refresh of poi_per_district (an automatic model) as asked for in run run-7, queued; it answers a settle with the token tok-1 (`settles` counts them) and a wait for visibility by the token (`visibles`, each token's text and the wait asked): tok-1 pending (quiet) the first time then visible in run-8, tok-fail failed (task_hours, lake_model_parse, permanent), slow pending (an open write) after the wait asked for; a step's `refuse` is the code the fake refuses its request for loads and its queries with. sdk/conformance/jobs/rust/tests/lake.rs runs it.",
   "steps": [
     {
       "body": {
@@ -43,6 +43,7 @@
               "title": "t9999"
             },
             "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
             "rows": 10000,
             "table": "task_load",
             "write": "0"
@@ -61,6 +62,7 @@
               "title": "t19999"
             },
             "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
             "rows": 10000,
             "table": "task_load",
             "write": "41"
@@ -79,6 +81,7 @@
               "title": "t25000"
             },
             "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
             "rows": 5001,
             "table": "task_load",
             "write": "41"
@@ -129,6 +132,7 @@
               "title": "<1048578 bytes>"
             },
             "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
             "rows": 3,
             "table": "task_load",
             "write": "0"
@@ -147,6 +151,7 @@
               "title": "<1048578 bytes>"
             },
             "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
             "rows": 3,
             "table": "task_load",
             "write": "41"
@@ -165,6 +170,7 @@
               "title": "<1048578 bytes>"
             },
             "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
             "rows": 3,
             "table": "task_load",
             "write": "41"
@@ -206,6 +212,7 @@
               "tasks": "2"
             },
             "mode": "MERGE",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
             "rows": 3,
             "table": "task_day",
             "write": "0"
@@ -245,6 +252,7 @@
               "title": "t1"
             },
             "mode": "APPEND",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
             "rows": 2,
             "table": "task_load",
             "write": "0"
@@ -284,6 +292,7 @@
               "title": "t0"
             },
             "mode": "APPEND",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
             "rows": 1,
             "table": "task_load",
             "write": "0"
@@ -336,12 +345,1946 @@
       "endpoint": "LoadTasks",
       "expect": {
         "answer": {
-          "code": "lake_rows_limit",
-          "status": 422
+          "body": {
+            "rows": "1000001",
+            "skipped": false
+          },
+          "status": 200
         },
-        "writes": []
+        "writes": [
+          {
+            "filter": {
+              "condition": {
+                "field": "loaded_on",
+                "op": "EQ",
+                "values": [
+                  {
+                    "stringValue": "2026-11-20"
+                  }
+                ]
+              }
+            },
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t0"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t9999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "0"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t10000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t19999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t20000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t29999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t30000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t39999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t40000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t49999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t50000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t59999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t60000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t69999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t70000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t79999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t80000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t89999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t90000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t99999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t100000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t109999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t110000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t119999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t120000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t129999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t130000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t139999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t140000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t149999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t150000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t159999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t160000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t169999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t170000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t179999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t180000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t189999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t190000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t199999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t200000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t209999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t210000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t219999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t220000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t229999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t230000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t239999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t240000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t249999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t250000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t259999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t260000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t269999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t270000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t279999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t280000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t289999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t290000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t299999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t300000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t309999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t310000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t319999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t320000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t329999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t330000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t339999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t340000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t349999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t350000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t359999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t360000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t369999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t370000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t379999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t380000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t389999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t390000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t399999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t400000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t409999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t410000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t419999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t420000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t429999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t430000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t439999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t440000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t449999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t450000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t459999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t460000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t469999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t470000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t479999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t480000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t489999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t490000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t499999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t500000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t509999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t510000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t519999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t520000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t529999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t530000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t539999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t540000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t549999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t550000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t559999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t560000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t569999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t570000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t579999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t580000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t589999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t590000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t599999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t600000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t609999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t610000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t619999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t620000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t629999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t630000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t639999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t640000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t649999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t650000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t659999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t660000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t669999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t670000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t679999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t680000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t689999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t690000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t699999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t700000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t709999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t710000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t719999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t720000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t729999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t730000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t739999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t740000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t749999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t750000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t759999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t760000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t769999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t770000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t779999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t780000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t789999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t790000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t799999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t800000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t809999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t810000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t819999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t820000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t829999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t830000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t839999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t840000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t849999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t850000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t859999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t860000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t869999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t870000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t879999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t880000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t889999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t890000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t899999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t900000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t909999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t910000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t919999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t920000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t929999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t930000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t939999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t940000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t949999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t950000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t959999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t960000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t969999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t970000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t979999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t980000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t989999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t990000"
+            },
+            "key": "",
+            "last": false,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t999999"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 10000,
+            "table": "task_load",
+            "write": "41"
+          },
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t1000000"
+            },
+            "key": "",
+            "last": true,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t1000000"
+            },
+            "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_UNSPECIFIED",
+            "rows": 1,
+            "table": "task_load",
+            "write": "41"
+          }
+        ]
       },
-      "name": "more than 1,000,000 rows are refused before sending"
+      "name": "past 1,000,000 rows a write is sent as one, in chunks of 10,000"
     },
     {
       "body": {
@@ -385,6 +2328,7 @@
               "title": "<5242882 bytes>"
             },
             "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
             "rows": 1,
             "table": "task_load",
             "write": "0"
@@ -427,6 +2371,7 @@
             "last": true,
             "lastRow": null,
             "mode": "REPLACE",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
             "rows": 0,
             "table": "task_load",
             "write": "0"
@@ -463,6 +2408,7 @@
               "title": "t0"
             },
             "mode": "APPEND",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
             "rows": 1,
             "table": "task_load",
             "write": "0"
@@ -499,6 +2445,7 @@
               "title": "t0"
             },
             "mode": "APPEND",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
             "rows": 1,
             "table": "task_load",
             "write": "0"
@@ -528,6 +2475,7 @@
               "title": "t1"
             },
             "mode": "APPEND",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
             "rows": 2,
             "table": "task_load",
             "write": "0"
@@ -546,6 +2494,7 @@
               "title": "t1"
             },
             "mode": "APPEND",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
             "rows": 2,
             "table": "task_load",
             "write": "0"
@@ -564,6 +2513,7 @@
               "title": "t1"
             },
             "mode": "APPEND",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
             "rows": 2,
             "table": "task_load",
             "write": "0"
@@ -598,6 +2548,7 @@
               "title": "t1"
             },
             "mode": "APPEND",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
             "rows": 2,
             "table": "task_load",
             "write": "0"
@@ -616,6 +2567,7 @@
               "title": "t1"
             },
             "mode": "APPEND",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
             "rows": 2,
             "table": "task_load",
             "write": "0"
@@ -634,6 +2586,7 @@
               "title": "t1"
             },
             "mode": "APPEND",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
             "rows": 2,
             "table": "task_load",
             "write": "0"
@@ -679,7 +2632,9 @@
         "answer": {
           "body": {
             "asOf": "0",
+            "queued": false,
             "rows": "25",
+            "run": "",
             "stalePartitions": "0"
           },
           "status": 200
@@ -704,7 +2659,9 @@
         "answer": {
           "body": {
             "asOf": "0",
+            "queued": false,
             "rows": "5",
+            "run": "",
             "stalePartitions": "2"
           },
           "status": 200
@@ -740,7 +2697,9 @@
         "answer": {
           "body": {
             "asOf": "1795000000000",
+            "queued": false,
             "rows": "3",
+            "run": "",
             "stalePartitions": "0"
           },
           "status": 200
@@ -765,7 +2724,9 @@
         "answer": {
           "body": {
             "asOf": "1795000060000",
+            "queued": false,
             "rows": "2",
+            "run": "",
             "stalePartitions": "0"
           },
           "status": 200
@@ -1031,6 +2992,7 @@
             ],
             "generation": "0",
             "rows": "0",
+            "run": "",
             "state": "pending",
             "ticket": "t-1"
           },
@@ -1085,6 +3047,7 @@
             ],
             "generation": "0",
             "rows": "0",
+            "run": "",
             "state": "building",
             "ticket": "t-1"
           },
@@ -1115,6 +3078,7 @@
             ],
             "generation": "7",
             "rows": "4",
+            "run": "",
             "state": "done",
             "ticket": "t-1"
           },
@@ -1564,6 +3528,7 @@
               "osmId": "1002"
             },
             "mode": "MERGE",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
             "rows": 3,
             "table": "district",
             "write": "0"
@@ -1595,6 +3560,388 @@
         "writes": []
       },
       "name": "the nearest pharmacies: a spatial lake query, geometries and distances read back"
+    },
+    {
+      "name": "a merge keeping the last row of each key it gives twice",
+      "endpoint": "LoadTasks",
+      "body": {
+        "key": "",
+        "mode": "merge",
+        "rows": 3,
+        "width": 0,
+        "onDuplicate": "last"
+      },
+      "expect": {
+        "answer": {
+          "body": {
+            "rows": "3",
+            "skipped": false
+          },
+          "status": 200
+        },
+        "writes": [
+          {
+            "first": {
+              "day": "2026-11-20",
+              "hours": "2.25",
+              "stage": "s0",
+              "tasks": "0"
+            },
+            "key": "",
+            "last": true,
+            "lastRow": {
+              "day": "2026-11-20",
+              "hours": "2.25",
+              "stage": "s2",
+              "tasks": "2"
+            },
+            "mode": "MERGE",
+            "onDuplicate": "ON_DUPLICATE_LAST",
+            "rows": 3,
+            "table": "task_day",
+            "write": "0"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an append of keys the table has: 422 lake_duplicate_key, the keys and their count in its details",
+      "endpoint": "LoadTasks",
+      "body": {
+        "key": "dup",
+        "mode": "append",
+        "rows": 1,
+        "width": 0,
+        "onDuplicate": ""
+      },
+      "expect": {
+        "answer": {
+          "code": "lake_duplicate_key",
+          "details": {
+            "duplicates": 3,
+            "keys": [
+              [
+                "2026-11-20",
+                "t0"
+              ],
+              [
+                "2026-11-20",
+                "t1"
+              ]
+            ]
+          },
+          "status": 422
+        },
+        "writes": [
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t0"
+            },
+            "key": "dup",
+            "last": true,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t0"
+            },
+            "mode": "APPEND",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
+            "rows": 1,
+            "table": "task_load",
+            "write": "0"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a run refused with lake_duplicate_key ends permanent: the platform classes it so",
+      "job": "task_batch",
+      "run": "run-dup",
+      "attempt": 1,
+      "payload": {
+        "rows": 2
+      },
+      "expect": {
+        "answer": {
+          "done": "lake_duplicate_key",
+          "permanent": true
+        },
+        "writes": [
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t0"
+            },
+            "key": "run-dup#1",
+            "last": true,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t1"
+            },
+            "mode": "APPEND",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
+            "rows": 2,
+            "table": "task_load",
+            "write": "0"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a refusal no SDK knows, classed permanent: unavailable, and the run ends permanent",
+      "job": "task_batch",
+      "run": "run-odd",
+      "attempt": 1,
+      "payload": {
+        "rows": 2
+      },
+      "expect": {
+        "answer": {
+          "done": "unavailable",
+          "permanent": true
+        },
+        "writes": [
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t0"
+            },
+            "key": "run-odd#1",
+            "last": true,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t1"
+            },
+            "mode": "APPEND",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
+            "rows": 2,
+            "table": "task_load",
+            "write": "0"
+          }
+        ]
+      }
+    },
+    {
+      "name": "lake_busy, classed transient: the run is retried",
+      "job": "task_batch",
+      "run": "run-busy",
+      "attempt": 1,
+      "payload": {
+        "rows": 2
+      },
+      "expect": {
+        "answer": {
+          "done": "lake_busy",
+          "permanent": false
+        },
+        "writes": [
+          {
+            "first": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t0"
+            },
+            "key": "run-busy#1",
+            "last": true,
+            "lastRow": {
+              "hours": "1.5",
+              "loadedOn": "2026-11-20",
+              "title": "t1"
+            },
+            "mode": "APPEND",
+            "onDuplicate": "ON_DUPLICATE_REJECT",
+            "rows": 2,
+            "table": "task_load",
+            "write": "0"
+          }
+        ]
+      }
+    },
+    {
+      "body": {
+        "day": false,
+        "every": false,
+        "table": "poi_per_district"
+      },
+      "endpoint": "RefreshTables",
+      "expect": {
+        "answer": {
+          "body": {
+            "asOf": "0",
+            "queued": true,
+            "rows": "0",
+            "run": "run-7",
+            "stalePartitions": "0"
+          },
+          "status": 200
+        },
+        "refreshes": [
+          {
+            "table": "poi_per_district"
+          }
+        ],
+        "writes": []
+      },
+      "name": "a refresh of an automatic model is asked for in the next refresh run: its run, queued, no rows yet"
+    },
+    {
+      "auto": true,
+      "body": {
+        "step": "request_wait",
+        "ticket": ""
+      },
+      "endpoint": "LoadStageDays",
+      "expect": {
+        "answer": {
+          "body": {
+            "code": "",
+            "entities": [
+              "stage_day"
+            ],
+            "generation": "8",
+            "rows": "4",
+            "run": "run-9",
+            "state": "done",
+            "ticket": "t-2"
+          },
+          "status": 200
+        },
+        "loads": [
+          {
+            "request": [
+              "stage_day"
+            ]
+          },
+          {
+            "run": "run-9",
+            "ticket": "",
+            "waitMs": 27000
+          }
+        ],
+        "writes": []
+      },
+      "name": "a request of automatic loads answers a ticket by run; a wait follows the run until its snapshot ends"
+    },
+    {
+      "body": {},
+      "endpoint": "SettleWrites",
+      "expect": {
+        "answer": {
+          "body": {
+            "token": "dG9rLTE"
+          },
+          "status": 200
+        },
+        "settles": 1,
+        "writes": []
+      },
+      "name": "a settle answers the token of what the request wrote, as URL-safe text"
+    },
+    {
+      "body": {
+        "deadlineMs": 0,
+        "token": "dG9rLTE"
+      },
+      "endpoint": "WaitVisible",
+      "expect": {
+        "answer": {
+          "body": {
+            "run": "run-8"
+          },
+          "status": 200
+        },
+        "visibles": [
+          {
+            "token": "tok-1",
+            "waitMs": 27000
+          },
+          {
+            "token": "tok-1",
+            "waitMs": 27000
+          }
+        ],
+        "writes": []
+      },
+      "name": "a wait for visibility asks again while pending, until visible: the run that built it"
+    },
+    {
+      "body": {
+        "deadlineMs": 0,
+        "token": "dG9rLWZhaWw"
+      },
+      "endpoint": "WaitVisible",
+      "expect": {
+        "answer": {
+          "code": "lake_refresh_failed",
+          "details": {
+            "failed": [
+              {
+                "class": "permanent",
+                "code": "lake_model_parse",
+                "error": "a text of the column hours does not read as a decimal",
+                "node": "jobsdemo.task_hours"
+              }
+            ],
+            "run": "run-8"
+          },
+          "status": 422
+        },
+        "visibles": [
+          {
+            "token": "tok-fail",
+            "waitMs": 27000
+          }
+        ],
+        "writes": []
+      },
+      "name": "a refresh that failed after the writes: 422 lake_refresh_failed"
+    },
+    {
+      "body": {
+        "deadlineMs": 2500,
+        "token": "c2xvdw"
+      },
+      "endpoint": "WaitVisible",
+      "expect": {
+        "answer": {
+          "code": "visibility_timeout",
+          "details": {
+            "run": "run-8",
+            "until": 1795000030000,
+            "waiting": "open_write"
+          },
+          "status": 503
+        },
+        "visibles": [
+          {
+            "token": "slow",
+            "waitMs": 2000
+          }
+        ],
+        "writes": []
+      },
+      "name": "still pending at the caller's deadline: 503 visibility_timeout (transient)"
+    },
+    {
+      "body": {
+        "deadlineMs": 0,
+        "token": "not a token!"
+      },
+      "endpoint": "WaitVisible",
+      "expect": {
+        "answer": {
+          "code": "invalid",
+          "status": 400
+        },
+        "writes": []
+      },
+      "name": "a text that is no token: 400 invalid, nothing asked"
     }
   ]
 }

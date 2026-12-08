@@ -16,6 +16,7 @@ pub mod load;
 pub mod lock;
 pub mod notes;
 pub mod proto;
+pub mod refresh;
 pub mod settings;
 pub mod ui;
 pub mod ui_check;
@@ -87,11 +88,13 @@ pub const DEFAULT_SCOPE: &str = "write";
 pub const MANY_SCOPES: usize = 16;
 
 /// The warnings of a valid descriptor, as `celobus plugin check` prints them: the plugin UI's
-/// ([`ui_check::ui_warnings`]), the settings' ([`settings::warnings`]) and `W_SCOPES_MANY`.
+/// ([`ui_check::ui_warnings`]), the settings' ([`settings::warnings`]), `W_SCOPES_MANY` and the lake's
+/// ([`lake::warnings`]).
 pub fn warnings(d: &Descriptor) -> Vec<Error> {
     let mut w = ui_check::ui_warnings(d);
     w.extend(settings::warnings(d));
     w.extend(scopes_many(d));
+    w.extend(lake::warnings(d));
     w
 }
 
@@ -1486,6 +1489,8 @@ mod lake_tests;
 mod load_tests;
 #[cfg(test)]
 mod notes_tests;
+#[cfg(test)]
+mod refresh_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

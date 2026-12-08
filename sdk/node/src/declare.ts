@@ -229,8 +229,9 @@ export interface JobOptions<P extends JobPayloadType> {
   /**
    * The run: `ctx.job` says which (run id, attempt), `ctx.signal` aborts when it must stop. Resolving ends the attempt
    * as done; throwing fails it, and the run is retried unless the error is permanent (`permanent(..)`, an error marked
-   * `.asPermanent()`, or `invalid`, `not_found`, `permission_denied`, `payload_invalid`). Its lake appends have a
-   * default write key (`JobCtx`).
+   * `.asPermanent()`, a refusal the platform classes permanent (`errorClass`: `lake_duplicate_key`, the size limits,
+   * ..), or `invalid`, `not_found`, `permission_denied`, `payload_invalid`). Its lake appends have a default write key
+   * (`JobCtx`).
    */
   handler(ctx: JobCtx, payload: JobPayload<P>): Promise<void> | void;
 }

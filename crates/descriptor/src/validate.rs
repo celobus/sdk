@@ -73,6 +73,7 @@ pub fn validate(d: &Descriptor) -> Vec<Error> {
     v.errors.extend(crate::lake::validate(d));
     v.errors.extend(crate::lake_model::validate(d));
     v.errors.extend(crate::load::validate(d));
+    v.errors.extend(crate::refresh::validate(d));
     v.errors.extend(crate::history::validate(d));
     v.errors.extend(crate::settings::validate(d));
     v.errors

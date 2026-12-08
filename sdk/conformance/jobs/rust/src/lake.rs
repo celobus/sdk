@@ -1,18 +1,25 @@
 //! jobsdemo's part of the Data Lakehouse, the same in the three SDKs: two layers, a table of tasks as an outside tracker
 //! sends them (partitioned by the day of the load; its message is named apart from the table), a table of the tasks
 //! of a day by stage (partitioned and keyed, read by members and by the plugin's system context, exported), and
-//! another plugin's exported table it reads. `LoadTasks` writes them in each mode, `TaskDays` reads one back grouped,
-//! and the job `task_batch` appends with the run's default keys. It reads the history of the tracker's issues too. Five tables are computed by models, one of each kind
+//! another plugin's exported table it reads. `LoadTasks` writes them in each mode with a key rule (the default, or the
+//! last row of a key kept), `TaskDays` reads one back grouped, and the job `task_batch` appends with the run's default
+//! keys (a refusal the platform classes permanent ends its run as permanent). It reads the history of the tracker's issues too. Five tables are computed by models, one of each kind
 //! of source: the plugin's own table (a text parsed), another plugin's table (grouped by week), an entity (a masked
 //! column copied as it is), an analytic view, and the history of tasks per day; `RefreshTables` refreshes them, whole
 //! or by partition, and `TaskTrail` reads the history of tasks. What each SDK sends for them is `../../lake.json`
 //! (`scripts/sdk-conformance.sh`). An entity stored in OLAP, the tasks of a day by stage, is loaded from `task_day`;
-//! `LoadStageDays` asks for its snapshot and follows the ticket, `StageDays` reads it from the analytic copy.
+//! `LoadStageDays` asks for its snapshot and follows the ticket, `StageDays` reads it from the analytic copy. Each
+//! model and the load say how they refresh: automatically after a quiet minute (`task_hours`), automatically by
+//! default (`issue_week`, the geodata's), automatically every 15 minutes over an entity (`budget_copy`), manual by
+//! default over a view (`long_estimate_copy`), manual (`open_by_day`), and the load automatically with its own quiet
+//! period and longest lag. `SettleWrites` settles the request's writes and answers their token; `WaitVisible` waits
+//! until the token's writes are visible to analytic reads (a reader's request, never the job that writes).
 
 use celobus_sdk::lake::history::{self, HistoryRow};
 use celobus_sdk::prelude::*;
 use celobus_sdk::query::{count, sum};
 use celobus_sdk::{Ticket, TicketState, TicketStatus};
+use std::time::Duration;
 
 use crate::{Budget, LongEstimate, MEMBER, Task};
 
@@ -76,6 +83,11 @@ fn stage_day_load() -> Load<StageDay> {
         .col(StageDay::stage, TaskDay::stage)
         .col(StageDay::tasks, TaskDay::tasks)
         .col(StageDay::hours, TaskDay::hours)
+        .refresh(
+            RefreshPolicy::auto()
+                .quiet(Duration::from_secs(120))
+                .max_lag(Duration::from_secs(1800)),
+        )
 }
 
 /// The hours of the loaded tasks, as numbers: computed from `task_load`.
@@ -128,6 +140,7 @@ fn task_hours() -> Model<TaskHours> {
         .col(TaskHours::day, TaskLoadRow::loaded_on)
         .col(TaskHours::title, TaskLoadRow::title)
         .col(TaskHours::hours, TaskLoadRow::hours.parse::<Decimal>())
+        .refresh(RefreshPolicy::auto().quiet(Duration::from_secs(60)))
 }
 
 /// The tracker's issues summed by week.
@@ -145,6 +158,7 @@ fn budget_copy() -> Model<BudgetCopy> {
         .col(BudgetCopy::title, Budget::title)
         .col(BudgetCopy::notes, Budget::notes)
         .unmasked()
+        .refresh(RefreshPolicy::auto().max_lag(Duration::from_secs(900)))
 }
 
 /// The rows of the view `long_estimate`.
@@ -162,6 +176,7 @@ fn open_by_day() -> Model<OpenByDay> {
         .col(OpenByDay::day, history::day::<Task>())
         .col(OpenByDay::status, Task::status)
         .col(OpenByDay::tasks, count())
+        .refresh(RefreshPolicy::manual())
 }
 
 /// The day every conformance row is of.
@@ -203,6 +218,8 @@ pub struct LoadTasksRequest {
     pub width: i32,
     // append: the write key (none: refused outside a job's run)
     pub key: String,
+    // `last`: keep the last row of a key the write gives twice; else refuse it (the default)
+    pub on_duplicate: String,
 }
 
 #[derive(Message, Clone, Debug)]
@@ -213,25 +230,38 @@ pub struct LoadTasksReply {
 
 /// Writes `rows` generated rows in one write: `replace` and `append` into `task_load`, `merge` into `task_day`.
 pub async fn load_tasks(ctx: Ctx, req: LoadTasksRequest) -> Result<LoadTasksReply> {
+    let rule = if req.on_duplicate == "last" {
+        OnDuplicate::Last
+    } else {
+        OnDuplicate::Reject
+    };
     let written = match req.mode.as_str() {
         "replace" => {
             ctx.lake()
                 .table::<TaskLoadRow>()
                 .replace(TaskLoadRow::loaded_on.eq(day()), loads(req.rows, req.width))
+                .on_duplicate(rule)
                 .await?
         }
         "append" => {
             let append = ctx
                 .lake()
                 .table::<TaskLoadRow>()
-                .append(loads(req.rows, req.width));
+                .append(loads(req.rows, req.width))
+                .on_duplicate(rule);
             if req.key.is_empty() {
                 append.await?
             } else {
                 append.key(req.key.clone()).await?
             }
         }
-        "merge" => ctx.lake().table::<TaskDay>().merge(days(req.rows)).await?,
+        "merge" => {
+            ctx.lake()
+                .table::<TaskDay>()
+                .merge(days(req.rows))
+                .on_duplicate(rule)
+                .await?
+        }
         other => {
             return Err(Error::invalid(format!(
                 "{other} is not replace, append or merge"
@@ -295,6 +325,9 @@ pub struct RefreshTablesReply {
     pub as_of: i64,
     // the partitions still holding an earlier declaration's rows
     pub stale_partitions: i64,
+    // the refresh run that runs it, and whether it is only asked for (an automatic model)
+    pub run: String,
+    pub queued: bool,
 }
 
 /// Refreshes one of the computed tables, whole or the conformance day's partition.
@@ -325,12 +358,15 @@ pub async fn refresh_tables(ctx: Ctx, req: RefreshTablesRequest) -> Result<Refre
                 .partition(OpenByDay::day.eq(d))
                 .await?
         }
+        ("poi_per_district", _) => lake.refresh::<crate::geo::PoiPerDistrict>().await?,
         (other, _) => return Err(Error::invalid(format!("{other} has no model"))),
     };
     Ok(RefreshTablesReply {
         rows: done.rows as i64,
         as_of: done.as_of.map(|t| t.timestamp_millis()).unwrap_or(0),
         stale_partitions: done.stale_partitions as i64,
+        run: done.run,
+        queued: done.queued,
     })
 }
 
@@ -395,7 +431,7 @@ pub async fn task_trail(ctx: Ctx, req: TaskTrailRequest) -> Result<TaskTrailRepl
 
 #[derive(Message, Clone, Debug)]
 pub struct LoadStageDaysRequest {
-    // request, status or wait
+    // request, status, wait, or request_wait (asks, then waits: a ticket of automatic loads is followed by its run)
     pub step: String,
     // status and wait: the ticket asked about
     pub ticket: String,
@@ -412,6 +448,8 @@ pub struct LoadStageDaysReply {
     pub rows: i64,
     // a failed ticket's first failure
     pub code: String,
+    // the refresh run its automatic loads run in
+    pub run: String,
 }
 
 fn ticket_reply(t: &TicketStatus) -> LoadStageDaysReply {
@@ -428,6 +466,7 @@ fn ticket_reply(t: &TicketStatus) -> LoadStageDaysReply {
         entities: t.entities.clone(),
         rows: t.loads.first().map(|l| l.rows as i64).unwrap_or(0),
         code: t.code.clone(),
+        run: t.run.clone(),
     }
 }
 
@@ -450,8 +489,17 @@ pub async fn load_stage_days(ctx: Ctx, req: LoadStageDaysRequest) -> Result<Load
         "wait" => Ok(ticket_reply(
             &Ticket::of(&ctx, req.ticket.clone()).wait().await?,
         )),
+        "request_wait" => {
+            let t = ctx
+                .analytics()
+                .snapshot()
+                .load::<StageDay>()
+                .request()
+                .await?;
+            Ok(ticket_reply(&t.wait().await?))
+        }
         other => Err(Error::invalid(format!(
-            "{other} is not request, status or wait"
+            "{other} is not request, status, wait or request_wait"
         ))),
     }
 }
@@ -482,6 +530,49 @@ pub async fn read_stage_days(ctx: Ctx, _req: StageDaysRequest) -> Result<StageDa
         .await?;
     Ok(StageDaysReply {
         rows: rows.len() as i32,
+    })
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct SettleWritesRequest {}
+
+#[derive(Message, Clone, Debug)]
+pub struct SettleWritesReply {
+    // what the request wrote, as text: a reader waits on it
+    pub token: String,
+}
+
+/// The request is done writing: its token.
+pub async fn settle_writes(ctx: Ctx, _req: SettleWritesRequest) -> Result<SettleWritesReply> {
+    Ok(SettleWritesReply {
+        token: ctx.lake().settle().await?.to_string(),
+    })
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct WaitVisibleRequest {
+    pub token: String,
+    // at most this long (0: until the request's deadline)
+    pub deadline_ms: i64,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct WaitVisibleReply {
+    // the refresh run that built the last of it
+    pub run: String,
+}
+
+/// Waits until what the token names is visible to the plugin's analytic reads.
+pub async fn wait_visible(ctx: Ctx, req: WaitVisibleRequest) -> Result<WaitVisibleReply> {
+    let token = VisibilityToken::parse(&req.token)?;
+    let wait = ctx.analytics().wait_visible(&token);
+    let wait = if req.deadline_ms > 0 {
+        wait.deadline(Duration::from_millis(req.deadline_ms as u64))
+    } else {
+        wait
+    };
+    Ok(WaitVisibleReply {
+        run: wait.await?.run,
     })
 }
 
@@ -572,6 +663,16 @@ pub fn declare(p: Plugin) -> Plugin {
         .endpoint(
             Endpoint::new(read_stage_days)
                 .describe("Reads the loaded days by stage.")
+                .roles([MEMBER]),
+        )
+        .endpoint(
+            Endpoint::new(settle_writes)
+                .describe("Settles the request's lake writes and answers their token.")
+                .roles([MEMBER]),
+        )
+        .endpoint(
+            Endpoint::new(wait_visible)
+                .describe("Waits until a token's writes are visible to analytic reads.")
                 .roles([MEMBER]),
         )
         .job(

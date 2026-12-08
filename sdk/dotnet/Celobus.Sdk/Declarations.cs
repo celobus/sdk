@@ -65,8 +65,8 @@ public sealed class EntityAttribute : Attribute
 
     /// <summary>
     /// <see cref="EntityStorage.Olap"/>: the rows are kept in the analytic copy only, filled by the entity's load
-    /// (<c>.Load&lt;T&gt;(..)</c>) when the plugin asks (<c>ctx.Analytics().Snapshot().Load&lt;T&gt;().RequestAsync()</c>)
-    /// and read with <c>ctx.Analytics().Query&lt;T&gt;()</c> only (<c>ctx.Db&lt;T&gt;()</c> and <c>ctx.Query&lt;T&gt;()</c>
+    /// (<c>.Load&lt;T&gt;(..)</c>) after the lake tables it reads change, or when the plugin asks
+    /// (<c>ctx.Analytics().Snapshot().Load&lt;T&gt;().RequestAsync()</c>), and read with <c>ctx.Analytics().Query&lt;T&gt;()</c> only (<c>ctx.Db&lt;T&gt;()</c> and <c>ctx.Query&lt;T&gt;()</c>
     /// are refused: CELOBUS061 at compile time). Never written; no history, <c>SoftDelete</c>, <c>Version</c> nor
     /// <c>AppendOnly</c>.
     /// </summary>

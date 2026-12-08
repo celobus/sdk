@@ -9,7 +9,8 @@ namespace Celobus.Sdk;
 /// whose message is hidden (and logged).
 /// <para>
 /// In a job's handler an error fails the attempt, and the run is retried unless the error is permanent
-/// (<see cref="IsPermanent"/>): <see cref="Permanent"/>, an error marked with <see cref="AsPermanent"/>, or an
+/// (<see cref="IsPermanent"/>): <see cref="Permanent"/>, an error marked with <see cref="AsPermanent"/>, a refusal the
+/// platform classes permanent (<see cref="ErrorClass"/>: <c>lake_duplicate_key</c>, the size limits, …), or an
 /// input-class error (<c>invalid</c>, <c>not_found</c>, <c>permission_denied</c>, <c>payload_invalid</c>).
 /// </para>
 /// </summary>
@@ -77,10 +78,43 @@ public sealed partial class PluginError : Exception
     }
 
     /// <summary>
-    /// Whether a job's run that fails with this error is not retried: marked permanent, or an input-class error
-    /// (<c>invalid</c>, <c>not_found</c>, <c>permission_denied</c>, <c>payload_invalid</c>).
+    /// Whether a job's run that fails with this error is not retried: marked permanent, a refusal the platform classes
+    /// permanent (<see cref="ErrorClass"/>), or an input-class error (<c>invalid</c>, <c>not_found</c>,
+    /// <c>permission_denied</c>, <c>payload_invalid</c>).
     /// </summary>
-    public bool IsPermanent => _permanent || PermanentCodes.Contains(Code);
+    public bool IsPermanent => _permanent || ErrorClass == ErrorClass.Permanent || PermanentCodes.Contains(Code);
+
+    /// <summary>
+    /// What the platform said of calling again, when it refused a call (<see cref="Sdk.ErrorClass.Unspecified"/> for the
+    /// plugin's own errors and the refusals it does not class).
+    /// </summary>
+    public ErrorClass ErrorClass { get; private set; }
+
+    /// <summary>This error with the class the platform gave its refusal; returns this error.</summary>
+    internal PluginError WithClass(ErrorClass errorClass)
+    {
+        ErrorClass = errorClass;
+        return this;
+    }
+
+    /// <summary>
+    /// <c>lake_duplicate_key</c>, <c>lake_model_duplicate</c>: the first taken keys (each its values as text, in the order
+    /// of the table's key columns), from <c>details.keys</c>; empty for other errors.
+    /// </summary>
+    public IReadOnlyList<IReadOnlyList<string>> DuplicateKeys =>
+        Details?["keys"] is JsonArray keys ? [.. keys.Select(KeyParts)] : [];
+
+    private static IReadOnlyList<string> KeyParts(JsonNode? key) =>
+        key is JsonArray parts ? [.. parts.Select(p => p is JsonValue v && v.TryGetValue<string>(out var s) ? s : "")] : [];
+
+    /// <summary><c>lake_duplicate_key</c>, <c>lake_model_duplicate</c>: how many keys were taken in all (<c>details.duplicates</c>); 0 otherwise.</summary>
+    public long Duplicates => Details?["duplicates"] is JsonValue v ? Count(v) : 0;
+
+    private static long Count(JsonValue v) =>
+        v.TryGetValue<long>(out var n) ? n
+        : v.TryGetValue<ulong>(out var u) ? (long)u
+        : v.TryGetValue<int>(out var i) ? i
+        : 0;
 
     /// <summary>A domain error: <c>PluginError.Domain("not_cancellable", 409, "the order is shipped")</c>; status 400–422.</summary>
     public static PluginError Domain(string code, int status, string message)
@@ -132,4 +166,23 @@ public sealed partial class PluginError : Exception
 
     [GeneratedRegex("^[a-z][a-z0-9_]*$")]
     private static partial Regex CodePattern();
+}
+
+/// <summary>What a refusal of the platform says about calling again (<see cref="PluginError.ErrorClass"/>).</summary>
+public enum ErrorClass
+{
+    /// <summary>Not said: the plugin's own error, or a refusal the platform does not class (judge it by its code).</summary>
+    Unspecified,
+
+    /// <summary>The call may succeed later (<c>unavailable</c>, <c>lake_busy</c>, <c>lake_time_limit</c>).</summary>
+    Transient,
+
+    /// <summary>
+    /// The same call fails the same way again (<c>invalid</c>, <c>lake_duplicate_key</c>, <c>lake_model_duplicate</c>,
+    /// <c>lake_model_parse</c>, the size limits such as <c>lake_rows_limit</c>): a job's run failing with it is not retried.
+    /// </summary>
+    Permanent,
+
+    /// <summary>The plugin called too often: the call may succeed after a pause.</summary>
+    Throttled,
 }

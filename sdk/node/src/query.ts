@@ -83,7 +83,7 @@ import {
 import { snake } from "./names.js";
 import { Snapshot } from "./olap.js";
 import type { Field } from "./schema.js";
-import type { LakeRow, LakeTableDef } from "./lake.js";
+import { RefreshPolicy, VisibilityToken, waitVisible, type LakeRow, type LakeTableDef, type Visible, type WaitVisibleOptions } from "./lake.js";
 import { decodeHistoryRow, historyOf, type HistoryColumns, type HistoryDef, type HistoryRow } from "./history.js";
 
 export { Bucket, DaysAgo, Parsed, QCond, QOrder, daysAgo } from "./schema.js";
@@ -624,6 +624,21 @@ export class Analytics {
    */
   snapshot(): Snapshot {
     return new Snapshot(this.link);
+  }
+
+  /**
+   * Waits until what a request wrote to the lake (`ctx.lake().settle()`'s token) is built into every model and load
+   * that refreshes automatically downstream of it, and this request's analytic reads see it: until the request's
+   * deadline (less a margin to answer in), or `{ deadline }` when sooner. Each answer of the platform waits at most
+   * 30 s; between them, it asks again. Answers the refresh run that built the last of it; 422 `lake_refresh_failed`
+   * (permanent) when one of them failed after the writes (`details.failed`: each `node` with its `code`, `error` and
+   * `class`; `details.run`); 503 `visibility_timeout` (transient: retry later) when the deadline came first
+   * (`details.waiting`: `quiet`, `open_write`, `throttled` or `catching_up`; `details.until`, when known; `details.run`).
+   * Models and loads that refresh by hand are not waited for. Wait in the request that reads, or in a follow-up job
+   * given the token: never in the job that writes. Never inside a transaction.
+   */
+  waitVisible(token: VisibilityToken, options: WaitVisibleOptions = {}): Promise<Visible> {
+    return waitVisible(this.link, token, options);
   }
 }
 
@@ -1426,6 +1441,7 @@ export class ModelDecl<C extends Shape> {
     /** @internal */ readonly query: Query<any, any, any>,
     /** @internal */ readonly items: Record<string, unknown>,
     /** @internal */ readonly unmasked: boolean,
+    /** @internal */ readonly refresh?: RefreshPolicy,
   ) {}
 }
 
@@ -1463,6 +1479,7 @@ export class ModelStart<C extends Shape> {
  */
 export class ModelQuery<C extends Shape, J, L> {
   /** @internal */ masked = false;
+  /** @internal */ policy?: RefreshPolicy;
   constructor(/** @internal */ readonly q: Query<any, any, any>) {}
 
   /** Joins `source` along a ref between it and a source, either way; or on a spatial condition between a geometry of
@@ -1535,10 +1552,21 @@ export class ModelQuery<C extends Shape, J, L> {
     return this;
   }
 
+  /**
+   * How the platform refreshes the table (`RefreshPolicy`): automatically when not said over lake tables and
+   * histories; manual over entities or views, which refresh automatically only with a longest lag
+   * (`RefreshPolicy.auto().maxLag('15m')`).
+   */
+  refresh(policy: RefreshPolicy): this {
+    if (!(policy instanceof RefreshPolicy)) this.q.error ??= "refresh: not a RefreshPolicy (RefreshPolicy.auto(), RefreshPolicy.manual())";
+    else this.policy = policy;
+    return this;
+  }
+
   /** The value of each of the table's columns: a column of a source (a bucket, a parsed text) or, grouped, an
    * aggregate. */
   columns(items: { [K in keyof C]: ModelItemFor<C[K]> }): ModelDecl<C> {
-    return new ModelDecl<C>(this.q, items as Record<string, unknown>, this.masked);
+    return new ModelDecl<C>(this.q, items as Record<string, unknown>, this.masked, this.policy);
   }
 }
 
@@ -1553,6 +1581,7 @@ export class LoadDecl<C extends Shape> {
   constructor(
     /** @internal */ readonly query: Query<any, any, any>,
     /** @internal */ readonly items: Record<string, unknown>,
+    /** @internal */ readonly refresh?: RefreshPolicy,
   ) {}
 }
 
@@ -1584,6 +1613,7 @@ export class LoadStart<C extends Shape> {
  * entity's columns its value.
  */
 export class LoadQuery<C extends Shape, J, L> {
+  /** @internal */ policy?: RefreshPolicy;
   constructor(/** @internal */ readonly q: Query<any, any, any>) {}
 
   /** Joins `source` along a ref between it and a source, either way; or on a spatial condition between a geometry of
@@ -1647,10 +1677,20 @@ export class LoadQuery<C extends Shape, J, L> {
     return this;
   }
 
+  /**
+   * How the platform runs the load (`RefreshPolicy`): automatically when not said, in the refresh run after the tables
+   * it reads change, with the other automatic loads of the run in one update of the analytic copy.
+   */
+  refresh(policy: RefreshPolicy): this {
+    if (!(policy instanceof RefreshPolicy)) this.q.error ??= "refresh: not a RefreshPolicy (RefreshPolicy.auto(), RefreshPolicy.manual())";
+    else this.policy = policy;
+    return this;
+  }
+
   /** The value of each of the entity's columns (`id` aside: it is made from the key): a column of a source (a bucket, a
    * parsed text) or, grouped, an aggregate; an optional column may be left out and reads absent. */
   columns(items: { [K in RequiredKeys<C>]: ModelItemFor<C[K]> } & { [K in OptionalKeys<C>]?: ModelItemFor<C[K]> }): LoadDecl<C> {
-    return new LoadDecl<C>(this.q, items as Record<string, unknown>);
+    return new LoadDecl<C>(this.q, items as Record<string, unknown>, this.policy);
   }
 }
 
@@ -1662,6 +1702,15 @@ export interface DescribedLoad {
   group_by?: unknown[];
   having?: unknown;
   columns: { name: string; value: unknown }[];
+  /** how it refreshes: always said (automatic when the load does not say) */
+  refresh: DescribedRefresh;
+}
+
+/** @internal A model's or a load's `refresh` as the descriptor declares it. */
+export interface DescribedRefresh {
+  mode: "auto" | "manual";
+  quiet_ms?: number;
+  max_lag_ms?: number;
 }
 
 /**
@@ -1703,8 +1752,10 @@ export function describeLoad(
       } else return fail(`the column ${snake(k)} is not a column of a source, a spatial term or an aggregate`);
       out.push({ name: snake(k), value });
     }
+    const refresh = decl.refresh ? decl.refresh.describe() : { mode: "auto" as const };
+    if (typeof refresh === "string") return fail(refresh);
     const t = q.tree;
-    const d: DescribedLoad = { entity, sources: dSources(t.sources), columns: out };
+    const d: DescribedLoad = { entity, sources: dSources(t.sources), columns: out, refresh };
     if (t.filter) d.filter = dExpr(t.filter);
     if (t.groupBy.length > 0) d.group_by = t.groupBy.map(dColumn);
     if (t.having) d.having = dExpr(t.having);
@@ -1723,6 +1774,33 @@ export interface DescribedModel {
   having?: unknown;
   columns: { name: string; value: unknown }[];
   unmasked?: true;
+  /** how it refreshes; the descriptor fills it when the model does not say (`modelSourceNames`) */
+  refresh?: DescribedRefresh;
+}
+
+/**
+ * @internal The names of what a described model reads that may be the plugin's entities or views: its sources (a
+ * history's aside) and the entities of its filters' `exists`.
+ */
+export function modelSourceNames(d: DescribedModel): string[] {
+  const out: string[] = [];
+  for (const s of d.sources) {
+    if (!s.history && !s.each_day && typeof s.entity === "string") out.push(s.entity);
+  }
+  const walk = (e: unknown): void => {
+    if (!e || typeof e !== "object") return;
+    const x = e as Record<string, any>;
+    if (Array.isArray(x.and)) x.and.forEach(walk);
+    if (Array.isArray(x.or)) x.or.forEach(walk);
+    if (x.not) walk(x.not);
+    if (x.exists) {
+      if (typeof x.exists.entity === "string") out.push(x.exists.entity);
+      walk(x.exists.filter);
+    }
+  };
+  walk(d.filter);
+  walk(d.having);
+  return out;
 }
 
 /** @internal A lake table's model as the descriptor declares it, or the first mistake made building it. */
@@ -1763,6 +1841,11 @@ export function describeModel(
     if (t.groupBy.length > 0) d.group_by = t.groupBy.map(dColumn);
     if (t.having) d.having = dExpr(t.having);
     if (decl.unmasked) d.unmasked = true;
+    if (decl.refresh) {
+      const refresh = decl.refresh.describe();
+      if (typeof refresh === "string") return refresh;
+      d.refresh = refresh;
+    }
     return d;
   } catch (e) {
     return (e instanceof RpcError && e.cause instanceof Error ? e.cause : (e as Error)).message;

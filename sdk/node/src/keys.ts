@@ -16,7 +16,7 @@ import type { AgentRunOptions, AgentSendOptions, EnqueueOptions, TransactionOpti
 import type { WorkspaceCallOptions } from "./workspace.js";
 import type { CreateOptions, OpenOptions } from "./files.js";
 import type { TxGetOptions } from "./db.js";
-import type { AppendOptions, RefreshOptions } from "./lake.js";
+import type { AppendOptions, RefreshOptions, WaitVisibleOptions, WriteOptions } from "./lake.js";
 import type { Ask, Follow, Notice } from "./notify.js";
 import type { WhoOptions } from "./introspect.js";
 import { internal } from "./errors.js";
@@ -123,10 +123,13 @@ export function optionProblems(helper: Helper, value: unknown): OptionProblem[] 
  */
 export const CALL_KEYS = {
   "ctx.lake().refresh()": all<RefreshOptions<Shape>>({ partition: true }),
-  "ctx.lake().table(t).append()": all<AppendOptions>({ key: true }),
+  "ctx.analytics().waitVisible()": all<WaitVisibleOptions>({ deadline: true }),
+  "ctx.lake().table(t).append()": all<AppendOptions>({ key: true, onDuplicate: true }),
+  "ctx.lake().table(t).replace()": all<WriteOptions>({ onDuplicate: true }),
+  "ctx.lake().table(t).merge()": all<WriteOptions>({ onDuplicate: true }),
   "get()": all<TxGetOptions>({ withDeleted: true, include: true, lock: true, wait: true }),
   "ctx.transaction()": all<TransactionOptions>({ isolation: true, readOnly: true }),
-  "ctx.jobs.enqueue()": all<EnqueueOptions>({ delay: true, at: true, singleton: true }),
+  "ctx.jobs.enqueue()": all<EnqueueOptions>({ delay: true, at: true, singleton: true, coalesce: true }),
   "ctx.agents.run()": all<AgentRunOptions>({
     engine: true, model: true, session: true, timeout: true, group: true, notify: true, notifyLink: true, topic: true, topicKey: true,
     files: true, onBehalfOf: true, mode: true,

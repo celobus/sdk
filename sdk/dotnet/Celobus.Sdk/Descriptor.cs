@@ -777,14 +777,14 @@ internal static partial class Descriptor
 
     /// <summary>
     /// The <c>lake_models</c> entries, in the order declared: each model's query tree as a view's, its columns in the
-    /// order of its table's fields. The platform checks the rest (<c>E_LAKE_MODEL_*</c>, <c>celobus plugin check</c>).
+    /// order of its table's fields, how it refreshes. The platform checks the rest (<c>E_LAKE_MODEL_*</c>, <c>celobus plugin check</c>).
     /// </summary>
     private static JsonArray LakeModels(PluginDefinition p, Action<string, string, string> error)
     {
         var models = new JsonArray();
         for (var i = 0; i < p.LakeModels.Count; i++)
         {
-            var (table, query, unmasked) = p.LakeModels[i];
+            var (table, query, unmasked, refresh) = p.LakeModels[i];
             var path = $"lake_models[{i}]";
             if (!p.LakeTables.Contains(table) || Schema.LakeOf(table) is not { Plugin: null })
             {
@@ -825,6 +825,9 @@ internal static partial class Descriptor
             if (tree.Having is not null) model["having"] = ViewExpr(tree.Having);
             model["columns"] = out_;
             if (unmasked) model["unmasked"] = true;
+            // how it refreshes, always said: automatic, or manual over entities or views without a longest lag
+            var overCopy = roots.Any(r => p.Entities.Contains(r) || p.Views.Any(v => v.Row == r));
+            model["refresh"] = (refresh ?? (overCopy ? RefreshPolicy.Manual() : RefreshPolicy.Auto())).ToJson();
             models.Add(model);
         }
         return models;
@@ -910,14 +913,14 @@ internal static partial class Descriptor
 
     /// <summary>
     /// The <c>loads</c> entries, in the order declared: each load's query tree as a view's, its columns in the order of
-    /// its entity's fields (<c>id</c> aside; an optional one left out reads absent).
+    /// its entity's fields (<c>id</c> aside; an optional one left out reads absent), how it refreshes.
     /// </summary>
     private static JsonArray Loads(PluginDefinition p, Action<string, string, string> error)
     {
         var loads = new JsonArray();
         for (var i = 0; i < p.Loads.Count; i++)
         {
-            var (entity, query) = p.Loads[i];
+            var (entity, query, refresh) = p.Loads[i];
             var path = $"loads[{i}]";
             if (!Schema.IsEntity(entity) || !p.Entities.Contains(entity))
             {
@@ -951,6 +954,7 @@ internal static partial class Descriptor
             if (tree.GroupBy.Count > 0) load["group_by"] = new JsonArray([.. tree.GroupBy.Select(c => (JsonNode)ViewColumn(c))]);
             if (tree.Having is not null) load["having"] = ViewExpr(tree.Having);
             load["columns"] = out_;
+            load["refresh"] = (refresh ?? RefreshPolicy.Auto()).ToJson();
             loads.Add(load);
         }
         return loads;

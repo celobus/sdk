@@ -9,7 +9,7 @@ use serde_json::json;
 use tokio::sync::{Semaphore, mpsc};
 
 use crate::ctx::{Caller, Link, RequestInfo};
-use crate::jobs::{Enqueued, RunState};
+use crate::jobs::{Enqueued, MAX_COALESCE, RunState};
 use crate::prelude::*;
 use crate::session::Service;
 
@@ -189,6 +189,72 @@ fn permanence_is_the_flag_or_an_input_class_error() {
     }
 }
 
+/// A refusal the platform classes permanent fails the error for good whatever its code (one this SDK does not know
+/// too); a transient one is retried; without a class, the code decides.
+#[tokio::test]
+async fn a_refusal_the_platform_classes_permanent_ends_the_run_for_good() {
+    for (error, class, code, permanent) in [
+        (
+            "lake_duplicate_key: the write gives 2 keys more than once",
+            pb::ErrorClass::Permanent,
+            "lake_duplicate_key",
+            true,
+        ),
+        (
+            "lake_novel_refusal: new",
+            pb::ErrorClass::Permanent,
+            "unavailable",
+            true,
+        ),
+        (
+            "lake_busy: retry",
+            pb::ErrorClass::Transient,
+            "lake_busy",
+            false,
+        ),
+        ("invalid: no", pb::ErrorClass::Unspecified, "invalid", true),
+        (
+            "unavailable: down",
+            pb::ErrorClass::Unspecified,
+            "unavailable",
+            false,
+        ),
+    ] {
+        let (tx, mut rx) = mpsc::channel::<pb::PluginMessage>(4);
+        let link = Arc::new(Link::new(tx));
+        let answer = Arc::downgrade(&link);
+        let error = error.to_string();
+        tokio::spawn(async move {
+            if let Some(pb::PluginMessage {
+                kind: Some(plugin_message::Kind::Syscall(sc)),
+            }) = rx.recv().await
+                && let Some(l) = answer.upgrade()
+            {
+                l.complete(pb::SyscallResult {
+                    id: sc.id,
+                    error,
+                    result: None,
+                    error_details: None,
+                    error_class: class as i32,
+                });
+            }
+        });
+        let e = link
+            .syscall(syscall::Call::JobCancel(pb::JobCancel::default()))
+            .await
+            .unwrap_err();
+        assert_eq!((e.code(), e.is_permanent()), (code, permanent), "{e}");
+        let want = match class {
+            pb::ErrorClass::Permanent => ErrorClass::Permanent,
+            pb::ErrorClass::Transient => ErrorClass::Transient,
+            _ => ErrorClass::Unspecified,
+        };
+        assert_eq!(e.class(), want);
+        let d = crate::jobs::job_done("run-9".into(), 1, Err(e));
+        assert_eq!(error_of(&d), (code.into(), permanent));
+    }
+}
+
 /// A context of request 77 of the plugin above whose syscalls a fake platform answers; the calls it saw.
 fn ctx_with_a_platform() -> (Ctx, Arc<Mutex<Vec<syscall::Call>>>) {
     let (tx, mut rx) = mpsc::channel::<pb::PluginMessage>(16);
@@ -215,6 +281,7 @@ fn ctx_with_a_platform() -> (Ctx, Arc<Mutex<Vec<syscall::Call>>>) {
                             run_id: format!("run-{}", e.job),
                             existing: !e.singleton.is_empty(),
                             state: pb::RunState::Pending as i32,
+                            replaced: !e.coalesce.is_empty(),
                         })),
                         String::new(),
                     ),
@@ -236,6 +303,7 @@ fn ctx_with_a_platform() -> (Ctx, Arc<Mutex<Vec<syscall::Call>>>) {
                     error,
                     result,
                     error_details: None,
+                    error_class: 0,
                 });
             }
         });
@@ -264,7 +332,8 @@ async fn enqueue_and_cancel_on_the_wire() {
         Enqueued {
             run_id: "run-remind_unpaid".into(),
             existing: false,
-            state: RunState::Pending
+            state: RunState::Pending,
+            replaced: false,
         }
     );
     let at = chrono::DateTime::from_timestamp_millis(1_900_000_000_000).unwrap();
@@ -276,6 +345,21 @@ async fn enqueue_and_cancel_on_the_wire() {
         .await
         .unwrap();
     assert!(again.existing);
+    // a coalesce key: the answer says whether a pending run of the key took the payload
+    let joined = ctx
+        .jobs()
+        .enqueue(Reindex::default())
+        .coalesce("los-angeles")
+        .await
+        .unwrap();
+    assert!(joined.replaced && !joined.existing);
+    let e = ctx
+        .jobs()
+        .enqueue(Reindex::default())
+        .coalesce("k".repeat(MAX_COALESCE + 1))
+        .await
+        .unwrap_err();
+    assert_eq!((e.status(), e.code()), (400, "invalid"));
     // in a declared transaction the enqueue carries it
     ctx.transaction(|tx| async move {
         tx.jobs().enqueue(Reindex { how: "x".into() }).await?;
@@ -317,7 +401,14 @@ async fn enqueue_and_cancel_on_the_wire() {
         Some(pb::job_enqueue::When::AtUnixMs(1_900_000_000_000))
     );
     assert_eq!(enqueues[1].singleton, "report:2026-11-20");
-    assert_eq!((enqueues[2].job.as_str(), enqueues[2].tx), ("reindex", 5));
+    assert_eq!(
+        (
+            enqueues[2].coalesce.as_str(),
+            enqueues[2].singleton.as_str()
+        ),
+        ("los-angeles", "")
+    );
+    assert_eq!((enqueues[3].job.as_str(), enqueues[3].tx), ("reindex", 5));
     assert!(calls.iter().any(|c| matches!(c, syscall::Call::JobCancel(c) if c.run_id == "run-remind_unpaid" && c.request_id == 77)));
 }
 

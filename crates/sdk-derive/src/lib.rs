@@ -131,7 +131,7 @@ pub fn derive_view(input: TokenStream) -> TokenStream {
 /// the plugin declares it (`Plugin::lake_table`), written with `ctx.lake().table::<T>()` and read with
 /// `ctx.lake().query::<T>()`.
 ///
-/// `#[lake(layer = RAW, name = "stock_file", partition(loaded_on), key(day, sku))]`: the layer (a `Layer` constant),
+/// `#[lake(layer = RAW, name = "stock_file", partition(day), key(day, sku))]`: the layer (a `Layer` constant),
 /// the table's name (default: the type's in snake_case), its partition columns (what `replace` swaps) and its key
 /// columns (what `merge` writes over); each a field of the struct. `#[lake(plugin = "retail", name = "stock")]`
 /// declares another plugin's exported table this plugin reads (`Plugin::lake_dependency`): not part of this plugin's

@@ -156,7 +156,7 @@ fn every_condition_and_term_has_its_node() {
     assert_eq!(t["select"][2]["term"]["geo"]["bbox"], json!({}));
     assert_eq!(t["select"][3]["term"]["geo"]["simplify"], json!(200));
     // a text column keeps its text search
-    let _ = District::name.contains("Tbil");
+    let _ = District::name.contains("Los");
 }
 
 #[test]

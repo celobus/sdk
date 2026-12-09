@@ -290,7 +290,11 @@ export class Field<T, O extends boolean = false, R = unknown> {
     return new Field<T, O, R>(this.spec, this.isOptional, this.description, { ...this.column, unique: true }, this.settings);
   }
 
-  /** An entity column with an index of its own (refs have one without it). */
+  /**
+   * An entity column with an index of its own (refs have one without it). On a geometry: a spatial index that the
+   * analytic engine's spatial conditions against a value read (`within`, `intersects`, `inBox`; `contains` and
+   * `dwithin` of a point); a geometry is never unique nor in an index over several columns.
+   */
   index(): Field<T, O, R> {
     return new Field<T, O, R>(this.spec, this.isOptional, this.description, { ...this.column, index: true }, this.settings);
   }

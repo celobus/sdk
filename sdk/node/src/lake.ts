@@ -54,7 +54,9 @@
 // gives more than once instead. Declare the partition columns in the key: a key then lives in one partition, and a
 // replace never meets the rows it keeps.
 // A row the table cannot hold refuses the whole write (400 `invalid`): a decimal with more than 20 digits before the
-// point or 18 after, a text, bytes or JSON value over 1 MiB.
+// point or 18 after, a text, bytes or JSON value over 1 MiB. The message names the first such row, its place in the
+// whole write from 1 (`e.details.row`, with `column`), and its key on a table with one. A write past the lake's memory
+// is refused with 422 `lake_memory_limit`, its message giving the write's rows and MiB: write fewer rows at once.
 //
 // Reads. `ctx.lake().query(table)` takes the joins, filters, groups, aggregates, time buckets, orders, limits and pages
 // of `ctx.query()`, over lake tables only (the plugin's own, or another plugin's it declares in `lakeDependencies`).

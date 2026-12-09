@@ -5,7 +5,8 @@
 # `jobsdemo` (background jobs with and without roles, a singleton and a coalesced enqueue, analytic views and the Data Lakehouse, a dependency's api connection
 # in uses_connections; geodata: a layer `geo` with the lake tables `district` and `poi` of geometry columns, the models
 # `poi_per_district` (a spatial join) and `district_shape` (area and simplify), the entities `place` and `zone` with
-# geometry fields and the analytic-only view `place_zone` over a spatial join; in sdk/conformance/jobs),
+# geometry fields (`zone.area` with a spatial index) and the analytic-only view `place_zone` over a spatial join; in
+# sdk/conformance/jobs),
 # `prefs` (settings, in sdk/conformance/settings; with `--form` it lays its settings form out by hand, with catalog
 # texts (a UI of texts only), and checks each change, and must equal descriptor-form.json there) and
 # `atlas` (catalog revision 4: time travel with every read, control, grain and option, compare on charts and maps,

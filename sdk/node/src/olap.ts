@@ -28,8 +28,8 @@
 // analytic copy in place. A request while the plugin has one waiting is merged into it; updates with loads are at
 // least 30 seconds apart (requests in between wait and share the next); a workspace's loads ship at most 20 GiB a day,
 // automatic ones included (429 `analytic_load_limit` past it, or past 30 requests a minute). The copy is made whole
-// instead in an upgrade of the platform or when the rows loaded since it last was are more than it holds: then 10
-// minutes apart, 48 a day, a plugin's in 12. `ticket.status()` asks now, `ticket.wait()` waits for its end: `done`
+// instead in an upgrade of the platform or when the rows loaded since it last was are more than it holds: then a
+// minute apart, 10,000 a day. `ticket.status()` asks now, `ticket.wait()` waits for its end: `done`
 // once the plugin's analytic reads answer from the update that loaded it (a read right after the wait sees the rows),
 // `failed` with the load's error: 422 `analytic_load_rows_limit` (over 50,000,000 rows or 1 GiB),
 // `analytic_load_time_limit` (over 50 s), `analytic_load_duplicate` (a key twice), `analytic_load_invalid` (a row its

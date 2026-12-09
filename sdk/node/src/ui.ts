@@ -6293,7 +6293,7 @@ export class FilesB<R, Resp = any> extends Node {
     return this;
   }
 
-  /** A field of the details panel, under the preview or the file card (at most 8), as text. */
+  /** A field of the details panel, under the preview or the file card (at most 8), as text. A compact store has no details panel. */
   detail<T>(f: FieldRef<R, T>, label: Txt): this {
     this.dets.push(filesField(f.name, label));
     this.body.details = this.dets;
@@ -6349,7 +6349,7 @@ export class FilesB<R, Resp = any> extends Node {
     return this;
   }
 
-  /** The plugin's actions on an item (`ui.fileAction(..)`, at most 8): the row menu and the details' `…`. */
+  /** The plugin's actions on an item (`ui.fileAction(..)`, at most 8): the row menu and the details' `…`. The client adds Open (the details; in a compact store the viewer), Download, Copy link and Move to. */
   actions(items: readonly FileActionB[] | ((r: RowRef<R>) => readonly FileActionB[])): this {
     this.body.actions = some(typeof items === "function" ? items(new RowRef<R>()) : items);
     return this;
@@ -6357,7 +6357,7 @@ export class FilesB<R, Resp = any> extends Node {
 
   /**
    * The details panel's events of an item: a `read_only` query whose request field `arg` gets the item's key, and
-   * each row's `member` (a member id), `text` (a string) and `at`.
+   * each row's `member` (a member id), `text` (a string) and `at`. Not shown by a compact store.
    */
   history<E, Req, K>(
     q: Q<any, E>,
@@ -6405,7 +6405,11 @@ export class FilesB<R, Resp = any> extends Node {
     return this;
   }
 
-  /** Single-line 44 px rows, for a section of a record (the default: 52 px rows with the type line). */
+  /**
+   * Single-line 44 px rows, for a section of a record (the default: 52 px rows with the type line). A compact store has
+   * no details panel: a click opens a file in the client's viewer when a browser can show it and downloads it
+   * otherwise; in a narrow side panel each row shows the name over its size and the columns.
+   */
   compact(): this {
     this.body.density = "compact";
     return this;

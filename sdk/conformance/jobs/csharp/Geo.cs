@@ -25,8 +25,9 @@ public sealed partial record DistrictShape(long OsmId, string Name, double Area,
 [Entity, Describe("A place, where it is known.")]
 public sealed partial record Place(Id<Place> Id, string Name, Geometry? Location);
 
+// its area indexed: which zones a point is in is answered from the index
 [Entity, Describe("A zone of service.")]
-public sealed partial record Zone(Id<Zone> Id, string Name, Geometry Area);
+public sealed partial record Zone(Id<Zone> Id, string Name, [Index] Geometry Area);
 
 [View(Name = "place_zone"), Describe("The places in each zone.")]
 public sealed partial record PlaceZone(string Zone, long Places);

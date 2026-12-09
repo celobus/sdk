@@ -702,6 +702,7 @@
         },
         {
           "description": "",
+          "index": true,
           "name": "area",
           "number": 3,
           "optional": false,

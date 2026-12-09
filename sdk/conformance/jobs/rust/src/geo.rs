@@ -65,6 +65,8 @@ pub struct Place {
 pub struct Zone {
     pub id: Id<Zone>,
     pub name: String,
+    // its area indexed: which zones a point is in is answered from the index
+    #[col(index)]
     pub area: Geometry,
 }
 

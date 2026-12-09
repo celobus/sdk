@@ -770,7 +770,8 @@ export const place = entity({
 /** A zone of service. */
 export const zone = entity({
   description: 'A zone of service.',
-  columns: { name: t.text(), area: t.geometry() },
+  // its area indexed: which zones a point is in is answered from the index
+  columns: { name: t.text(), area: t.geometry().index() },
 });
 
 /** The places in each zone. */

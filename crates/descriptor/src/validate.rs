@@ -1171,6 +1171,15 @@ impl V {
                         )
                         .help("index a scalar column"),
                     );
+                } else if f.unique && matches!(ty, Some(FieldType::Scalar("geometry"))) {
+                    self.push(
+                        Error::new(
+                            "E_UNIQUE_TYPE",
+                            fp,
+                            "a geometry cannot be unique: geometries are not compared exactly",
+                        )
+                        .help("make an id unique, and index the geometry for spatial reads"),
+                    );
                 }
             }
             self.search(&p, e);
@@ -1196,10 +1205,26 @@ impl V {
                                 && !matches!(
                                     FieldType::parse(&f.ty),
                                     Some(FieldType::Message(_))
-                                        | Some(FieldType::Scalar("json" | "file"))
+                                        | Some(FieldType::Scalar("json" | "file" | "geometry"))
                                 )
                         });
-                    if !known || twice || !indexable {
+                    let geometry = e
+                        .fields
+                        .iter()
+                        .any(|f| f.name == col.name && f.ty == "geometry");
+                    if geometry {
+                        self.push(
+                            Error::new(
+                                "E_IDX_COLUMN",
+                                format!("{ip}.columns[{c}]"),
+                                format!(
+                                    "{:?} is a geometry: a geometry is indexed on its own, never with other columns",
+                                    col.name
+                                ),
+                            )
+                            .help("declare index on the geometry field itself"),
+                        );
+                    } else if !known || twice || !indexable {
                         self.push(
                             Error::new(
                                 "E_IDX_COLUMN",

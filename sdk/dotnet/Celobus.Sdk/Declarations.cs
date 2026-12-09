@@ -147,7 +147,10 @@ public sealed class EncryptedAttribute : Attribute;
 /// <summary>
 /// An index of an entity's table. On a property: an index of that column. On the entity: an index over several
 /// columns in order, each a property name or a system column, optionally followed by <c>desc</c> or <c>asc</c>
-/// (<c>[Index(nameof(OwnerId), "CreatedAt desc")]</c>); <c>Unique = true</c> makes it a unique one.
+/// (<c>[Index(nameof(OwnerId), "CreatedAt desc")]</c>); <c>Unique = true</c> makes it a unique one. On a
+/// <c>Geometry</c> property: a spatial index that the analytic engine's spatial conditions against a value read
+/// (<c>Within</c>, <c>Intersects</c>, <c>InBox</c>; <c>Contains</c> and <c>DWithin</c> of a point); a geometry is
+/// never unique nor in an index over several columns.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Property | AttributeTargets.Parameter, Inherited = false, AllowMultiple = true)]
 public sealed class IndexAttribute(params string[] columns) : Attribute

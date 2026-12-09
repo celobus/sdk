@@ -103,7 +103,7 @@ public sealed class FileAction : IUiJson
 
 /// <summary>
 /// A file store (catalog 6, <see cref="Ui.Files"/>): the rows of a query as files and, with <c>.Folder(..)</c>, folders,
-/// in a list or a grid. The client draws the details panel, the viewer, Download and Copy link and runs the gestures
+/// in a list or a grid. The client draws the details panel (not in a compact store), the viewer, Download and Copy link and runs the gestures
 /// (selection, drag, keyboard, Move to); every write is one of the plugin's actions, drawn only when it may run.
 /// </summary>
 public sealed class FilesNode<TRow> : Node
@@ -166,7 +166,7 @@ public sealed class FilesNode<TRow> : Node
         return this;
     }
 
-    /// <summary>A field of the details panel, under the preview or file card, as text; at most 8.</summary>
+    /// <summary>A field of the details panel, under the preview or file card, as text; at most 8. A compact store has no details panel.</summary>
     public FilesNode<TRow> Detail<T>(Expression<Func<TRow, T>> field, Txt label)
     {
         _details.Add(new FilesField(FieldPath.Of(field), label));
@@ -238,7 +238,7 @@ public sealed class FilesNode<TRow> : Node
 
     /// <summary>
     /// The plugin's actions on an item, at most 8 (<c>r =&gt; new[] { Ui.FileAction("Rename…", rename).Shortcut("F2") }</c>):
-    /// the row menu and the details' <c>…</c>. The client adds Open details, Download, Copy link and Move to.
+    /// the row menu and the details' <c>…</c>. The client adds Open (the details; in a compact store the viewer), Download, Copy link and Move to.
     /// </summary>
     public FilesNode<TRow> Actions(Func<Row<TRow>, IEnumerable<FileAction>> items)
     {
@@ -249,7 +249,7 @@ public sealed class FilesNode<TRow> : Node
     /// <summary>
     /// The details panel's history of an item: a read-only query of events whose request field <paramref name="arg"/>
     /// gets the item's key; each row's <paramref name="member"/> (a member id), <paramref name="text"/> (a string) and
-    /// <paramref name="at"/> (when).
+    /// <paramref name="at"/> (when). Not shown by a compact store.
     /// </summary>
     public FilesNode<TRow> History<TRes, TE, TReq, TA, TM, TAt>(Q<TRes, TE> events, Expression<Func<TReq, TA>> arg,
         Expression<Func<TE, TM>> member, Expression<Func<TE, string>> text, Expression<Func<TE, TAt>> at)
@@ -304,7 +304,11 @@ public sealed class FilesNode<TRow> : Node
         return this;
     }
 
-    /// <summary>Single-line 44 px rows, for a section of a record (the default is 52 px rows with the type line).</summary>
+    /// <summary>
+    /// Single-line 44 px rows, for a section of a record (the default is 52 px rows with the type line). A compact store
+    /// has no details panel: a click opens a file in the client's viewer when a browser can show it and downloads it
+    /// otherwise; in a narrow side panel each row shows the name over its size and the columns.
+    /// </summary>
     public FilesNode<TRow> Compact()
     {
         Body["density"] = "compact";

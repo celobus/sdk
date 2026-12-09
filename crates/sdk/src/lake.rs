@@ -34,7 +34,10 @@
 //! key does not hold takes at most 5,000,000; a table with a geometry column takes at most 1,000,000 a write
 //! (`lake_rows_limit`, `lake_partitions_limit`: write fewer rows or days at a time). The SDK holds a write's rows (as
 //! JSON) until it has sent them. Each write is one commit: its rows are all there, or none. The writes of one table run
-//! one at a time across the workspace (`lake_busy` after 60 s of waiting).
+//! one at a time across the workspace (`lake_busy` after 60 s of waiting). A row the table cannot hold refuses the
+//! whole write (`invalid`): the message names the first such row, its place in the whole write from 1
+//! (`details["row"]`, with `column`), and its key on a table with one. A write past the lake's memory is refused with
+//! `lake_memory_limit`, its message giving the write's rows and MiB: write fewer rows at once.
 //!
 //! * `replace(filter, rows)` swaps the partitions the filter names for `rows`: the filter compares partition columns
 //!   only, and a row it does not select refuses the write (`invalid`). A table without partition columns is replaced

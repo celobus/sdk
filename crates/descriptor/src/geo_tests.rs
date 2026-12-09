@@ -260,6 +260,40 @@ fn a_geometry_is_no_partition_key_or_olap_key() {
 }
 
 #[test]
+fn a_geometry_is_indexed_on_its_own_and_never_unique() {
+    // an index of the geometry itself, on an ordinary entity and on one stored in OLAP
+    assert_eq!(
+        after(|v| {
+            v["entities"][0]["fields"][2]["index"] = json!(true);
+            v["entities"][1]["fields"][2]["index"] = json!(true);
+        }),
+        Vec::<&str>::new()
+    );
+    assert_eq!(
+        after(|v| v["entities"][0]["fields"][2]["unique"] = json!(true)),
+        ["E_UNIQUE_TYPE"]
+    );
+    assert_eq!(
+        after(|v| v["entities"][0]["indexes"] =
+            json!([{ "columns": [{ "name": "name" }, { "name": "location" }] }])),
+        ["E_IDX_COLUMN"]
+    );
+    let mut v = atlas();
+    v["entities"][0]["indexes"] = json!([{ "columns": [{ "name": "location" }] }]);
+    let d = parse(v.to_string().as_bytes()).unwrap();
+    assert!(
+        validate(&d)[0]
+            .message
+            .contains("a geometry is indexed on its own")
+    );
+    // a lake table's column takes no index (its message's field takes no modifier)
+    assert_eq!(
+        after(|v| v["messages"][0]["fields"][3]["index"] = json!(true)),
+        ["E_COL_MODIFIER"]
+    );
+}
+
+#[test]
 fn spatial_nodes_take_geometries() {
     // a condition on a text
     assert_eq!(

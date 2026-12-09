@@ -294,8 +294,8 @@ pub struct FilesB<Resp, R> {
 }
 
 /// A file store (catalog 6): the rows of a `read_only` query as files and folders, `key` the field naming an item,
-/// `name` its display name. The client draws the list or the grid, the details panel, the viewer, Download and Copy
-/// link, and its gestures (selection, drag, keyboard, Move to); every write is one of the plugin's actions, and
+/// `name` its display name. The client draws the list or the grid, the details panel (not in a compact store), the
+/// viewer, Download and Copy link, and its gestures (selection, drag, keyboard, Move to); every write is one of the plugin's actions, and
 /// who sees a file is who may read the row that holds it. Without `.folder(..)` the store is flat (a record's
 /// attachments).
 pub fn files<Resp, R, K>(
@@ -391,7 +391,8 @@ impl<Resp, R> FilesB<Resp, R> {
         self
     }
 
-    /// A field of the details panel, under the client's preview or file card; at most 8.
+    /// A field of the details panel, under the client's preview or file card; at most 8. A compact store has no
+    /// details panel: its fields go into columns.
     pub fn detail<T>(mut self, f: Field<R, T>, label: impl Into<Txt>) -> Self {
         self.f.details.push(files_field(f, label, None));
         self
@@ -461,7 +462,8 @@ impl<Resp, R> FilesB<Resp, R> {
     }
 
     /// The plugin's actions on an item ([`file_action`], at most 8): the row menu and the details' `…`; `bulk` ones
-    /// also on the selection bar. The client adds Open details, Download, Copy link and Move to.
+    /// also on the selection bar. The client adds Open (the details; in a compact store the viewer), Download, Copy
+    /// link and Move to.
     pub fn actions<I: IntoIterator<Item = FileActionB>>(
         mut self,
         f: impl FnOnce(Row<R>) -> I,
@@ -471,7 +473,7 @@ impl<Resp, R> FilesB<Resp, R> {
     }
 
     /// The details panel's history of an item: a `read_only` query of events whose request field `arg` gets the
-    /// item's key; each row's `member` (a member id), `text` and `at`.
+    /// item's key; each row's `member` (a member id), `text` and `at`. Not shown by a compact store.
     pub fn history<HResp, E, Req, A, M, T>(
         mut self,
         q: &Q<HResp, E>,
@@ -527,7 +529,9 @@ impl<Resp, R> FilesB<Resp, R> {
         self
     }
 
-    /// Single-line rows, for a store that is a section of a record (the default: page rows with the type line).
+    /// Single-line rows, for a store that is a section of a record (the default: page rows with the type line). A
+    /// compact store has no details panel: a click opens a file in the client's viewer when a browser can show it
+    /// and downloads it otherwise; in a narrow side panel each row shows the name over its size and the columns.
     pub fn compact(mut self) -> Self {
         self.f.density = d::FilesDensity::Compact;
         self

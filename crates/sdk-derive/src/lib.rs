@@ -64,7 +64,9 @@ pub fn derive_message(input: TokenStream) -> TokenStream {
 /// `#[entity(plugin = "customers")]` declares another plugin's entity (for `Id<E>` refs to it): it is
 /// not part of this plugin's descriptor. `#[entity(index(created_by, created_at desc))]` and
 /// `#[entity(unique_index(owner_id, title))]` declare an index over several columns (fields or system columns);
-/// `#[col(unique)]` and `#[col(index)]` on a field, one over that column; `#[col(encrypted)]` keeps the field's
+/// `#[col(unique)]` and `#[col(index)]` on a field, one over that column (`#[col(index)]` on a `Geometry` field: a
+/// spatial index that the analytic engine's spatial conditions against a value read, never unique or in an index over
+/// several columns); `#[col(encrypted)]` keeps the field's
 /// values encrypted at rest with the workspace's key (never unique, indexed, searchable, filtered, sorted, a ref, the
 /// id, the label or read by declared SQL); `#[col(searchable)]`
 /// (`searchable(lang = "english")`) a string column searched by full text; `#[col(nav = customer, inverse = orders)]`

@@ -46,7 +46,9 @@
 //  * MergeAsync(rows) writes each row over the row with the same declared key, or adds it; two rows of one write with
 //    the same key refuse it (below). Only on a table with a key.
 // A row the table cannot hold refuses the whole write (400 `invalid`): a decimal with more than 20 digits before the
-// point or 18 after, a text, bytes or JSON value over 1 MiB.
+// point or 18 after, a text, bytes or JSON value over 1 MiB. The message names the first such row, its place in the
+// whole write from 1 (`e.Details["row"]`, with `column`), and its key on a table with one. A write past the lake's memory
+// is refused with 422 `lake_memory_limit`, its message giving the write's rows and MiB: write fewer rows at once.
 //
 // Keys. On a table with a declared key every write keeps the key unique: two rows of the write with one key, an
 // append's key the table has, a replace's key of a row it keeps (outside its filter) refuse it with 422

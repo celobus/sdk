@@ -568,11 +568,14 @@ public sealed class Ctx
     /// What the platform refuses a <c>Db*</c>, <c>Tx*</c> or lake syscall with, and the status each code answers;
     /// <c>version_conflict</c> carries <c>details.current</c>, <c>unique_conflict</c> <c>details.column</c>,
     /// <c>lake_duplicate_key</c> and <c>lake_model_duplicate</c> <c>details.keys</c> (the first taken keys) and
-    /// <c>details.duplicates</c> (how many).
+    /// <c>details.duplicates</c> (how many); <c>conflict</c> (a deletion for good that refs to the row hold up, their
+    /// <c>OnDelete</c> <c>Restrict</c> or <c>NoAction</c>) <c>details.held_by</c>, the referring entity, and
+    /// <c>details.count</c> (<c>{ live, deleted }</c>) when the caller may read that entity.
     /// </summary>
     private static readonly Dictionary<string, int> DbRefusals = new()
     {
         ["not_found"] = 404, ["version_conflict"] = 409, ["unique_conflict"] = 409, ["transaction_conflict"] = 409,
+        ["conflict"] = 409,
         ["append_only"] = 400, ["invalid"] = 400, ["spatial_engine"] = 400, ["query_rows_limit"] = 422, ["bulk_limit"] = 422,
         ["transaction_timeout"] = 504, ["permission_denied"] = 403, ["guard_denied"] = 403,
         ["capability_missing"] = 403, ["row_locked"] = 409, ["query_invalid"] = 500, ["query_size_limit"] = 422,
@@ -624,6 +627,14 @@ public sealed class Ctx
                     ["keys"] = new JsonArray([.. details.Keys.Select(k => (JsonNode)new JsonArray([.. k.Parts.Select(p => (JsonNode?)p)]))]),
                     ["duplicates"] = (long)details.Duplicates,
                 },
+                // a deletion referring rows hold up: their entity, and how many when the caller may read it
+                ("conflict", { HeldBy.Length: > 0 }) => details.Count is { } c
+                    ? new JsonObject
+                    {
+                        ["held_by"] = details.HeldBy,
+                        ["count"] = new JsonObject { ["live"] = (long)c.Live, ["deleted"] = (long)c.Deleted },
+                    }
+                    : new JsonObject { ["held_by"] = details.HeldBy },
                 _ => null,
             };
             return new PluginError(db, code, error[(i + 2)..], d);

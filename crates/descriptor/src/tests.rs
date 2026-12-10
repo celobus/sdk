@@ -1569,11 +1569,18 @@ fn searchable_columns() {
     );
 }
 
+/// The fixture's dependency `customers`, its entity `customer` read (what a ref of an entity to it needs).
+fn reads_customer(v: &mut Value) {
+    v["dependencies"][0]["reads"] = json!([{ "entity": "customer", "fields": [
+        { "name": "id", "type": "ref:customers.customer" }, { "name": "name", "type": "string" }] }]);
+}
+
 /// Navigations: a ref's forward nav (declared, or its name without `_id`) and an inverse nav onto an entity of the
 /// plugin; names are snake_case and unique on their entity.
 #[test]
 fn navigations() {
     let line = |v: &mut Value, order_id: Value| {
+        reads_customer(v);
         v["entities"].as_array_mut().unwrap().push(json!({
             "name": "line", "message": "Line2", "key": "i64",
             "fields": [
@@ -1684,11 +1691,13 @@ fn navigations() {
     });
 }
 
-/// `on_delete`: within the plugin `restrict` (default), `cascade`, `set_null` (an optional ref), `no_action`; across
-/// plugins `keep` (default), and `set_null` onto the directory only; no `set_null` in an append-only entity.
+/// `on_delete`: within the plugin and to a dependency's entity `restrict` (default), `cascade`, `set_null` (an
+/// optional ref), `no_action` (to a dependency never `keep`, but a published version's still reads); to the directory
+/// `keep` (default) or `set_null`; no `set_null` in an append-only entity.
 #[test]
 fn on_delete_of_refs() {
     let line = |v: &mut Value, append_only: bool, order_id: Value, customer_id: Value| {
+        reads_customer(v);
         let mut order = json!({ "name": "order_id", "number": 2, "type": "ref:orders.order", "repeated": false, "optional": true, "description": "" });
         let mut customer = json!({ "name": "customer_id", "number": 3, "type": "ref:customers.customer", "repeated": false, "optional": true, "description": "" });
         for (f, extra) in [(&mut order, order_id), (&mut customer, customer_id)] {
@@ -1720,10 +1729,6 @@ fn on_delete_of_refs() {
             "{value}"
         );
     }
-    assert_eq!(
-        with(false, json!({}), json!({ "on_delete": "keep" })),
-        vec![]
-    );
     let order_at = "entities[line].fields[order_id].on_delete";
     let customer_at = "entities[line].fields[customer_id].on_delete";
     assert_eq!(
@@ -1743,14 +1748,70 @@ fn on_delete_of_refs() {
         ),
         vec![("E_REF_ON_DELETE", order_at.into())]
     );
-    // across plugins: keep only (the directory also set_null)
-    for value in ["cascade", "set_null", "restrict"] {
+    // a dependency's entity: the choices within the plugin, set_null on an optional ref only; never keep
+    for value in ["restrict", "cascade", "set_null", "no_action"] {
+        assert_eq!(
+            with(false, json!({}), json!({ "on_delete": value })),
+            vec![],
+            "{value}"
+        );
+    }
+    assert_eq!(
+        with(
+            false,
+            json!({}),
+            json!({ "on_delete": "set_null", "optional": false })
+        ),
+        vec![("E_REF_ON_DELETE", customer_at.into())]
+    );
+    for value in ["keep", "erase"] {
         assert_eq!(
             with(false, json!({}), json!({ "on_delete": value })),
             vec![("E_REF_CROSS_ON_DELETE", customer_at.into())],
             "{value}"
         );
     }
+    // an append-only entity's ref to a dependency goes with its target, or holds it
+    assert_eq!(
+        with(true, json!({}), json!({ "on_delete": "cascade" })),
+        vec![(
+            "E_ENT_APPEND_ONLY_CASCADE",
+            "entities[line].fields[team_id].on_delete".into()
+        )]
+    );
+    // the directory: keep or set_null
+    let mut v = orders();
+    line(&mut v, false, json!({}), json!({}));
+    v["entities"][1]["fields"][3]["on_delete"] = json!("cascade");
+    assert_eq!(
+        errors(&v)
+            .into_iter()
+            .map(|e| (e.code, e.path))
+            .collect::<Vec<_>>(),
+        vec![(
+            "E_REF_CROSS_ON_DELETE",
+            "entities[line].fields[team_id].on_delete".into()
+        )]
+    );
+    // a published version's keep still reads (as restrict), and its ref needs no declared read
+    let mut v = orders();
+    line(&mut v, false, json!({}), json!({ "on_delete": "keep" }));
+    v["dependencies"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("reads");
+    let d = parse(v.to_string().as_bytes()).unwrap();
+    let codes: Vec<_> = crate::validate(&d).into_iter().map(|e| e.code).collect();
+    assert_eq!(codes, vec!["E_REF_CROSS_ON_DELETE", "E_REF_CROSS_TARGET"]);
+    assert_eq!(crate::validate_published(&d), vec![]);
+    assert!(crate::check_published(v.to_string().as_bytes()).is_ok());
+    assert!(crate::check(v.to_string().as_bytes()).is_err());
+    assert_eq!(
+        d.entities[1].fields[2]
+            .on_delete_or_default("orders")
+            .as_deref(),
+        Some("restrict")
+    );
     // an append-only entity's rows never change: no set_null (the directory's included), cascade is how they go
     assert_eq!(
         with(true, json!({ "on_delete": "set_null" }), json!({})),
@@ -1790,15 +1851,57 @@ fn on_delete_of_refs() {
     );
     assert_eq!(
         fields[2].on_delete_or_default("orders").as_deref(),
-        Some("keep")
+        Some("restrict")
     );
     assert_eq!(
         fields[3].on_delete_or_default("orders").as_deref(),
         Some("set_null")
     );
+    let mut directory = fields[3].clone();
+    directory.on_delete.clear();
+    assert_eq!(
+        directory.on_delete_or_default("orders").as_deref(),
+        Some("keep")
+    );
     assert_eq!(fields[0].on_delete_or_default("orders"), None);
     let back = serde_json::to_value(&d).unwrap();
     assert!(back["entities"][1]["fields"][1].get("on_delete").is_none());
+}
+
+/// `E_REF_CROSS_TARGET`: an entity's single ref to a dependency's entity names one the plugin reads; a repeated ref,
+/// a message's ref and a ref to the directory need no read.
+#[test]
+fn cross_ref_targets_are_read() {
+    let with = |reads: Value, ty: &str, repeated: bool| {
+        let mut v = orders();
+        v["dependencies"][0]["reads"] = reads;
+        v["entities"][0]["fields"].as_array_mut().unwrap().push(json!({
+            "name": "customer_id", "number": 7, "type": ty, "repeated": repeated, "optional": true, "description": "" }));
+        errors(&v)
+            .into_iter()
+            .map(|e| (e.code, e.path))
+            .collect::<Vec<_>>()
+    };
+    let read = |entity: &str| json!([{ "entity": entity, "fields": [{ "name": "id", "type": format!("ref:customers.{entity}") }] }]);
+    let at = "entities[order].fields[customer_id]";
+    assert_eq!(
+        with(read("customer"), "ref:customers.customer", false),
+        vec![]
+    );
+    assert_eq!(
+        with(json!([]), "ref:customers.customer", false),
+        vec![("E_REF_CROSS_TARGET", at.into())]
+    );
+    assert_eq!(
+        with(read("account"), "ref:customers.customer", false),
+        vec![("E_REF_CROSS_TARGET", at.into())]
+    );
+    assert_eq!(with(json!([]), "ref:customers.customer", true), vec![]);
+    // a plugin that is no dependency is a wrong type, not this
+    assert_eq!(
+        with(json!([]), "ref:billing.invoice", false),
+        vec![("E_FIELD_TYPE", format!("{at}.type"))]
+    );
 }
 
 /// The example with two jobs: a scheduled one and one only enqueued.

@@ -41,9 +41,24 @@ pub const WORKSPACE_OPERATIONS: &[&str] = &[
     "access_revoke",
 ];
 
-/// Every problem of the descriptor (empty when it is valid).
+/// Every problem of the descriptor (empty when it is valid): the rules a new version must meet (`celobus plugin
+/// check`, publishing).
 pub fn validate(d: &Descriptor) -> Vec<Error> {
-    let mut v = V { errors: vec![] };
+    validate_as(d, false)
+}
+
+/// Every problem of a descriptor that is already published (a dependency's, read to generate its client): the rules
+/// of [`validate`] but those only new versions must meet, which an earlier published version may not (a ref to
+/// another plugin's entity that keeps its id, `on_delete = keep`; a ref to a dependency's entity it does not read).
+pub fn validate_published(d: &Descriptor) -> Vec<Error> {
+    validate_as(d, true)
+}
+
+fn validate_as(d: &Descriptor, published: bool) -> Vec<Error> {
+    let mut v = V {
+        errors: vec![],
+        published,
+    };
     v.errors.extend(plugin_id(&d.id, "id"));
     if semver::Version::parse(&d.version).is_err() {
         v.push(
@@ -62,6 +77,7 @@ pub fn validate(d: &Descriptor) -> Vec<Error> {
     v.files(d);
     v.navigations(d);
     v.on_delete(d);
+    v.cross_targets(d);
     v.endpoints(d, &types);
     v.errors.extend(crate::access::validate(d));
     v.errors.extend(crate::ui_check::validate_ui(d));
@@ -200,6 +216,8 @@ struct Types {
 
 struct V {
     errors: Vec<Error>,
+    /// an already published descriptor: the rules only new versions must meet are not checked
+    published: bool,
 }
 
 impl V {
@@ -1630,11 +1648,13 @@ impl V {
     }
 
     /// `on_delete` of the refs: a value its kind of ref has (`E_REF_ON_DELETE` for a ref to the plugin's own entity
-    /// or a field that is not a single ref, `E_REF_CROSS_ON_DELETE` for one to another plugin's entity or the
-    /// directory), `set_null` on an optional ref only, and no `set_null` in an append-only entity, whose rows never
-    /// change (`E_ENT_APPEND_ONLY_CASCADE`: they go with their parent, by `cascade`, or hold it, by `restrict`).
+    /// or a field that is not a single ref, `E_REF_CROSS_ON_DELETE` for one to another plugin's entity, which has the
+    /// same choices but `keep`, or to the directory), `set_null` on an optional ref only, and no `set_null` in an
+    /// append-only entity, whose rows never change (`E_ENT_APPEND_ONLY_CASCADE`: they go with their parent, by
+    /// `cascade`, or hold it, by `restrict`). A published descriptor's `keep` on a ref to another plugin is accepted
+    /// (it reads as `restrict`).
     fn on_delete(&mut self, d: &Descriptor) {
-        use crate::{ON_DELETE_CROSS, ON_DELETE_OWN};
+        use crate::{ON_DELETE_DIRECTORY, ON_DELETE_OWN};
         for (i, e) in d.entities.iter().enumerate() {
             let p = format!("entities[{}]", at(&e.name, i));
             for (j, f) in e.fields.iter().enumerate() {
@@ -1662,10 +1682,11 @@ impl V {
                     }
                 };
                 let own = target.0 == d.id;
+                let directory = !own && target.0 == "platform";
                 let v = f.on_delete.as_str();
                 if own && !ON_DELETE_OWN.contains(&v) {
                     let help = if v == "keep" {
-                        "keep is for a ref to another plugin or the directory: a ref within the plugin is a foreign key; one of restrict, cascade, set_null, no_action".to_string()
+                        "keep is for a ref to the directory: a ref to an entity is held; one of restrict, cascade, set_null, no_action".to_string()
                     } else {
                         format!("one of {}", ON_DELETE_OWN.join(", "))
                     };
@@ -1682,28 +1703,43 @@ impl V {
                     );
                     continue;
                 }
-                if !own {
-                    let directory = target.0 == "platform";
-                    if !ON_DELETE_CROSS.contains(&v) || (v == "set_null" && !directory) {
-                        let help = if directory {
-                            "a ref to the directory keeps the id (keep) or is cleared (set_null)"
-                                .to_string()
+                if directory && !ON_DELETE_DIRECTORY.contains(&v) {
+                    self.push(
+                        Error::new(
+                            "E_REF_CROSS_ON_DELETE",
+                            fp,
+                            format!(
+                                "{v:?} is not an on_delete of a ref to {}.{}",
+                                target.0, target.1
+                            ),
+                        )
+                        .help(
+                            "a ref to the directory keeps the id (keep) or is cleared (set_null)",
+                        ),
+                    );
+                    continue;
+                }
+                if !own && !directory {
+                    if v == "keep" && self.published {
+                        continue;
+                    }
+                    if !ON_DELETE_OWN.contains(&v) {
+                        let message = if v == "keep" {
+                            format!(
+                                "a ref to {}.{} cannot keep an id its target no longer has (keep)",
+                                target.0, target.1
+                            )
                         } else {
                             format!(
-                                "a ref to another plugin is not a foreign key: it keeps the id (keep); react to {}.{}.deleted instead",
+                                "{v:?} is not an on_delete of a ref to {}.{}",
                                 target.0, target.1
                             )
                         };
                         self.push(
-                            Error::new(
-                                "E_REF_CROSS_ON_DELETE",
-                                fp,
-                                format!(
-                                    "{v:?} is not an on_delete of a ref to {}.{}",
-                                    target.0, target.1
-                                ),
-                            )
-                            .help(help),
+                            Error::new("E_REF_CROSS_ON_DELETE", fp, message).help(format!(
+                                "one of restrict (the default: the deletion of {}.{} is refused while rows refer to it), cascade, set_null (an optional ref), no_action; a loose link is a plain field, not a ref",
+                                target.0, target.1
+                            )),
                         );
                         continue;
                     }
@@ -1730,6 +1766,49 @@ impl V {
                         .help("an append-only entity's rows go with their parent (cascade) or hold it (restrict)"),
                     );
                 }
+            }
+        }
+    }
+
+    /// `E_REF_CROSS_TARGET`: a single ref of an entity to a dependency's entity names one the plugin declares it
+    /// reads (`dependencies[].reads`, which the dependency must export for reading): a ref is held, so it tells
+    /// whether a row of the target exists, which only a reader may learn. Not checked on a published descriptor.
+    fn cross_targets(&mut self, d: &Descriptor) {
+        if self.published {
+            return;
+        }
+        for (i, e) in d.entities.iter().enumerate() {
+            for (j, f) in e.fields.iter().enumerate() {
+                let Some(FieldType::Ref { plugin, entity }) = FieldType::parse(&f.ty) else {
+                    continue;
+                };
+                if f.repeated || f.name == "id" || plugin == d.id || plugin == "platform" {
+                    continue;
+                }
+                // a ref to a plugin that is no dependency is `E_FIELD_TYPE`
+                let Some(dep) = d.dependencies.iter().find(|x| x.plugin == plugin) else {
+                    continue;
+                };
+                if dep.reads.iter().any(|r| r.entity == entity) {
+                    continue;
+                }
+                self.push(
+                    Error::new(
+                        "E_REF_CROSS_TARGET",
+                        format!(
+                            "entities[{}].fields[{}]",
+                            at(&e.name, i),
+                            at(&f.name, j)
+                        ),
+                        format!(
+                            "{}.{} refers to {plugin}.{entity}, which the plugin does not declare it reads",
+                            e.name, f.name
+                        ),
+                    )
+                    .help(format!(
+                        "celobus plugin add {plugin} --reads {entity} ({plugin} must export read of it), then declare the reads of its client"
+                    )),
+                );
             }
         }
     }

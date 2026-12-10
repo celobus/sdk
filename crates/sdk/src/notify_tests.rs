@@ -36,7 +36,7 @@ const MENTION: Kind = Kind::new("mention").title("Mentions").digest();
 const CHANNEL: ScreenKey<ChannelParams> = ScreenKey::new("channel");
 const THREAD: OverlayKey<ChannelParams> = OverlayKey::new("thread");
 
-fn ok() -> std::result::Result<syscall_result::Result, (String, Option<pb::DbErrorDetails>)> {
+fn ok() -> std::result::Result<syscall_result::Result, (String, Option<Box<pb::DbErrorDetails>>)> {
     Ok(syscall_result::Result::Ok(pb::Empty {}))
 }
 

@@ -39,9 +39,15 @@ public static class Scopes
 // Where an offer is.
 [Message] public enum OfferStage { Open, Won, Lost }
 
-// An offer on a deal: its owner, its stage and the commission only managers holding `sensitive` read.
+// A lead of the dependency `crm`, which the plugin reads (as `celobus plugin add crm --reads lead` generates it).
+[Entity(Plugin = "crm", Key = KeyType.Uuid)]
+public sealed partial record Lead(Id<Lead> Id, string Name);
+
+// An offer on a deal: its owner, its stage and the commission only managers holding `sensitive` read; the CRM's lead
+// it is made to, which takes its offers when it is deleted for good, and the lead that referred it, cleared then.
 [Entity(Label = nameof(Name))]
-public sealed partial record Offer(Id<Offer> Id, Id<Platform.User> OwnerId, string Name, OfferStage Stage, decimal? Commission);
+public sealed partial record Offer(Id<Offer> Id, Id<Platform.User> OwnerId, string Name, OfferStage Stage, decimal? Commission,
+    [Ref(OnDelete = OnDelete.Cascade)] Id<Lead> LeadId, [Ref(OnDelete = OnDelete.SetNull)] Id<Lead>? ReferrerId);
 
 [Message] public sealed record ForwardRequest(string Id);
 [Message] public sealed record Forwarded(bool Ok);
@@ -394,6 +400,7 @@ public static class AtlasPlugin
         .Scope(Scopes.Propose)
         .Scope(Scopes.Sensitive)
         .DependsOn("crm", "UpdateLead")
+        .Reads("crm", [new DependencyRead("lead", [new ReadField("id", "ref:crm.lead"), new ReadField("name", "string")])])
         .Entity<Offer>()
         .Access<Offer>(OfferAccess)
         .Entity<Document>()

@@ -38,7 +38,22 @@
       "calls": [
         "UpdateLead"
       ],
-      "plugin": "crm"
+      "plugin": "crm",
+      "reads": [
+        {
+          "entity": "lead",
+          "fields": [
+            {
+              "name": "id",
+              "type": "ref:crm.lead"
+            },
+            {
+              "name": "name",
+              "type": "string"
+            }
+          ]
+        }
+      ]
     }
   ],
   "description": "The SDK conformance plugin of time travel and maps.",
@@ -599,6 +614,24 @@
           "optional": true,
           "repeated": false,
           "type": "decimal"
+        },
+        {
+          "description": "",
+          "name": "lead_id",
+          "number": 6,
+          "on_delete": "cascade",
+          "optional": false,
+          "repeated": false,
+          "type": "ref:crm.lead"
+        },
+        {
+          "description": "",
+          "name": "referrer_id",
+          "number": 7,
+          "on_delete": "set_null",
+          "optional": true,
+          "repeated": false,
+          "type": "ref:crm.lead"
         }
       ],
       "key": "uuid",
@@ -2488,6 +2521,22 @@
           "optional": true,
           "repeated": false,
           "type": "decimal"
+        },
+        {
+          "description": "",
+          "name": "lead_id",
+          "number": 6,
+          "optional": false,
+          "repeated": false,
+          "type": "ref:crm.lead"
+        },
+        {
+          "description": "",
+          "name": "referrer_id",
+          "number": 7,
+          "optional": true,
+          "repeated": false,
+          "type": "ref:crm.lead"
         }
       ],
       "kind": "message",

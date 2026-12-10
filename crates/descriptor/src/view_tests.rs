@@ -340,3 +340,55 @@ fn the_checks_hold_a_view_to_the_query_s_edges() {
     assert!(nested(16).is_empty(), "{:?}", nested(16));
     assert_eq!(nested(17), ["E_VIEW_FILTER"]);
 }
+
+/// `W_REF_AS_TEXT`: a reference into another plugin compared as text (a pattern, an order), or joined to a field that
+/// is not a key, warns; joined to the target's id, or compared as a key, it does not.
+#[test]
+fn a_reference_into_another_plugin_read_as_text_warns() {
+    let as_text = |d: &Descriptor| -> Vec<(String, String)> {
+        warnings(d)
+            .into_iter()
+            .filter(|w| w.code == crate::ref_text::CODE)
+            .map(|w| (w.path, w.message))
+            .collect()
+    };
+    let d = parse(shop().to_string().as_bytes()).unwrap();
+    assert_eq!(as_text(&d), vec![]);
+    let mut v = shop();
+    v["views"][0]["filter"]["and"]
+        .as_array_mut()
+        .unwrap()
+        .extend([
+            json!({ "compare": { "left": col("o", "customer_id"), "op": "contains", "values": ["4f"] } }),
+            json!({ "compare": { "left": col("o", "customer_id"), "op": "in", "values": ["x"] } }),
+        ]);
+    v["views"][0]["sources"][2]["right"] = json!({ "source": "c", "field": "segment" });
+    let d = parse(v.to_string().as_bytes()).unwrap();
+    let w = as_text(&d);
+    assert_eq!(w.len(), 2, "{w:?}");
+    assert!(w.iter().all(|(path, _)| path == "views[sales]"), "{w:?}");
+    assert!(
+        w.iter()
+            .any(|(_, m)| m.contains("compares it with contains")
+                && m.contains("shop.order.customer_id")),
+        "{w:?}"
+    );
+    assert!(
+        w.iter()
+            .any(|(_, m)| m.contains("joins it to a field that is not a key")),
+        "{w:?}"
+    );
+    let e = warnings(&d)
+        .into_iter()
+        .find(|w| w.code == crate::ref_text::CODE)
+        .unwrap();
+    assert!(e.help.unwrap().contains("compare it as a key"));
+    // a reference within the plugin is its key already: no warning
+    let mut v = shop();
+    v["views"][0]["filter"]["and"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "compare": { "left": col("l", "order_id"), "op": "gt", "values": ["a"] } }));
+    let d = parse(v.to_string().as_bytes()).unwrap();
+    assert_eq!(as_text(&d), vec![]);
+}

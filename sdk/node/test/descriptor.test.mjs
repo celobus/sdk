@@ -563,12 +563,16 @@ test("a ref's onDelete is written as on_delete and checked as the CLI checks it"
         parentId: t.ref(() => parent, { onDelete: "cascade" }),
         otherId: t.ref(() => parent, { onDelete: "setNull" }).optional(),
         teamId: t.ref("platform.group", { onDelete: "setNull" }).optional(),
+        customerId: t.ref("crm.customer", { onDelete: "cascade" }),
+        referrerId: t.ref("crm.customer", { onDelete: "setNull" }).optional(),
+        accountId: t.ref("crm.customer", { onDelete: "noAction" }),
       } }),
     },
   });
   assert.deepEqual(ok.check(), []);
   const fields = ok.describe().entities.find((e) => e.name === "child").fields;
-  assert.deepEqual(fields.map((f) => f.on_delete), [undefined, "cascade", "set_null", "set_null"]);
+  assert.deepEqual(fields.map((f) => f.on_delete),
+    [undefined, "cascade", "set_null", "set_null", "cascade", "set_null", "no_action"]);
   const bad = plugin({
     id: "shop",
     version: "1.0.0",
@@ -578,7 +582,9 @@ test("a ref's onDelete is written as on_delete and checked as the CLI checks it"
         parentId: t.ref(() => parent, { onDelete: "keep" }),
         otherId: t.ref(() => parent, { onDelete: "setNull" }),
         nextId: t.ref(() => parent, { onDelete: "setNull" }).optional(),
-        customerId: t.ref("crm.customer", { onDelete: "cascade" }),
+        customerId: t.ref("crm.customer", { onDelete: "keep" }),
+        referrerId: t.ref("crm.customer", { onDelete: "setNull" }),
+        teamId: t.ref("platform.group", { onDelete: "cascade" }),
         title: t.text(),
       } }),
     },
@@ -588,6 +594,8 @@ test("a ref's onDelete is written as on_delete and checked as the CLI checks it"
     "E_REF_ON_DELETE entities.log.columns.otherId.onDelete",
     "E_ENT_APPEND_ONLY_CASCADE entities.log.columns.nextId.onDelete",
     "E_REF_CROSS_ON_DELETE entities.log.columns.customerId.onDelete",
+    "E_REF_ON_DELETE entities.log.columns.referrerId.onDelete",
+    "E_REF_CROSS_ON_DELETE entities.log.columns.teamId.onDelete",
   ]);
 });
 

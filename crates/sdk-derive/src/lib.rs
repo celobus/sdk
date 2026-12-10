@@ -72,9 +72,14 @@ pub fn derive_message(input: TokenStream) -> TokenStream {
 /// (`searchable(lang = "english")`) a string column searched by full text; `#[col(nav = customer, inverse = orders)]`
 /// on a ref names its navigations (the forward one defaults to the field's name without `_id`; an inverse one is a
 /// handle on the target, `Customer::orders`, so the target is an entity of the same crate);
-/// `#[col(on_delete = cascade)]` what the ref does when its target is deleted for good (`restrict` by default,
-/// `cascade`, `set_null`, `no_action`; a ref to another plugin or the directory `keep` by default, or `set_null`
-/// onto the directory). `#[entity(history(layer = AUDIT))]` keeps the entity's history in the lake's layer `AUDIT` (a
+/// `#[col(on_delete = cascade)]` what the ref does when its target is deleted for good, alike for a ref to an
+/// entity of the plugin and to a dependency's entity (one the plugin reads): `restrict` by default (the deletion is
+/// refused at once while rows refer to the target), `cascade` (the referring rows are deleted with it, theirs by
+/// their own refs), `set_null` (an optional ref is cleared), `no_action` (as `restrict`, but checked at the end of the
+/// statement, so a statement that also removes the referring rows passes); a refused deletion is 409 `conflict` with
+/// `details.held_by`, the referring entity, and `details.count` when the caller may read it (`Error::held_by`). A
+/// ref to the directory keeps the id (`keep`, the default) or is cleared (`set_null`). A soft delete of the target
+/// does nothing. `#[entity(history(layer = AUDIT))]` keeps the entity's history in the lake's layer `AUDIT` (a
 /// `Layer` constant): the changes of the columns marked `#[col(history)]`, or with `all` of every column but the
 /// encrypted ones and, unless `unmasked` is said too, the masked ones.
 #[proc_macro_derive(Entity, attributes(entity, col, field))]
@@ -346,8 +351,8 @@ struct ColumnOptions {
     searchable: String,
     nav: Option<Ident>,
     inverse: Option<Ident>,
-    /// `restrict`, `cascade`, `set_null`, `no_action` (a ref within the plugin), `keep`, `set_null` (to another
-    /// plugin or the directory); checked by `celobus plugin check`
+    /// `restrict`, `cascade`, `set_null`, `no_action` (a ref to an entity of the plugin or of a dependency), `keep`,
+    /// `set_null` (to the directory); checked by `celobus plugin check`
     on_delete: Option<Ident>,
     /// the entity's history keeps the column's changes
     history: bool,
@@ -401,7 +406,7 @@ fn column_options(attrs: &[Attribute]) -> syn::Result<ColumnOptions> {
                 if !VALUES.contains(&v.to_string().as_str()) {
                     return Err(syn::Error::new(
                         v.span(),
-                        "on_delete is one of restrict, cascade, set_null, no_action (a ref within the plugin), keep, set_null (to another plugin or the directory)",
+                        "on_delete is one of restrict, cascade, set_null, no_action (a ref to an entity of the plugin or of a dependency), keep, set_null (to the directory)",
                     ));
                 }
                 o.on_delete = Some(v);

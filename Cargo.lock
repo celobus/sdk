@@ -229,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "celobus-descriptor"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "celobus-manifest",
  "chrono",
@@ -246,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "celobus-manifest"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "celobus-proto",
  "hex",
@@ -258,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "celobus-proto"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "prost",
  "protox",
@@ -269,7 +269,7 @@ dependencies = [
 
 [[package]]
 name = "celobus-sdk"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -301,7 +301,7 @@ dependencies = [
 
 [[package]]
 name = "celobus-sdk-derive"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "proc-macro2",
  "quote",

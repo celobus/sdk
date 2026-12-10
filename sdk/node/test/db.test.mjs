@@ -148,6 +148,36 @@ test("a failed block rolls back; a db refusal keeps its status, code and details
   );
 });
 
+test("a deletion referring rows hold up is 409 conflict naming them, with their count when readable", async () => {
+  for (const [code, count, details] of [
+    ["conflict", { live: "3", deleted: "1" }, { held_by: "crm.lead", count: { live: 3, deleted: 1 } }],
+    ["conflict", null, { held_by: "crm.lead" }],
+  ]) {
+    await serving(
+      (s) => {
+        if (s.dbGet) return rows(stored(1, "a", 3));
+        if (s.dbDelete) return { error: `${code}: held`, errorDetails: { currentVersion: "0", column: "", heldBy: "crm.lead", count } };
+        return { ok: {} };
+      },
+      async (fake) => {
+        const d = await fake.request(5, "/hello.v1.Hello/DeleteNote", { id: "1" });
+        assert.equal(d.status, 409);
+        const err = JSON.parse(d.body.toString());
+        assert.deepEqual([err.code, err.details], [code, details]);
+      },
+    );
+  }
+});
+
+test("a held deletion's error says what holds it", async () => {
+  const { SyscallError, syscallFailed } = await import("../dist/ctx.js");
+  const e = syscallFailed(new SyscallError("conflict: held", { currentVersion: "0", column: "", heldBy: "crm.deal", count: { live: "2", deleted: "0" } }));
+  assert.deepEqual([e.status, e.code, e.heldBy, e.heldCount], [409, "conflict", "crm.deal", { live: 2, deleted: 0 }]);
+  const unread = syscallFailed(new SyscallError("conflict: held", { currentVersion: "0", column: "", heldBy: "crm.deal", count: null }));
+  assert.deepEqual([unread.status, unread.heldBy, unread.heldCount], [409, "crm.deal", undefined]);
+  assert.deepEqual([e.code === "invalid", syscallFailed(new SyscallError("invalid: x")).heldBy], [false, undefined]);
+});
+
 test("filters and orders from field handles", async () => {
   const { and, not, or } = await import("../dist/index.js");
   const { note } = await import("./fixtures/hello.mjs");

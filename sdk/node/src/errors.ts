@@ -80,6 +80,25 @@ export class RpcError extends Error {
     return typeof n === "number" ? n : 0;
   }
 
+  /**
+   * `conflict` (409: a deletion for good of a row that refs of another entity hold, their `onDelete` `restrict` or
+   * `noAction`): the referring entity, `<plugin>.<entity>` (`details.held_by`); `undefined` for other errors.
+   */
+  get heldBy(): string | undefined {
+    const h = this.details.held_by;
+    return typeof h === "string" ? h : undefined;
+  }
+
+  /**
+   * With `heldBy`: how many of that entity's rows refer to the row, those not deleted and those in the trash
+   * (`details.count`); `undefined` when the caller may not read that entity, and for other errors.
+   */
+  get heldCount(): { live: number; deleted: number } | undefined {
+    const c = this.details.count as { live?: unknown; deleted?: unknown } | undefined;
+    if (typeof c !== "object" || c === null) return undefined;
+    return { live: typeof c.live === "number" ? c.live : 0, deleted: typeof c.deleted === "number" ? c.deleted : 0 };
+  }
+
   /** The response body. */
   toJSON(): { code: string; message: string; details: ErrorDetails } {
     return { code: this.code, message: this.message, details: this.details };

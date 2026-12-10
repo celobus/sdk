@@ -1293,11 +1293,11 @@ internal static partial class Descriptor
                 }
                 var target = f.DescriptorType(pluginId)["ref:".Length..].Split('.')[0];
                 if (target == pluginId && od == "keep")
-                    error("E_REF_ON_DELETE", dp, "Keep is for a ref to another plugin or the directory: Restrict, Cascade, SetNull or NoAction");
-                else if (target != pluginId && !(od == "keep" || (od == "set_null" && target == "platform")))
-                    error("E_REF_CROSS_ON_DELETE", dp, target == "platform"
-                        ? "a ref to the directory keeps the id (Keep) or is cleared (SetNull)"
-                        : "a ref to another plugin is not a foreign key: it keeps the id (Keep)");
+                    error("E_REF_ON_DELETE", dp, "Keep is for a ref to the directory: Restrict, Cascade, SetNull or NoAction");
+                else if (target == "platform" && od is not ("keep" or "set_null"))
+                    error("E_REF_CROSS_ON_DELETE", dp, "a ref to the directory keeps the id (Keep) or is cleared (SetNull)");
+                else if (target != pluginId && target != "platform" && od == "keep")
+                    error("E_REF_CROSS_ON_DELETE", dp, $"a ref to {f.DescriptorType(pluginId)["ref:".Length..]} cannot keep an id its target no longer has (Keep): Restrict (the default), Cascade, SetNull (an optional ref) or NoAction; a loose link is a plain field, not a ref");
                 else if (od == "set_null" && !f.Optional)
                     error("E_REF_ON_DELETE", dp, $"{f.Name} is required: SetNull clears an optional ref");
                 else if (od == "set_null" && appendOnly)

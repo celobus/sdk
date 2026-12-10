@@ -173,7 +173,7 @@ pub struct FieldInfo {
     /// a ref's declared forward navigation and inverse navigation ("" when not declared)
     pub(crate) nav: &'static str,
     pub(crate) inverse: &'static str,
-    /// a ref's `on_delete` ("" when not declared: `restrict` within the plugin, `keep` across)
+    /// a ref's `on_delete` ("" when not declared: `keep` to the directory, else `restrict`)
     pub(crate) on_delete: &'static str,
     /// `#[col(history)]`: the entity's history keeps its changes
     pub(crate) history: bool,

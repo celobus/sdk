@@ -37,7 +37,7 @@ pub struct Tag {
 }
 
 pub(crate) type Answer =
-    std::result::Result<syscall_result::Result, (String, Option<pb::DbErrorDetails>)>;
+    std::result::Result<syscall_result::Result, (String, Option<Box<pb::DbErrorDetails>>)>;
 
 /// A context of request 77 whose syscalls `answer` answers; the calls it saw.
 pub(crate) fn ctx_with(
@@ -56,7 +56,7 @@ pub(crate) fn ctx_with(
                 let call = sc.call.unwrap();
                 let (result, error, details) = match answer(&call) {
                     Ok(r) => (Some(r), String::new(), None),
-                    Err((e, d)) => (None, e, d),
+                    Err((e, d)) => (None, e, d.map(|d| *d)),
                 };
                 seen.lock().unwrap().push(call);
                 let Some(link) = link.upgrade() else { break };
@@ -248,19 +248,19 @@ async fn updates_deletes_and_their_refusals() {
     let (ctx, seen) = ctx_with(|call| match call {
         syscall::Call::DbUpdate(u) if u.expected_version == Some(1) => Err((
             "version_conflict: note 1 is at version 2".into(),
-            Some(pb::DbErrorDetails {
+            Some(Box::new(pb::DbErrorDetails {
                 current_version: 2,
                 ..Default::default()
-            }),
+            })),
         )),
         syscall::Call::DbUpdate(_) => Ok(rows(&[stored(1, "b", 3)])),
         syscall::Call::DbDelete(d) if d.force => Ok(syscall_result::Result::Ok(pb::Empty {})),
         syscall::Call::DbDelete(_) => Err((
             "unique_conflict: another row has this title".into(),
-            Some(pb::DbErrorDetails {
+            Some(Box::new(pb::DbErrorDetails {
                 column: "title".into(),
                 ..Default::default()
-            }),
+            })),
         )),
         syscall::Call::DbRestore(_) => Ok(rows(&[stored(1, "b", 4)])),
         syscall::Call::DbCreate(_) => {

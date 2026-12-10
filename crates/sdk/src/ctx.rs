@@ -69,6 +69,7 @@ pub(crate) const DB_REFUSALS: &[(&str, u16)] = &[
     ("version_conflict", 409),
     ("unique_conflict", 409),
     ("transaction_conflict", 409),
+    ("conflict", 409),
     ("row_locked", 409),
     ("append_only", 400),
     ("invalid", 400),
@@ -103,7 +104,9 @@ pub(crate) const DB_REFUSALS: &[(&str, u16)] = &[
 ];
 
 /// A db refusal as the typed error: `version_conflict` carries `details.current`, `unique_conflict`
-/// `details.column`.
+/// `details.column`; `conflict` (a deletion for good that refs to the row hold up, their `on_delete` `restrict` or
+/// `no_action`) `details.held_by`, the referring entity (`<plugin>.<entity>`), and `details.count`, its referring rows
+/// (`{ "live", "deleted" }`: not deleted and in the trash) when the caller may read that entity.
 fn db_refusal(error: &str, details: Option<&pb::DbErrorDetails>) -> Option<Error> {
     let (code, message) = error.split_once(": ")?;
     let (code, status) = DB_REFUSALS.iter().find(|(c, _)| *c == code)?;
@@ -125,6 +128,16 @@ fn db_refusal(error: &str, details: Option<&pb::DbErrorDetails>) -> Option<Error
             e = e
                 .detail("keys", serde_json::json!(keys))
                 .detail("duplicates", d.duplicates);
+        }
+        // a deletion that referring rows hold up: their entity, and how many when the caller may read it
+        if *code == "conflict" && !d.held_by.is_empty() {
+            e = e.detail("held_by", d.held_by.clone());
+            if let Some(c) = &d.count {
+                e = e.detail(
+                    "count",
+                    serde_json::json!({ "live": c.live, "deleted": c.deleted }),
+                );
+            }
         }
     }
     Some(e)
@@ -1341,6 +1354,36 @@ mod denial_tests {
             assert_eq!(e.duplicates(), 12);
         }
         assert!(crate::Error::invalid("x").duplicate_keys().is_empty());
+        // a deletion referring rows hold up: their entity, and how many when the caller may read it
+        let held = celobus_proto::DbErrorDetails {
+            held_by: "crm.lead".into(),
+            count: Some(celobus_proto::RowCount {
+                live: 3,
+                deleted: 1,
+            }),
+            ..Default::default()
+        };
+        let e = super::db_refusal("conflict: held", Some(&held)).unwrap();
+        assert_eq!((e.status(), e.code()), (409, "conflict"));
+        assert_eq!(e.held_by(), Some("crm.lead"));
+        assert_eq!(
+            e.held_count(),
+            Some(crate::HeldCount {
+                live: 3,
+                deleted: 1
+            })
+        );
+        assert_eq!(e.details()["count"]["live"], 3);
+        let unread = celobus_proto::DbErrorDetails {
+            held_by: "crm.lead".into(),
+            ..Default::default()
+        };
+        let e = super::db_refusal("conflict: held", Some(&unread)).unwrap();
+        assert_eq!(
+            (e.held_by(), e.held_count()),
+            (Some("crm.lead"), None)
+        );
+        assert_eq!(crate::Error::invalid("x").held_by(), None);
         for (error, status) in [
             ("not_found: no note 1", 404),
             ("query_rows_limit: more", 422),

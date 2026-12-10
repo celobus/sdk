@@ -108,6 +108,10 @@ export interface WireErrorDetails {
   keys?: { parts?: string[] | null }[] | null;
   /** lake_duplicate_key, lake_model_duplicate: how many keys are taken in all. */
   duplicates?: string | number | null;
+  /** conflict: the referring entity (`<plugin>.<entity>`). */
+  heldBy?: string | null;
+  /** conflict: its referring rows, when the caller may read that entity. */
+  count?: { live?: string | number | null; deleted?: string | number | null } | null;
 }
 
 /**
@@ -448,13 +452,16 @@ const NOTIFY_REFUSALS = new Map([
  * What the platform refuses a `Db*`, `Tx*` or lake syscall with, and the status each code answers; `version_conflict`
  * carries `details.current`, `unique_conflict` `details.column`, an invalid value of a write (a geometry) `details.row`
  * (from 1) and `details.column`, `lake_duplicate_key` and `lake_model_duplicate` the first taken keys (`details.keys`)
- * and how many (`details.duplicates`).
+ * and how many (`details.duplicates`); `conflict` (a deletion for good that refs to the row hold up, their `onDelete`
+ * `restrict` or `noAction`) `details.held_by`, the referring entity (`<plugin>.<entity>`), and `details.count`
+ * (`{ live, deleted }`: its referring rows not deleted and in the trash) when the caller may read that entity.
  */
 const DB_REFUSALS = new Map([
   ["not_found", 404],
   ["version_conflict", 409],
   ["unique_conflict", 409],
   ["transaction_conflict", 409],
+  ["conflict", 409],
   ["append_only", 400],
   ["invalid", 400],
   ["spatial_engine", 400],
@@ -525,6 +532,11 @@ function refusal(e: SyscallError): RpcError {
     if ((code === "lake_duplicate_key" || code === "lake_model_duplicate") && e.details) {
       details.keys = (e.details.keys ?? []).map((k) => [...(k.parts ?? [])]);
       details.duplicates = Number(e.details.duplicates ?? 0);
+    }
+    // a deletion referring rows hold up: their entity, and how many when the caller may read it
+    if (code === "conflict" && e.details?.heldBy) {
+      details.held_by = e.details.heldBy;
+      if (e.details.count) details.count = { live: Number(e.details.count.live ?? 0), deleted: Number(e.details.count.deleted ?? 0) };
     }
     return new RpcError(db, code, message, details);
   }

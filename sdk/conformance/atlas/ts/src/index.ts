@@ -30,8 +30,12 @@ const SENSITIVE = 'sensitive';
 // Where an offer is.
 export const offerStage = t.enum('OfferStage', ['open', 'won', 'lost']);
 
-// An offer on a deal: its owner, its stage and the commission only managers holding `sensitive` read. The owner and
-// managers read and create offers; changing one, and marking it won (managers only), also needs `propose`.
+// A lead of the dependency `crm`, which the plugin reads (as `celobus plugin add crm --reads lead` generates it).
+export const crmLead = entity({ plugin: 'crm', name: 'lead', key: 'uuid', columns: { name: t.text() } });
+
+// An offer on a deal: its owner, its stage and the commission only managers holding `sensitive` read; the CRM's lead
+// it is made to, which takes its offers when it is deleted for good, and the lead that referred it, cleared then. The
+// owner and managers read and create offers; changing one, and marking it won (managers only), also needs `propose`.
 export const offer = entity({
   key: 'uuid',
   label: 'name',
@@ -40,6 +44,8 @@ export const offer = entity({
     name: t.text(),
     stage: offerStage,
     commission: t.decimal().optional(),
+    leadId: t.ref(crmLead, { onDelete: 'cascade' }),
+    referrerId: t.ref(crmLead, { onDelete: 'setNull' }).optional(),
   },
   access: (a) => {
     const owner = a.relation('owner', a.column('ownerId'));
@@ -1092,7 +1098,13 @@ export default plugin({
     [PROPOSE]: { title: 'Propose and change offers' },
     [SENSITIVE]: { title: 'See commissions', sensitive: true },
   },
-  dependencies: [{ plugin: 'crm', calls: ['UpdateLead'] }],
+  dependencies: [
+    {
+      plugin: 'crm',
+      calls: ['UpdateLead'],
+      reads: [{ entity: 'lead', fields: [{ name: 'id', type: 'ref:crm.lead' }, { name: 'name', type: 'string' }] }],
+    },
+  ],
   entities: { offer, document },
   connections: { maps: { kind: 'maps', title: 'Maps', description: 'The basemap of the deals.' } },
   agents: {

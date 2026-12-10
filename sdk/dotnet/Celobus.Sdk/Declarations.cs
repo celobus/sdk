@@ -186,11 +186,16 @@ public sealed class RefAttribute : Attribute
 }
 
 /// <summary>
-/// What a ref does when the row it names is deleted for good. Within the plugin: <c>Restrict</c> (the default: the
-/// target is not deleted while rows refer to it), <c>Cascade</c> (they are deleted with it), <c>SetNull</c> (an
-/// optional ref is cleared), <c>NoAction</c> (as <c>Restrict</c>, checked at the end of the statement); to another
-/// plugin's entity or the directory: <c>Keep</c> (the default: the id stays) or, onto the directory, <c>SetNull</c>.
-/// A soft delete of the target does nothing: the rows go (or are cleared) when it is removed for good.
+/// What a ref does when the row it names is deleted for good, alike for a ref to an entity of the plugin and to a
+/// dependency's entity (one the plugin reads: <c>[Ref(OnDelete = OnDelete.Cascade)] Id&lt;Deps.Crm.Lead&gt; LeadId</c>):
+/// <c>Restrict</c> (the default: the deletion is refused at once while rows refer to the target), <c>Cascade</c> (the
+/// referring rows are deleted with it, theirs by their own refs), <c>SetNull</c> (an optional ref is cleared),
+/// <c>NoAction</c> (as <c>Restrict</c>, but checked at the end of the statement, so a statement that also removes the
+/// referring rows passes). A refused deletion is 409 <c>conflict</c> with <c>details.held_by</c>, the referring entity
+/// (<c>&lt;plugin&gt;.&lt;entity&gt;</c>), and <c>details.count</c> when the caller may read it
+/// (<see cref="PluginError.HeldBy"/>). A ref to the directory keeps the id (<c>Keep</c>, the default) or is cleared
+/// (<c>SetNull</c>). A soft delete of the target does nothing: the rows go (or are cleared) when it is removed for
+/// good.
 /// </summary>
 public enum OnDelete
 {

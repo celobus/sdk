@@ -55,6 +55,14 @@ impl ErrorClass {
     }
 }
 
+/// How many rows of the entity [`Error::held_by`] names refer to a row whose deletion was refused
+/// ([`Error::held_count`]): those not deleted, and those in the trash (a soft-delete entity's).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HeldCount {
+    pub live: u64,
+    pub deleted: u64,
+}
+
 /// The codes of input-class errors: a job's attempt failing with one of them is not retried.
 const PERMANENT_CODES: &[&str] = &[
     "invalid",
@@ -135,6 +143,22 @@ impl Error {
             .get("duplicates")
             .and_then(Value::as_u64)
             .unwrap_or(0)
+    }
+
+    /// `conflict` (409: a deletion for good of a row that refs of another entity hold, their `on_delete` `restrict`
+    /// or `no_action`): the referring entity, `<plugin>.<entity>` (`details.held_by`); `None` for other errors.
+    pub fn held_by(&self) -> Option<&str> {
+        self.details.get("held_by").and_then(Value::as_str)
+    }
+
+    /// With [`Error::held_by`]: how many of that entity's rows refer to the row, those not deleted and those in the
+    /// trash (`details.count`); `None` when the caller may not read that entity, and for other errors.
+    pub fn held_count(&self) -> Option<HeldCount> {
+        let c = self.details.get("count")?;
+        Some(HeldCount {
+            live: c.get("live").and_then(Value::as_u64).unwrap_or(0),
+            deleted: c.get("deleted").and_then(Value::as_u64).unwrap_or(0),
+        })
     }
 
     /// 400 `invalid`; name the fields with [`Error::field`].

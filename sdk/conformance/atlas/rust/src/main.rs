@@ -38,7 +38,17 @@ pub enum OfferStage {
     Lost,
 }
 
-// An offer on a deal: its owner, its stage and the commission only managers holding `sensitive` read.
+// A lead of the dependency `crm`, which the plugin reads (as `celobus plugin add crm --reads lead` generates it).
+#[derive(Entity, Clone, Debug)]
+#[entity(plugin = "crm", key = uuid)]
+pub struct Lead {
+    pub id: Id<Lead>,
+    pub name: String,
+}
+impl Exported for Lead {}
+
+// An offer on a deal: its owner, its stage and the commission only managers holding `sensitive` read; the CRM's lead
+// it is made to, which takes its offers when it is deleted for good, and the lead that referred it, cleared then.
 #[derive(Entity, Clone, Debug)]
 pub struct Offer {
     pub id: Id<Offer>,
@@ -46,6 +56,10 @@ pub struct Offer {
     pub name: String,
     pub stage: OfferStage,
     pub commission: Option<Decimal>,
+    #[col(on_delete = cascade)]
+    pub lead_id: Id<Lead>,
+    #[col(on_delete = set_null)]
+    pub referrer_id: Option<Id<Lead>>,
 }
 
 /// The owner and managers read and create offers; changing one, and marking it won (managers only), also needs
@@ -1462,6 +1476,13 @@ pub fn plugin() -> Plugin {
         .scope(PROPOSE)
         .scope(SENSITIVE)
         .depends_on("crm", ["UpdateLead"])
+        .reads(
+            "crm",
+            [Read::new(
+                "lead",
+                &[("id", "ref:crm.lead"), ("name", "string")],
+            )],
+        )
         .entity::<Offer>()
         .access::<Offer>(offer_access())
         .entity::<Document>()

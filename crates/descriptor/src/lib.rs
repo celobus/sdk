@@ -16,6 +16,7 @@ pub mod load;
 pub mod lock;
 pub mod notes;
 pub mod proto;
+pub mod ref_text;
 pub mod refresh;
 pub mod settings;
 pub mod ui;
@@ -31,7 +32,7 @@ use serde_json::Value;
 pub use cron::Cron;
 pub use lock::{Bump, Change, Lock, LockedDependency, LockedEntity};
 pub use proto::to_proto;
-pub use validate::{WORKSPACE_OPERATIONS, validate};
+pub use validate::{WORKSPACE_OPERATIONS, validate, validate_published};
 
 /// The descriptor schema this crate reads.
 pub const SCHEMA: u32 = 1;
@@ -89,12 +90,14 @@ pub const MANY_SCOPES: usize = 16;
 
 /// The warnings of a valid descriptor, as `celobus plugin check` prints them: the plugin UI's
 /// ([`ui_check::ui_warnings`]), the settings' ([`settings::warnings`]), `W_SCOPES_MANY` and the lake's
-/// ([`lake::warnings`]).
+/// ([`lake::warnings`]) and a reference into another plugin read as text in a view or a lake model
+/// ([`ref_text::warnings`], `W_REF_AS_TEXT`).
 pub fn warnings(d: &Descriptor) -> Vec<Error> {
     let mut w = ui_check::ui_warnings(d);
     w.extend(settings::warnings(d));
     w.extend(scopes_many(d));
     w.extend(lake::warnings(d));
+    w.extend(ref_text::warnings(d));
     w
 }
 
@@ -798,7 +801,7 @@ pub struct Field {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub inverse: String,
     /// What a single ref column does when the row it names is deleted for good ([`ON_DELETE_OWN`] for a ref to an
-    /// entity of the same plugin, [`ON_DELETE_CROSS`] for one to another plugin's or the directory's); empty: the
+    /// entity of the same plugin or of a dependency, [`ON_DELETE_DIRECTORY`] for one to the directory); empty: the
     /// default, [`Field::on_delete_or_default`].
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub on_delete: String,
@@ -937,14 +940,16 @@ pub fn accepts(accept: &[String], content_type: &str) -> bool {
         })
 }
 
-/// `on_delete` of a ref to an entity of the same plugin: `restrict` (the default: the target is not deleted while
-/// rows refer to it), `cascade` (they are deleted with it), `set_null` (an optional ref is cleared), `no_action`
-/// (as `restrict`, checked at the end of the statement).
+/// `on_delete` of a ref to an entity of the same plugin or of a dependency: `restrict` (the default: the target is
+/// not deleted while rows refer to it; the deletion is refused at once), `cascade` (they are deleted with it),
+/// `set_null` (an optional ref is cleared), `no_action` (as `restrict`, checked at the end of the statement, so a
+/// statement that also removes the referring rows passes). A refused deletion is 409 `conflict` naming the entity
+/// whose rows hold the target.
 pub const ON_DELETE_OWN: &[&str] = &["restrict", "cascade", "set_null", "no_action"];
 
-/// `on_delete` of a ref to another plugin's entity or to the directory: `keep` (the default: the id stays) or, for a
-/// ref to the directory (`platform.user`, `platform.group`), `set_null`.
-pub const ON_DELETE_CROSS: &[&str] = &["keep", "set_null"];
+/// `on_delete` of a ref to the directory (`platform.user`, `platform.group`): `keep` (the default: the id stays) or
+/// `set_null`.
+pub const ON_DELETE_DIRECTORY: &[&str] = &["keep", "set_null"];
 
 /// The most searchable columns of an entity.
 pub const MAX_SEARCHABLE: usize = 8;
@@ -1007,8 +1012,9 @@ impl Field {
         )
     }
 
-    /// The `on_delete` of a single ref column of plugin `plugin`'s entity: the declared one, else `restrict` for a
-    /// ref to the plugin's own entity and `keep` for any other. `None` for any other field.
+    /// The `on_delete` of a single ref column of plugin `plugin`'s entity: the declared one, else `keep` for a ref to
+    /// the directory and `restrict` for any other. A ref to another plugin's entity that a published version declared
+    /// `keep` (which new versions may no longer declare) reads as `restrict`. `None` for any other field.
     pub fn on_delete_or_default(&self, plugin: &str) -> Option<String> {
         if self.repeated || self.name == "id" {
             return None;
@@ -1016,10 +1022,14 @@ impl Field {
         let Some(FieldType::Ref { plugin: target, .. }) = FieldType::parse(&self.ty) else {
             return None;
         };
-        if !self.on_delete.is_empty() {
-            return Some(self.on_delete.clone());
-        }
-        Some(if target == plugin { "restrict" } else { "keep" }.to_string())
+        let directory = target == "platform";
+        let other = target != plugin && !directory;
+        Some(match self.on_delete.as_str() {
+            "" if directory => "keep".to_string(),
+            "" => "restrict".to_string(),
+            "keep" if other => "restrict".to_string(),
+            v => v.to_string(),
+        })
     }
 }
 
@@ -1306,6 +1316,16 @@ fn from_value(v: &Value) -> Result<Descriptor, Error> {
 
 /// Parses, validates and canonicalizes: what `celobus plugin check` and the catalog run on `--describe`'s output.
 pub fn check(json: &[u8]) -> Result<Checked, Vec<Error>> {
+    check_as(json, validate)
+}
+
+/// [`check`] of a descriptor that is already published (a dependency's, read to generate its client): the rules
+/// only new versions must meet are left out ([`validate_published`]).
+pub fn check_published(json: &[u8]) -> Result<Checked, Vec<Error>> {
+    check_as(json, validate_published)
+}
+
+fn check_as(json: &[u8], validate: fn(&Descriptor) -> Vec<Error>) -> Result<Checked, Vec<Error>> {
     let v: Value = serde_json::from_slice(json)
         .map_err(|e| vec![Error::new("E_SCHEMA", "", format!("not JSON: {e}"))])?;
     let descriptor = from_value(&v).map_err(|e| vec![e])?;

@@ -72,9 +72,9 @@ export interface DescriptorField extends SettingsKeys {
   accept?: string[];
 }
 
-/** `on_delete` of a ref within the plugin, and of one to another plugin or the directory. */
+/** `on_delete` of a ref to an entity of the plugin or of a dependency, and of one to the directory. */
 const ON_DELETE_OWN = ["restrict", "cascade", "set_null", "no_action"];
-const ON_DELETE_CROSS = ["keep", "set_null"];
+const ON_DELETE_DIRECTORY = ["keep", "set_null"];
 
 /** The languages of a `searchable` column: PostgreSQL's text search configurations. */
 const SEARCH_LANGUAGES = [
@@ -1015,9 +1015,14 @@ export function resolve(options: PluginOptions, version: string | undefined): Re
         } else if (target === id && !ON_DELETE_OWN.includes(v)) {
           err("E_REF_ON_DELETE", dpath, `${JSON.stringify(onDelete)} is not an onDelete of a ref within the plugin`,
             "one of restrict, cascade, setNull, noAction");
-        } else if (target !== id && (!ON_DELETE_CROSS.includes(v) || (v === "set_null" && target !== "platform"))) {
+        } else if (target === "platform" && !ON_DELETE_DIRECTORY.includes(v)) {
           err("E_REF_CROSS_ON_DELETE", dpath, `${JSON.stringify(onDelete)} is not an onDelete of a ref to ${f.type.slice(4)}`,
-            target === "platform" ? "keep or setNull" : "a ref to another plugin keeps the id (keep)");
+            "keep or setNull");
+        } else if (target !== id && target !== "platform" && !ON_DELETE_OWN.includes(v)) {
+          err("E_REF_CROSS_ON_DELETE", dpath, v === "keep"
+            ? `a ref to ${f.type.slice(4)} cannot keep an id its target no longer has (keep)`
+            : `${JSON.stringify(onDelete)} is not an onDelete of a ref to ${f.type.slice(4)}`,
+            "one of restrict (the default), cascade, setNull (an optional ref), noAction; a loose link is a plain field, not a ref");
         } else if (v === "set_null" && !f.optional) {
           err("E_REF_ON_DELETE", dpath, `${f.name} is required: setNull clears an optional ref`);
         } else if (v === "set_null" && e.options.appendOnly) {

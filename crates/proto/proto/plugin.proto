@@ -137,10 +137,12 @@ message Syscall {
 // SyscallResult.error, with `error_details` for the codes that have some: `not_found` (404), `version_conflict` (409,
 // `current_version`), `unique_conflict` (409, `column`), `append_only` (400), `invalid` (400: a row, a filter or a
 // field the descriptor does not have; a call of another request than the one its transaction was begun in),
-// `query_rows_limit` and `bulk_limit` (422), `row_locked` (409: a lock read with `NOWAIT` met a row another
-// transaction holds), `transaction_timeout` (504: the transaction outlived its request's 5 s,
-// or the request ended), `transaction_conflict` (409: a serialization failure or a deadlock), `unavailable` (503: no
-// database, no connection within 1 s, a statement past its 2 s), and the refusals of the entity's access rules (403):
+// `conflict` (409: a deletion for good of a row that refs of another entity hold, `restrict` or `no_action`;
+// `held_by` names that entity, `count` its referring rows when the caller may read it), `query_rows_limit` and
+// `bulk_limit` (422), `row_locked` (409: a lock read with `NOWAIT` met a row another transaction holds),
+// `transaction_timeout` (504: the transaction outlived its request's 5 s, or the request ended),
+// `transaction_conflict` (409: a serialization failure or a deadlock), `unavailable` (503: no database, no connection
+// within 1 s, a statement past its 2 s), and the refusals of the entity's access rules (403):
 // `permission_denied` (a write the rules do not grant, or one that would leave the row unreadable to the writer; a
 // row the caller cannot read is `not_found`), `guard_denied` (a change of a guarded column no guard rule admits),
 // `capability_missing` (`as_system` on an entity or an operation outside the plugin's `authz:bypass`).
@@ -1842,6 +1844,17 @@ message DbErrorDetails {
   // are taken in all
   repeated KeyTuple keys = 4;
   uint64 duplicates = 5;
+  // conflict (a deletion for good that refs to the row hold up: their `on_delete` is `restrict` or `no_action`): the
+  // entity whose rows refer to it, `<plugin>.<entity>`
+  string held_by = 6;
+  // how many of that entity's rows refer to it; absent when the caller may not read that entity
+  RowCount count = 7;
+}
+
+// A number of rows: those not deleted and those in the trash (a soft-delete entity's), apart.
+message RowCount {
+  uint64 live = 1;
+  uint64 deleted = 2;
 }
 // A key's values in the order of the table's key columns, each as text (a date `2026-11-20`, a number `42`, a time
 // `2026-11-20 09:30:00+00`).

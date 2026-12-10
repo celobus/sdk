@@ -149,11 +149,15 @@ export interface ColumnSpec {
 }
 
 /**
- * What a ref does when the row it names is deleted for good (`t.ref(target, { onDelete })`): within the plugin
- * `restrict` (the default: the target is not deleted while rows refer to it), `cascade` (they are deleted with it),
- * `setNull` (an optional ref is cleared), `noAction` (as `restrict`, checked at the end of the statement); to
- * another plugin's entity or the directory `keep` (the default: the id stays) or, onto the directory, `setNull`.
- * A soft delete of the target does nothing: the rows go (or are cleared) when it is removed for good.
+ * What a ref does when the row it names is deleted for good (`t.ref(target, { onDelete })`), alike for a ref to an
+ * entity of the plugin and to a dependency's entity (one the plugin reads: `t.ref(() => crm.lead, { onDelete })`):
+ * `restrict` (the default: the deletion is refused at once while rows refer to the target), `cascade` (the referring
+ * rows are deleted with it, theirs by their own refs), `setNull` (an optional ref is cleared), `noAction` (as
+ * `restrict`, but checked at the end of the statement, so a statement that also removes the referring rows passes).
+ * A refused deletion is 409 `conflict` with `details.held_by`, the referring entity (`<plugin>.<entity>`), and
+ * `details.count` (`{ live, deleted }`) when the caller may read it. A ref to the directory keeps the id (`keep`, the
+ * default) or is cleared (`setNull`). A soft delete of the target does nothing: the rows go (or are cleared) when it
+ * is removed for good.
  */
 export type OnDelete = "restrict" | "cascade" | "setNull" | "noAction" | "keep";
 

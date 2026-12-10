@@ -97,7 +97,7 @@ pub use db::{
 };
 pub use descriptor::{DescribeError, DescribeErrors, Descriptor};
 pub use endpoint::{Auth, Endpoint, Idempotency, Method, Raw};
-pub use error::{Error, ErrorClass, ErrorCode, Result};
+pub use error::{Error, ErrorClass, ErrorCode, HeldCount, Result};
 pub use files::{FileInfo, FileReader, FileWriter, Files};
 pub use http::{BodyFormat, Form, HttpRequest, HttpResponse};
 pub use identity::{

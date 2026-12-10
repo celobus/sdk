@@ -110,6 +110,21 @@ public sealed partial class PluginError : Exception
     /// <summary><c>lake_duplicate_key</c>, <c>lake_model_duplicate</c>: how many keys were taken in all (<c>details.duplicates</c>); 0 otherwise.</summary>
     public long Duplicates => Details?["duplicates"] is JsonValue v ? Count(v) : 0;
 
+    /// <summary>
+    /// <c>conflict</c> (409: a deletion for good of a row that refs of another entity hold, their <c>OnDelete</c>
+    /// <c>Restrict</c> or <c>NoAction</c>): the referring entity, <c>&lt;plugin&gt;.&lt;entity&gt;</c>
+    /// (<c>details.held_by</c>); null for other errors.
+    /// </summary>
+    public string? HeldBy => Details?["held_by"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    /// <summary>
+    /// With <see cref="HeldBy"/>: how many of that entity's rows refer to the row, those not deleted and those in the
+    /// trash (<c>details.count</c>); null when the caller may not read that entity, and for other errors.
+    /// </summary>
+    public (long Live, long Deleted)? HeldCount => Details?["count"] is JsonObject c
+        ? (c["live"] is JsonValue l ? Count(l) : 0, c["deleted"] is JsonValue d ? Count(d) : 0)
+        : null;
+
     private static long Count(JsonValue v) =>
         v.TryGetValue<long>(out var n) ? n
         : v.TryGetValue<ulong>(out var u) ? (long)u

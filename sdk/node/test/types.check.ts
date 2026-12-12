@@ -161,6 +161,23 @@ void [getCustomer, dep, noEmail];
 
 plugin({ id: 'typed', dependencies: [dependency], entities: { note } });
 
+// an index column: asc or desc, then nulls first or nulls last, each optional
+entity({
+  columns: { ownerId: t.text(), dueAt: t.timestamp().optional() },
+  indexes: [['ownerId', 'dueAt nulls first'], ['dueAt desc nulls last', 'createdAt asc nulls first'], { columns: ['dueAt asc'], unique: true }],
+});
+// the words in uppercase too, as in SQL
+entity({
+  columns: { dueAt: t.timestamp().optional() },
+  indexes: [['dueAt DESC', 'createdAt ASC NULLS FIRST'], ['dueAt NULLS LAST']],
+});
+entity({
+  columns: { dueAt: t.timestamp().optional() },
+  // @ts-expect-error nulls come first or last
+  indexes: [['dueAt nulls middle']],
+});
+
+
 endpoint({
   input: {},
   output: { n: t.int() },
@@ -169,7 +186,7 @@ endpoint({
     const c = await customers.get('x', { withDeleted: true });
     const name: string = c.name;
     const email: string | undefined = c.email;
-    const page = await customers.find(customer.f.name.eq('a')).orderBy(customer.f.name.asc()).limit(5).pageToken('p').withDeleted().page();
+    const page = await customers.find(customer.f.name.eq('a')).orderBy(customer.f.name.asc().nullsFirst()).orderBy(customer.f.email.desc().nullsLast()).limit(5).pageToken('p').withDeleted().page();
     const n: number = await customers.count(customer.f.email.isNull());
     const any: boolean = await customers.exists(customer.f.name.eq('b'));
     const all = await customers.all();
@@ -776,7 +793,7 @@ endpoint({
     const near = await ctx.lake().query(poi)
       .where(poi.f.category.eq('pharmacy').and(poi.f.geom.dwithin(here, 5000)))
       .select({ id: poi.f.osmId, geom: poi.f.geom, metres: poi.f.geom.distance(here), mid: poi.f.geom.centroid().distance(g) })
-      .orderBy(poi.f.geom.distance(here).asc())
+      .orderBy(poi.f.geom.distance(here).asc().nullsLast(), poi.f.osmId.desc().nullsFirst())
       .limit(10)
       .all();
     const metres: number = near[0]!.metres;

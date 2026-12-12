@@ -31,6 +31,7 @@ export const greeting = entity({
   columns: { name: t.text().index(), email: t.text().optional().encrypted(),
     noteId: t.ref(() => note, { nav: "note", inverse: "greetings", onDelete: "cascade" }).optional(),
     greeterId: t.ref(platform.user, { onDelete: "keep" }).optional() },
+  indexes: [["noteId nulls first", "createdAt desc"]],
   access: (a) => {
     a.read(clerk, manager);
     a.create(clerk, manager);

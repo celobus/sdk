@@ -911,9 +911,29 @@ export class GeoTerm<M, V, O extends boolean = boolean> {
   }
 }
 
-/** An order of a query: a field handle's (`order.f.total.desc()`), an alias column's, a bucket's, an aggregate's. */
+/** @internal An order as the session carries it: `nullsFirst` only when set. */
+export interface WOrder {
+  term: WTerm;
+  desc: boolean;
+  nullsFirst?: true;
+}
+
+/**
+ * An order of a query: a field handle's (`order.f.total.desc()`), an alias column's, a bucket's, an aggregate's, a
+ * distance's, an area's or a length's. Its nulls come last, ascending and descending alike, unless `.nullsFirst()`.
+ */
 export class QOrder {
-  constructor(/** @internal */ readonly wire: { term: WTerm; desc: boolean }) {}
+  constructor(/** @internal */ readonly wire: WOrder) {}
+
+  /** The same order with the nulls before the values. */
+  nullsFirst(): QOrder {
+    return new QOrder({ term: this.wire.term, desc: this.wire.desc, nullsFirst: true });
+  }
+
+  /** The same order with the nulls after the values: the default. */
+  nullsLast(): QOrder {
+    return new QOrder({ term: this.wire.term, desc: this.wire.desc });
+  }
 }
 
 /** The periods a bucket names. */
@@ -1188,7 +1208,10 @@ export function not<M>(filter: Filter<M>): Filter<M> {
   return new Filter<M>(filter.node === undefined ? { or: { items: [] } } : { not: filter.node }, filter.source);
 }
 
-/** A column the rows are ordered by. */
+/**
+ * A column the rows are ordered by: `note.f.dueAt.asc()`, `.desc()`. Its nulls come last, ascending and descending
+ * alike, unless `.nullsFirst()`; on a column that is never null (`id`, `createdAt`, a required field) nothing changes.
+ */
 export class Order<M> {
   declare readonly __row: (m: M) => M;
 
@@ -1197,7 +1220,19 @@ export class Order<M> {
     readonly desc: boolean,
     /** @internal The entity whose column it is (a query names its alias). */
     readonly source?: object,
+    /** Where the nulls go: `last` unless `nullsFirst()`. */
+    readonly nulls: "first" | "last" = "last",
   ) {}
+
+  /** The same order with the nulls before the values. */
+  nullsFirst(): Order<M> {
+    return new Order<M>(this.field, this.desc, this.source, "first");
+  }
+
+  /** The same order with the nulls after the values: the default. */
+  nullsLast(): Order<M> {
+    return new Order<M>(this.field, this.desc, this.source, "last");
+  }
 }
 
 /** The field handles of a message with these fields. */
@@ -1321,8 +1356,9 @@ export interface EntityOptions<C extends Shape> {
   /** The columns; `id` is implied by `key`. */
   columns: C;
   /**
-   * Indexes over several columns, each its columns in order (`'createdAt desc'` for a descending one; system columns
-   * may be named): `[['ownerId', 'createdAt desc']]`, or `{ columns: [...], unique: true }` for a unique one.
+   * Indexes over several columns, each its columns in order (system columns may be named): a column is `asc` (the
+   * default) or `desc`, its nulls last unless `nulls first` (`'dueAt desc nulls first'`), as an order that reads in
+   * index order puts them: `[['ownerId', 'createdAt desc']]`, or `{ columns: [...], unique: true }` for a unique one.
    */
   indexes?: readonly (readonly IndexColumn<C>[] | { columns: readonly IndexColumn<C>[]; unique?: boolean })[];
   /**
@@ -1380,8 +1416,17 @@ export interface HistoryOptions {
 }
 
 type SystemColumn = "id" | "createdAt" | "updatedAt" | "deletedAt" | "version";
-/** A column of an index: a column's key or a system column, optionally followed by ` desc` or ` asc`. */
-export type IndexColumn<C> = (keyof C & string) | SystemColumn | `${(keyof C & string) | SystemColumn} ${"asc" | "desc"}`;
+/** The words after an index column's name, in lowercase. */
+type IndexOrder = "asc" | "desc" | "nulls first" | "nulls last" | `${"asc" | "desc"} nulls ${"first" | "last"}`;
+/**
+ * A column of an index: a column's key or a system column, optionally followed by ` asc` or ` desc`, then optionally by
+ * ` nulls first` or ` nulls last` (the default). The words are read in any case; the type takes them in lowercase or
+ * uppercase (`'createdAt DESC'`), not mixed.
+ */
+export type IndexColumn<C> =
+  | (keyof C & string)
+  | SystemColumn
+  | `${(keyof C & string) | SystemColumn} ${IndexOrder | Uppercase<IndexOrder>}`;
 
 /**
  * A dependency's entity this plugin reads (`ctx.query(customers.customer)`), as `celobus plugin add` generates it:

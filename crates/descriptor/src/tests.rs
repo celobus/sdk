@@ -186,6 +186,111 @@ fn capabilities() {
     );
 }
 
+/// `orders` with `agents:call` over `agents` next to its `push:send`.
+fn calling(agents: Value) -> Value {
+    let mut v = orders();
+    v["capabilities"].as_array_mut().unwrap().push(json!({
+        "name": "agents:call", "reason": "Hands an order's questions to the agents of the workspace.", "agents": agents
+    }));
+    v
+}
+
+#[test]
+fn agents_call_names_other_plugins_agents() {
+    for agents in [json!(["*"]), json!(["crm.helper", "billing.clerk"])] {
+        let c = check(calling(agents.clone()).to_string().as_bytes()).unwrap();
+        let m = to_manifest(&c.descriptor);
+        assert_eq!(json!(m.calls_agents), agents);
+        assert_eq!(json!(m.to_pb().calls_agents), agents);
+        // the manifest the descriptor makes passes the manifest's own rules
+        m.validate().unwrap();
+    }
+    // `*` is sensitive, a list of agents is not; the sensitive names stay so
+    let cap = |name: &str, agents: &[&str]| Capability {
+        name: name.into(),
+        reason: "r".into(),
+        on: vec![],
+        agents: agents.iter().map(|a| a.to_string()).collect(),
+    };
+    assert!(capability_sensitive(&cap("agents:call", &["*"])));
+    assert!(!capability_sensitive(&cap("agents:call", &["crm.helper"])));
+    assert!(capability_sensitive(&cap("sql:write", &[])));
+    assert!(capability_sensitive(&cap("authz:bypass", &[])));
+    assert!(!capability_sensitive(&cap("push:send", &[])));
+    assert_eq!(
+        capability_title("agents:call"),
+        "starts and messages agents of other plugins"
+    );
+    // a plugin without it keeps its descriptor and its manifest as they were
+    let d = check(orders().to_string().as_bytes()).unwrap().descriptor;
+    assert!(
+        !serde_json::to_string(&d)
+            .unwrap()
+            .contains(r#""agents":[]"#)
+    );
+    assert!(
+        !serde_json::to_string(&d.capabilities)
+            .unwrap()
+            .contains("agents")
+    );
+    let m = to_manifest(&d);
+    assert!(m.calls_agents.is_empty());
+    assert!(!serde_json::to_string(&m).unwrap().contains("calls_agents"));
+}
+
+#[test]
+fn agents_call_refuses_what_it_cannot_name() {
+    let bad = |agents: Value, path: &str| {
+        let errs: Vec<(&'static str, String)> = errors(&calling(agents.clone()))
+            .into_iter()
+            .map(|e| (e.code, e.path))
+            .collect();
+        assert!(
+            has(&errs, "E_CAPABILITY_SCOPE", path),
+            "{agents}: expected E_CAPABILITY_SCOPE at {path}, got {errs:?}"
+        );
+    };
+    let at0 = "capabilities[agents:call].agents[0]";
+    let at1 = "capabilities[agents:call].agents[1]";
+    bad(json!(["crm.*"]), at0);
+    bad(json!(["crm"]), at0);
+    bad(json!(["helper"]), at0);
+    bad(json!(["orders.sync"]), at0);
+    bad(json!(["crm.helper", "crm.helper"]), at1);
+    bad(json!(["*", "crm.helper"]), at0);
+    bad(json!(["*", "*"]), at1);
+    bad(json!(["Crm.helper"]), at0);
+    bad(json!(["platform.helper"]), at0);
+    bad(json!(["crm.Helper"]), at0);
+    bad(json!(["crm.help-er"]), at0);
+    bad(json!(["crm.helper.x"]), at0);
+    bad(json!([]), "capabilities[agents:call].agents");
+    let many: Vec<String> = (0..33).map(|i| format!("crm.agent{i}")).collect();
+    bad(json!(many), "capabilities[agents:call].agents");
+    // 32 agents is the most
+    check(calling(json!(&many[..32])).to_string().as_bytes()).unwrap();
+    // declared once
+    expect!("E_CAPABILITY_SCOPE", "capabilities[agents:call]", |v| {
+        for a in ["crm.helper", "billing.clerk"] {
+            v["capabilities"].as_array_mut().unwrap().push(
+                json!({ "name": "agents:call", "reason": "Asks the agents.", "agents": [a] }),
+            );
+        }
+    });
+    // only agents:call names agents
+    expect!(
+        "E_CAPABILITY_SCOPE",
+        "capabilities[push:send].agents",
+        |v| v["capabilities"][0]["agents"] = json!(["crm.helper"])
+    );
+    // a reason, as for every capability
+    expect!(
+        "E_CAPABILITY_REASON",
+        "capabilities[agents:call].reason",
+        |v| v["capabilities"] = json!([{ "name": "agents:call", "agents": ["*"] }])
+    );
+}
+
 #[test]
 fn notification_kinds() {
     let kinds = json!([
@@ -1303,15 +1408,25 @@ fn entity_storage_members() {
     v["entities"][0]["fields"][2]["index"] = json!(true);
     v["entities"][0]["indexes"] = json!([
         { "columns": [{ "name": "created_by" }, { "name": "created_at", "desc": true }, { "name": "id" }] },
-        { "columns": [{ "name": "status" }, { "name": "number" }], "unique": true }
+        { "columns": [{ "name": "status" }, { "name": "number" }], "unique": true },
+        { "columns": [{ "name": "number", "nulls_first": true }, { "name": "status", "desc": true, "nulls_first": false }] }
     ]);
     assert_eq!(errors(&v), vec![]);
     let d = parse(v.to_string().as_bytes()).unwrap();
     let e = &d.entities[0];
     assert!(e.fields[0].unique && !e.fields[0].index);
     assert!(e.fields[2].index);
-    assert_eq!(e.indexes.len(), 2);
+    assert_eq!(e.indexes.len(), 3);
     assert!(e.indexes[0].columns[1].desc && e.indexes[1].unique);
+    assert!(!e.indexes[0].columns[1].nulls_first);
+    let ix = &e.indexes[2].columns;
+    assert!(ix[0].nulls_first && !ix[0].desc && ix[1].desc && !ix[1].nulls_first);
+    // the default place of the nulls is not written back
+    let back = serde_json::to_value(&d).unwrap();
+    assert_eq!(
+        back["entities"][0]["indexes"][2]["columns"],
+        json!([{ "name": "number", "nulls_first": true }, { "name": "status", "desc": true }])
+    );
     // absent members are not written back
     let back = serde_json::to_value(parse(orders().to_string().as_bytes()).unwrap()).unwrap();
     assert!(back["entities"][0].get("indexes").is_none());

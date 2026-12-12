@@ -39,6 +39,9 @@ public static class ShopPlugin
 
     public static Plugin Define() => Plugin.Create("shop")
         .Role(Clerk)
+        // the agents of other plugins its code starts and messages, by name
+        .Capability(Capability.AgentsCall, "Hands a customer's questions to the CRM's helper and a refund to billing's clerk.")
+        .CallsAgents("crm.helper", "billing.clerk")
         .Agent("helper", a => a.Roles(Clerk).Title("Order helper").Describe("Answers questions about orders.").Icon("package")
             .Engine(AgentEngine.Codex).Model("gpt-5.5").Session().Timeout(TimeSpan.FromMinutes(15))
             .Skills("order-notes").Topic(Topics.Orders).Connection("models").SshKey()

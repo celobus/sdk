@@ -243,10 +243,11 @@ pub struct HistoryInfo {
     pub unmasked: bool,
 }
 
-/// An index over several columns of an entity: `(column, desc)` in order.
+/// An index over several columns of an entity: `(column, desc, nulls first)` in order.
 #[derive(Debug, Clone)]
 pub struct IndexInfo {
-    pub columns: Vec<(&'static str, bool)>,
+    /// each column with whether it is descending and whether its nulls come first
+    pub columns: Vec<(&'static str, bool, bool)>,
     pub unique: bool,
 }
 

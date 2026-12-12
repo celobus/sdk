@@ -526,7 +526,8 @@ public sealed class Ctx
     /// or who left the workspace (<c>speaker_left</c>) 403, a call of a turn that has ended (<c>turn_ended</c>), a start
     /// across modes (<c>mode_not_supported</c>) and a message between runs that serve different people
     /// (<c>mode_mismatch</c>) conflicts, a run with 50 waiting inputs (<c>run_busy</c>) 429. A workspace call's
-    /// <c>forbidden</c> is 403 too.
+    /// <c>forbidden</c> is 403 too. A start of, or a message to, another plugin's agent the plugin does not declare
+    /// (<c>agents:call</c>) is 403 <c>capability_missing</c>, among the db codes.
     /// </summary>
     private static readonly Dictionary<string, int> AgentRefusals = new()
     {

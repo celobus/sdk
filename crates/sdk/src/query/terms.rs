@@ -744,7 +744,7 @@ fn exists_named(entity: String, alias: String, cond: Cond) -> Cond {
 }
 
 /// An order of a query: a field handle's (`Order::total.desc()`), an alias's column's, an aggregate's
-/// (`sum(OrderLine::amount).desc()`).
+/// (`sum(OrderLine::amount).desc()`). Its nulls come last in either direction unless `.nulls_first()`.
 #[derive(Clone, Debug)]
 pub struct QOrder(pub(crate) pb::QueryOrder);
 
@@ -755,13 +755,29 @@ impl QOrder {
                 kind: Some(query_term::Kind::Column(c)),
             }),
             desc,
+            nulls_first: false,
         })
+    }
+
+    /// The nulls before the values.
+    pub fn nulls_first(mut self) -> Self {
+        self.0.nulls_first = true;
+        self
+    }
+
+    /// The nulls after the values: the default.
+    pub fn nulls_last(mut self) -> Self {
+        self.0.nulls_first = false;
+        self
     }
 }
 
 impl<E: Queryable> From<Order<E>> for QOrder {
     fn from(o: Order<E>) -> Self {
-        QOrder::column(column(&default_alias::<E>(), o.field()), o.is_desc())
+        let nulls_first = o.is_nulls_first();
+        let mut q = QOrder::column(column(&default_alias::<E>(), o.field()), o.is_desc());
+        q.0.nulls_first = nulls_first;
+        q
     }
 }
 
@@ -900,6 +916,7 @@ impl<O: FieldValue> Agg<O> {
                 kind: Some(query_term::Kind::Aggregate(self.wire.clone())),
             }),
             desc,
+            nulls_first: false,
         })
     }
 }

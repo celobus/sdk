@@ -13,4 +13,6 @@ public sealed partial record Note(Id<Note> Id, [Index, Searchable] string Title,
 // greetings are counted, not a counter kept.
 // Email: the greeted one's email, when known: kept encrypted at rest
 [Entity(Key = KeyType.I64, AppendOnly = true)]
+// the greetings of a note, newest first; those of no note first
+[Index("NoteId nulls first", "CreatedAt desc")]
 public sealed partial record Greeting(Id<Greeting> Id, [Index] string Name, [Encrypted] string? Email = null, [Ref(Nav = "note", Inverse = "greetings", OnDelete = OnDelete.Cascade)] Id<Note>? NoteId = null, [Ref(OnDelete = OnDelete.Keep)] Id<Platform.User>? GreeterId = null);

@@ -336,3 +336,37 @@ public static class QueryReads
         return out_;
     }
 }
+
+/// <summary>
+/// The orders of a query with the place of their nulls: <c>.OrderBy(o => o.DueAt, Nulls.First)</c>,
+/// <c>.ThenByDescending(o => o.Total, Nulls.First)</c>. An order without one (LINQ's own, and <c>orderby</c> of query
+/// syntax) puts the nulls last, ascending and descending alike. The term is any a query orders by: a column, an
+/// aggregate of a group, a Geo term.
+/// </summary>
+public static class QueryOrdering
+{
+    public static IOrderedQueryable<T> OrderBy<T, TKey>(this IQueryable<T> source, Expression<Func<T, TKey>> keySelector, Nulls nulls) =>
+        Order(source, keySelector, nulls, nameof(OrderBy));
+
+    public static IOrderedQueryable<T> OrderByDescending<T, TKey>(this IQueryable<T> source, Expression<Func<T, TKey>> keySelector, Nulls nulls) =>
+        Order(source, keySelector, nulls, nameof(OrderByDescending));
+
+    public static IOrderedQueryable<T> ThenBy<T, TKey>(this IOrderedQueryable<T> source, Expression<Func<T, TKey>> keySelector, Nulls nulls) =>
+        Order(source, keySelector, nulls, nameof(ThenBy));
+
+    public static IOrderedQueryable<T> ThenByDescending<T, TKey>(this IOrderedQueryable<T> source, Expression<Func<T, TKey>> keySelector, Nulls nulls) =>
+        Order(source, keySelector, nulls, nameof(ThenByDescending));
+
+    private static IOrderedQueryable<T> Order<T, TKey>(IQueryable<T> source, Expression<Func<T, TKey>> keySelector, Nulls nulls, string name)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(keySelector);
+        if (source.Provider is not QueryProvider provider)
+            throw new InvalidOperationException("not a query of ctx.Query<T>()");
+        var method = typeof(QueryOrdering).GetMethods()
+            .Single(x => x.Name == name)
+            .MakeGenericMethod(typeof(T), typeof(TKey));
+        var call = Expression.Call(null, method, source.Expression, Expression.Quote(keySelector), Expression.Constant(nulls));
+        return (IOrderedQueryable<T>)provider.CreateQuery<T>(call);
+    }
+}

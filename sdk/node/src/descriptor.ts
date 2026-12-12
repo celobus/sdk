@@ -98,8 +98,11 @@ export interface Descriptor {
   description: string;
   roles: { name: string; title: string; description: string; strict: boolean; default_for: string }[];
   scopes: { name: string; title: string; description: string; sensitive: boolean }[];
-  /** `on`: the scope of `authz:bypass`, written only when declared. */
-  capabilities: { name: string; reason: string; on?: { entity: string; ops: string[] }[] }[];
+  /**
+   * `on`: the scope of `authz:bypass`; `agents`: the agents of other plugins of `agents:call` (`*` or
+   * `<plugin>.<name>`). Each written only when declared.
+   */
+  capabilities: { name: string; reason: string; on?: { entity: string; ops: string[] }[]; agents?: string[] }[];
   permissions: string[];
   agents: {
     name: string;
@@ -164,7 +167,7 @@ export interface Descriptor {
     append_only: boolean;
     fields: DescriptorField[];
     /** Written only when declared. */
-    indexes?: { columns: { name: string; desc?: true }[]; unique?: true }[];
+    indexes?: { columns: { name: string; desc?: true; nulls_first?: true }[]; unique?: true }[];
     /** The access rules; written only when declared. */
     access?: Record<string, unknown>;
     /** The history in the Data Lakehouse; written only when declared, each optional member only when set. */
@@ -348,8 +351,42 @@ export const RESERVED_IDS = [
   "public", "internal", "mcp",
 ];
 export const CAPABILITIES = [
-  "authz:bypass", "identity:manage", "push:send", "sql:write", "sql:unsafe", "blobs:use", "mcp:tools",
+  "authz:bypass", "identity:manage", "push:send", "sql:write", "sql:unsafe", "blobs:use", "mcp:tools", "agents:call",
 ];
+/**
+ * The names no plugin may take, the ids an entry of `agents:call` cannot name: the platform's scope areas, the
+ * platform's own words, and every name starting with `pg`.
+ */
+const RESERVED_PLUGIN_NAMES = [
+  "core", "system", "workspace", "mcp", "lake", "olap", "dev", "registry", "realtime", "graphql", "platform", "admin",
+  "push", "celobus", "ui", "placement", "organization", "id", "plugin", "sys", "api", "app", "auth", "sdk", "cell",
+  "public", "internal",
+];
+/** The most agents `agents:call` names. */
+const MAX_CALLS_AGENTS = 32;
+const CALLS_AGENTS_HELP =
+  "\"*\" for every agent of every installed plugin, or <plugin>.<agent> of each agent of another plugin; its own agents need no entry";
+
+/**
+ * What is wrong with entry `i` of the agents of `agents:call`, to follow the entry: `*` alone (every agent of every
+ * installed plugin), or `<plugin>.<name>` of an agent of another plugin (`own`: this plugin's id), each once.
+ */
+function callsAgentError(entries: readonly unknown[], i: number, own: string): string | undefined {
+  const s = entries[i];
+  if (typeof s !== "string") return "is not \"*\" or <plugin>.<agent>";
+  if (entries.slice(0, i).includes(s)) return "is listed twice";
+  if (s === "*") return entries.length > 1 ? "stands alone: \"*\" already names every agent of every installed plugin" : undefined;
+  const dot = s.indexOf(".");
+  const plugin = dot < 0 ? "" : s.slice(0, dot);
+  const name = dot < 0 ? "" : s.slice(dot + 1);
+  const shape = /^[a-z][a-z0-9]{1,15}$/.test(plugin);
+  if (dot >= 0 && name === "*" && shape) {
+    return "names every agent of a plugin: name each agent (<plugin>.<agent>), or \"*\" for all";
+  }
+  const pluginOk = shape && !RESERVED_PLUGIN_NAMES.includes(plugin) && !plugin.startsWith("pg");
+  if (dot < 0 || !pluginOk || !/^[a-z][a-z0-9_]{0,62}$/.test(name)) return "is not \"*\" or <plugin>.<agent>";
+  return plugin === own ? "is an agent of this plugin: its own agents need no entry" : undefined;
+}
 const WORKSPACE_ROLES = ["workspace.owner", "workspace.admin", "workspace.member", "workspace.guest"];
 /** The base roles a role list may name (connections, agents' callers, jobs). */
 const BASE_ROLES = ["workspace.owner", "workspace.admin", "workspace.member"];
@@ -384,6 +421,32 @@ function isShape(v: unknown): v is Shape {
     !(v instanceof EntityDef) &&
     Object.values(v).every((f) => f instanceof Field)
   );
+}
+
+/**
+ * A column of an index as declared (`'dueAt desc nulls first'`): its name, then `asc` or `desc`, then `nulls first` or
+ * `nulls last`, each optional and in any case; the nulls come last unless `nulls first`.
+ */
+function indexColumn(
+  spec: string,
+  path: string,
+  err: (code: string, path: string, message: string, help?: string) => void,
+): { name: string; desc?: true; nulls_first?: true } {
+  const [col, ...words] = spec.trim().split(/\s+/);
+  const column: { name: string; desc?: true; nulls_first?: true } = { name: snake(col ?? "") };
+  // the words in any case, as in SQL: 'createdAt DESC' is descending
+  let rest = words.map((w) => w.toLowerCase());
+  if (rest[0] === "asc" || rest[0] === "desc") {
+    if (rest[0] === "desc") column.desc = true;
+    rest = rest.slice(1);
+  }
+  if (rest.length === 2 && rest[0] === "nulls" && (rest[1] === "first" || rest[1] === "last")) {
+    if (rest[1] === "first") column.nulls_first = true;
+  } else if (rest.length > 0) {
+    err("E_IDX_COLUMN", path, `${JSON.stringify(spec)}: a column is followed by asc or desc, then nulls first or nulls last`,
+      "'dueAt', 'dueAt desc', 'dueAt nulls first', 'dueAt desc nulls last'");
+  }
+  return column;
 }
 
 /** Builds the descriptor and the serving model; definition errors are collected, not thrown. */
@@ -498,7 +561,28 @@ export function resolve(options: PluginOptions, version: string | undefined): Re
     }
     if (!CAPABILITIES.includes(name)) err("E_CAPABILITY_UNKNOWN", path, `\`${name}\` is not a capability`, `capabilities: ${CAPABILITIES.join(", ")}`);
     if (!reason.trim()) err("E_CAPABILITY_REASON", path, "a capability needs a reason");
-    capabilities.push({ name, reason });
+    const decl: Descriptor["capabilities"][number] = { name, reason };
+    // the agents of `agents:call`: `*` alone, or `<plugin>.<name>` of other plugins' agents, each once, at most 32
+    const agents: unknown = typeof c === "string" ? undefined : c?.agents;
+    if (agents !== undefined && !Array.isArray(agents)) {
+      err("E_CAPABILITY_SCOPE", `${path}.agents`, "agents is a list of agents", CALLS_AGENTS_HELP);
+    } else if (name !== "agents:call") {
+      if (agents?.length) err("E_CAPABILITY_SCOPE", `${path}.agents`, `${name} names no agents`);
+    } else {
+      const list: readonly unknown[] = agents ?? [];
+      if (list.length === 0) {
+        err("E_CAPABILITY_SCOPE", `${path}.agents`, "agents:call names the agents of other plugins it starts and messages", CALLS_AGENTS_HELP);
+      }
+      if (list.length > MAX_CALLS_AGENTS) {
+        err("E_CAPABILITY_SCOPE", `${path}.agents`, `${list.length} agents; agents:call names at most ${MAX_CALLS_AGENTS}`, "name all of them with \"*\"");
+      }
+      list.forEach((a, j) => {
+        const why = callsAgentError(list, j, id);
+        if (why) err("E_CAPABILITY_SCOPE", `${path}.agents[${j}]`, `${JSON.stringify(a)} ${why}`, CALLS_AGENTS_HELP);
+      });
+      if (list.length > 0) decl.agents = list.map(String);
+    }
+    capabilities.push(decl);
   }
 
   const permissions = [...(options.permissions ?? [])];
@@ -1042,17 +1126,12 @@ export function resolve(options: PluginOptions, version: string | undefined): Re
       append_only: e.options.appendOnly ?? false,
       fields,
     };
-    const indexes = (e.options.indexes ?? []).map((ix: unknown) => {
+    const indexes = (e.options.indexes ?? []).map((ix: unknown, k: number) => {
       const { columns, unique } = Array.isArray(ix)
         ? { columns: ix as string[], unique: false }
         : (ix as { columns: string[]; unique?: boolean });
       const out: NonNullable<Descriptor["entities"][number]["indexes"]>[number] = {
-        columns: columns.map((c) => {
-          const [col, dir] = c.trim().split(/\s+/);
-          const column: { name: string; desc?: true } = { name: snake(col ?? "") };
-          if (dir === "desc") column.desc = true;
-          return column;
-        }),
+        columns: columns.map((c, n) => indexColumn(c, `${path}.indexes[${k}].columns[${n}]`, err)),
       };
       if (unique) out.unique = true;
       return out;

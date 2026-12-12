@@ -21,6 +21,19 @@ public enum SystemColumn
     Version,
 }
 
+/// <summary>
+/// Where the nulls of an order go: after the values (<see cref="Last"/>, the default, ascending and descending alike)
+/// or before them (<see cref="First"/>). On a column that is never null nothing changes.
+/// </summary>
+public enum Nulls
+{
+    /// <summary>The nulls after the values: the default.</summary>
+    Last,
+
+    /// <summary>The nulls before the values.</summary>
+    First,
+}
+
 /// <summary>A condition on the rows of <typeparamref name="T"/>; combined with <c>&amp;</c>, <c>|</c> and <c>!</c>.</summary>
 public sealed class Filter<T> where T : class
 {
@@ -351,17 +364,29 @@ public sealed class Find<T> where T : class
         _filter = filter;
     }
 
-    /// <summary>Orders by a field; called again, by the next one (ties end by id).</summary>
-    public Find<T> OrderBy<TV>(Expression<Func<T, TV>> field) => Order(Ui.FieldPath.Of(field), false);
+    /// <summary>
+    /// Orders by a field, its nulls last; called again, by the next one (ties end by id).
+    /// </summary>
+    public Find<T> OrderBy<TV>(Expression<Func<T, TV>> field) => Order(Ui.FieldPath.Of(field), false, Nulls.Last);
 
-    public Find<T> OrderByDescending<TV>(Expression<Func<T, TV>> field) => Order(Ui.FieldPath.Of(field), true);
+    /// <summary>Orders by a field, its nulls first or last (<c>.OrderBy(t => t.DueAt, Nulls.First)</c>).</summary>
+    public Find<T> OrderBy<TV>(Expression<Func<T, TV>> field, Nulls nulls) => Order(Ui.FieldPath.Of(field), false, nulls);
 
-    /// <summary>Orders by a system column.</summary>
-    public Find<T> OrderBy(SystemColumn column, bool descending = false) => Order(DbValues.Name(column), descending);
+    /// <summary>Orders by a field descending, its nulls last.</summary>
+    public Find<T> OrderByDescending<TV>(Expression<Func<T, TV>> field) => Order(Ui.FieldPath.Of(field), true, Nulls.Last);
 
-    private Find<T> Order(string field, bool desc)
+    /// <summary>Orders by a field descending, its nulls first or last.</summary>
+    public Find<T> OrderByDescending<TV>(Expression<Func<T, TV>> field, Nulls nulls) => Order(Ui.FieldPath.Of(field), true, nulls);
+
+    /// <summary>Orders by a system column, its nulls last.</summary>
+    public Find<T> OrderBy(SystemColumn column, bool descending = false) => Order(DbValues.Name(column), descending, Nulls.Last);
+
+    /// <summary>Orders by a system column, its nulls first or last (only <c>DeletedAt</c> has nulls).</summary>
+    public Find<T> OrderBy(SystemColumn column, bool descending, Nulls nulls) => Order(DbValues.Name(column), descending, nulls);
+
+    private Find<T> Order(string field, bool desc, Nulls nulls)
     {
-        _order.Add(new DbOrder { Field = field, Desc = desc });
+        _order.Add(new DbOrder { Field = field, Desc = desc, NullsFirst = nulls == Nulls.First });
         return this;
     }
 

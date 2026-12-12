@@ -294,6 +294,7 @@ impl<K, V: Measure> GeoFn<K, V> {
         QOrder(pb::QueryOrder {
             term: Some(self.term.clone()),
             desc: false,
+            nulls_first: false,
         })
     }
 
@@ -301,6 +302,7 @@ impl<K, V: Measure> GeoFn<K, V> {
         QOrder(pb::QueryOrder {
             term: Some(self.term.clone()),
             desc: true,
+            nulls_first: false,
         })
     }
 }

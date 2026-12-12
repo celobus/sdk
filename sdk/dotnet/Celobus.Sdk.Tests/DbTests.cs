@@ -89,6 +89,25 @@ public class DbTests
     }
 
     [Fact]
+    public async Task AnOrderPutsItsNullsLastUnlessFirst()
+    {
+        var platform = new FakeSyscalls(_ => Rows());
+        await Context(platform).Db<Memo>().Find()
+            .OrderBy(m => m.Body)
+            .OrderBy(m => m.Body, Nulls.First)
+            .OrderByDescending(m => m.Title)
+            .OrderByDescending(m => m.Body, Nulls.First)
+            .OrderBy(m => m.Title, Nulls.Last)
+            .OrderBy(SystemColumn.DeletedAt, true, Nulls.First)
+            .OrderBy(SystemColumn.CreatedAt)
+            .All();
+        Assert.Equal(
+            [("body", false, false), ("body", false, true), ("title", true, false), ("body", true, true),
+             ("title", false, false), ("deleted_at", true, true), ("created_at", false, false)],
+            platform.Calls[0].DbFind.Order.Select(o => (o.Field, o.Desc, o.NullsFirst)).ToArray());
+    }
+
+    [Fact]
     public async Task UpdatesDeletesAndTheirRefusals()
     {
         var platform = new FakeSyscalls(call => call.CallCase switch

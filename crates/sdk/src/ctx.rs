@@ -37,7 +37,8 @@ pub(crate) const DENIALS: &[&str] = &[
 /// What the platform refuses an `agent_*` syscall with, and the status each code answers: an agent, a run or a group
 /// the plugin does not have is 404, a run that ended the platform's `run_ended` conflict, and so are a group that
 /// has a live run of the agent already (`agent_in_group`) or its eight live runs (`group_full`). A caller short of one
-/// of the agent's `call_scopes` is `missing_scope`. Delegated mode adds a
+/// of the agent's `call_scopes` is `missing_scope`. A start of, or a message to, another plugin's agent the plugin does
+/// not declare (`agents:call`) is 403 `capability_missing`, a code of the db's table. Delegated mode adds a
 /// mode the agent does not declare (`mode_not_declared`), a start or message with no person to act for
 /// (`speaker_required`), a person who may not drive the agent (`speaker_not_allowed`) or who left the workspace
 /// (`speaker_left`), a call of a turn that has ended (`turn_ended`), a start across modes (`mode_not_supported`), a

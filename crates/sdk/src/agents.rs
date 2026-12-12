@@ -596,7 +596,9 @@ impl<'a> Agents<'a> {
     /// `unknown_agent` when there is no such agent, 403 `missing_role` when the caller holds none of its callers, 403
     /// `missing_scope` when the caller does not carry every one of its call scopes (`Agent::call_scopes`; a person
     /// carries every scope, an agent's run only its own), 403 `forbidden` when the caller does not reach another plugin's agent's plugin or is the account of an agent, and
-    /// for another plugin's agent from a job's run or without a caller.
+    /// for another plugin's agent from a job's run or without a caller. Another plugin's agent needs the capability
+    /// `agents:call` naming it (`Plugin::calls_agents`), and so does each plugin whose call led to this code, unless it
+    /// is the agent's own: 403 `capability_missing` otherwise.
     /// `.files(&[..])` gives the run files (`RunOptions::files`).
     pub fn run(&self, agent: &str, input: impl Into<String>) -> StartRun<'a> {
         StartRun {
@@ -608,7 +610,8 @@ impl<'a> Agents<'a> {
     }
 
     /// Starts a run with another engine, model, session or time than the agent declares, or in a group the
-    /// plugin's code founded (`RunOptions::group`).
+    /// plugin's code founded (`RunOptions::group`); refused as `run` is (`capability_missing` without `agents:call` for
+    /// another plugin's agent).
     pub async fn run_with(
         &self,
         agent: &str,
@@ -647,7 +650,8 @@ impl<'a> Agents<'a> {
 
     /// The agents of the workspace this request's caller may start a run of: those of the plugins they reach, this
     /// plugin's own among them, whose callers (`Agent::callers`) name a role the caller holds, sorted by plugin and
-    /// name. 403 `forbidden` outside a request of a signed-in caller and for the account of an agent.
+    /// name; of other plugins' agents, only those the plugin declares (`agents:call`, `Plugin::calls_agents`). 403
+    /// `forbidden` outside a request of a signed-in caller and for the account of an agent.
     pub async fn available(&self) -> Result<Vec<AvailableAgent>> {
         let call = syscall::Call::AgentsAvailable(pb::AgentsAvailable {
             request_id: self.ctx.request().id(),
@@ -748,7 +752,9 @@ impl<'a> Agents<'a> {
     /// sequence number of the input. `.files(&[..])` gives the run more files, as `RunOptions::files` does. A caller
     /// or member must hold one of the run's agent's callers (`Agent::callers`): 403 `missing_role` otherwise, and
     /// carry its call scopes (`Agent::call_scopes`): 403 `missing_scope` otherwise; the plugin itself writes to the runs of its own agents only (403 `forbidden` otherwise), as the agent's account.
-    /// 409 `run_ended` when the run is over.
+    /// 409 `run_ended` when the run is over. A run of another plugin's agent takes messages only from a plugin that
+    /// declares the capability `agents:call` naming it (`Plugin::calls_agents`), as `run` starts it: 403
+    /// `capability_missing` otherwise.
     ///
     /// Delegated mode: the person of this request (its caller, also in `ctx.as_system(..)`) wrote the message and
     /// is its speaker: the turn that serves it acts for them. Forward each person's message in that person's own

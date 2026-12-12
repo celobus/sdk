@@ -167,8 +167,8 @@ async fn find_filters_orders_and_pages() {
     let db = ctx.db::<Note>();
     let page = db
         .find(Note::title.eq("a".to_string()) & !Note::body.is_null())
-        .order_by(Note::title.desc())
-        .order_by(Note::created_at.asc())
+        .order_by(Note::title.desc().nulls_first())
+        .order_by(Note::created_at.asc().nulls_first().nulls_last())
         .limit(10)
         .with_deleted()
         .page()
@@ -202,8 +202,12 @@ async fn find_filters_orders_and_pages() {
         (q.limit, q.with_deleted, q.all, q.page_token.as_str()),
         (10, true, false, "")
     );
-    let order: Vec<(&str, bool)> = q.order.iter().map(|o| (o.field.as_str(), o.desc)).collect();
-    assert_eq!(order, [("title", true), ("created_at", false)]);
+    let order: Vec<(&str, bool, bool)> = q
+        .order
+        .iter()
+        .map(|o| (o.field.as_str(), o.desc, o.nulls_first))
+        .collect();
+    assert_eq!(order, [("title", true, true), ("created_at", false, false)]);
     let Some(Node::And(and)) = &q.filter.as_ref().unwrap().node else {
         panic!("{:?}", q.filter);
     };

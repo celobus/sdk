@@ -109,7 +109,7 @@ test("a transaction creates, reads back and commits; the rows come back with the
       assert.deepEqual(JSON.parse(create.dbCreate.rows[0].toString()), { id: "0", title: "a", ownerId: OWNER });
       assert.equal(find.dbFind.tx, "5");
       assert.equal(find.dbFind.limit, 1);
-      assert.deepEqual(find.dbFind.order, [{ field: "created_at", desc: true }]);
+      assert.deepEqual(find.dbFind.order, [{ field: "created_at", desc: true, nullsFirst: false }]);
       const and = find.dbFind.filter.and.items;
       assert.deepEqual(and.map((c) => [c.condition.field, c.condition.op, c.condition.values[0].stringValue]), [
         ["owner_id", "EQ", OWNER],
@@ -252,7 +252,7 @@ test("ctx.query reads a dependency's entity: dependency and entity on every call
       }
       const either = find.dbFind.filter.or.items.map((c) => [c.condition.field, c.condition.op, c.condition.values[0]?.stringValue]);
       assert.deepEqual(either, [["name", "EQ", "Ann"], ["email", "IS_NULL", undefined]]);
-      assert.deepEqual(find.dbFind.order, [{ field: "name", desc: true }]);
+      assert.deepEqual(find.dbFind.order, [{ field: "name", desc: true, nullsFirst: false }]);
       assert.deepEqual([find.dbFind.limit, find.dbFind.pageToken, find.dbFind.withDeleted, find.dbFind.all], [20, "p1", true, false]);
       assert.equal(count.dbCount.filter.condition.op, "GE");
       assert.equal(exists.dbFind.limit, 1);

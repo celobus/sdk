@@ -1,5 +1,6 @@
 // A LINQ query over ctx.Query<T>() as the query tree of the session: the operators the C# compiler makes of query
-// syntax (Join; GroupJoin with SelectMany over DefaultIfEmpty, a left join; Where; GroupBy; OrderBy and ThenBy; Select;
+// syntax (Join; GroupJoin with SelectMany over DefaultIfEmpty, a left join; Where; GroupBy; OrderBy and ThenBy, and
+// QueryOrdering's with the place of their nulls; Select;
 // Take; a second `from` tied by a Geo condition, a spatial join), their lambdas read against the shape of the rows at that point (an entity under its alias, the anonymous
 // records of transparent identifiers and projections, a group's key and its elements), and the projection rebuilt
 // from the row's values. What it cannot translate is a NotSupportedException (500 `query_invalid` when read); the
@@ -205,7 +206,8 @@ internal static class Translator
                 _shape = new SourceShape(alias, root.Entity);
                 return;
             }
-            if (e is not MethodCallExpression m || m.Method.DeclaringType != typeof(Queryable))
+            if (e is not MethodCallExpression m
+                || (m.Method.DeclaringType != typeof(Queryable) && m.Method.DeclaringType != typeof(QueryOrdering)))
                 throw No($"{e}: a query starts from ctx.Query<T>() and goes on with LINQ's operators");
             Operator(m.Arguments[0]);
             var name = m.Method.Name;
@@ -341,7 +343,19 @@ internal static class Translator
                             ?? throw No($"order by {l.Body}: a column or an aggregate");
                     if (v.Term is null) throw No("an order by a label");
                     if (GeometryValued(v)) throw No($"order by {l.Body}: a geometry is not ordered (order by a distance, an area or a length)");
-                    _tree.Order.Add(new QueryOrder { Term = v.Term, Desc = name.EndsWith("Descending", StringComparison.Ordinal) });
+                    var nulls = Nulls.Last;
+                    if (m.Method.DeclaringType == typeof(QueryOrdering))
+                    {
+                        if (Evaluate(m.Arguments[2]) is not Nulls n)
+                            throw No($"order by {l.Body}: the place of its nulls is Nulls.First or Nulls.Last, not {m.Arguments[2]}");
+                        nulls = n;
+                    }
+                    _tree.Order.Add(new QueryOrder
+                    {
+                        Term = v.Term,
+                        Desc = name.EndsWith("Descending", StringComparison.Ordinal),
+                        NullsFirst = nulls == Nulls.First,
+                    });
                     break;
                 }
                 case "Take":

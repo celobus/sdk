@@ -34,7 +34,7 @@ export const KEYS = {
   i18n: all<I18nOptions>({ defaultLocale: true, locales: true }),
   role: all<RoleOptions>({ title: true, description: true, strict: true, defaultFor: true }),
   scope: all<ScopeOptions>({ title: true, description: true, sensitive: true }),
-  capability: all<{ reason: string; on?: readonly BypassScope[] }>({ reason: true, on: true }),
+  capability: all<{ reason: string; on?: readonly BypassScope[]; agents?: readonly string[] }>({ reason: true, on: true, agents: true }),
   bypass: all<BypassScope>({ entity: true, ops: true }),
   agent: all<AgentOptions>({
     roles: true, workspace: true, connection: true, sshKey: true, admin: true, callers: true, modes: true,

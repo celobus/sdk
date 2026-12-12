@@ -58,6 +58,8 @@ export const greeting = entity({
     noteId: t.ref(() => note, { nav: 'note', inverse: 'greetings', onDelete: 'cascade' }).optional(), // the note it greeted on, if any
     greeterId: t.ref(platform.user, { onDelete: 'keep' }).optional(), // who greeted on it: they read the note
   },
+  // a note's greetings, the newest first; the greetings on no note before them
+  indexes: [['noteId nulls first', 'createdAt desc']],
   // who greets, and reads the greetings: whoever may call `Hello`
   access: (a) => {
     a.read(clerk, manager);

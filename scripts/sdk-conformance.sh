@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SDK conformance: the plugins `hello`, `shop` (a UI; agents with callers, modes, scopes and call scopes, and one with
-# no scopes; a scheduled job that starts its agent for a member; a public endpoint and a public raw endpoint with GET and POST), `notify` (notifications;
+# no scopes; a scheduled job that starts its agent for a member; a public endpoint and a public raw endpoint with GET and POST;
+# `agents:call` naming two agents of other plugins), `notify` (notifications;
 # api connections: each OAuth grant with scopes and an audience, a base URL, one without OAuth, their roles),
 # `jobsdemo` (background jobs with and without roles, a singleton and a coalesced enqueue, analytic views and the Data Lakehouse, a dependency's api connection
 # in uses_connections; geodata: a layer `geo` with the lake tables `district` and `poi` of geometry columns, the models
@@ -12,7 +13,8 @@
 # `atlas` (catalog revision 4: time travel with every read, control, grain and option, compare on charts and maps,
 # every map layer type, a maps connection; a sessions screen: a sidebar split, a rich list, a state with a phone
 # default, a composer's recipients, an assistant in delegated mode with scopes and call scopes that a new session
-# starts and a message is sent to, the head's rights from the run's speaker; an entity with a scope on an update, a
+# starts and a message is sent to, the head's rights from the run's speaker, `agents:call` over every agent (`*`) for
+# the sessions screen's other plugins' agents; an entity with a scope on an update, a
 # guard's rule and a mask; an endpoint calling the dependency `crm`, whose write the assistant's scopes leave out;
 # catalog revision 5: a listings screen with two kanban boards (columns and lanes from queries and listed, rules,
 # totals, pages, a card; editable by the viewer's roles and per card, a move by dialog), a gallery with every slot,

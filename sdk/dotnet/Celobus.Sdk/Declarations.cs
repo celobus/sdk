@@ -146,8 +146,10 @@ public sealed class EncryptedAttribute : Attribute;
 
 /// <summary>
 /// An index of an entity's table. On a property: an index of that column. On the entity: an index over several
-/// columns in order, each a property name or a system column, optionally followed by <c>desc</c> or <c>asc</c>
-/// (<c>[Index(nameof(OwnerId), "CreatedAt desc")]</c>); <c>Unique = true</c> makes it a unique one. On a
+/// columns in order, each a property name or a system column, optionally followed by <c>asc</c> (the default) or
+/// <c>desc</c>, then by <c>nulls first</c> or <c>nulls last</c> (the default, in either direction)
+/// (<c>[Index(nameof(OwnerId), "CreatedAt desc")]</c>, <c>[Index("DueAt desc nulls first")]</c>); other words are
+/// an error. <c>Unique = true</c> makes it a unique one. On a
 /// <c>Geometry</c> property: a spatial index that the analytic engine's spatial conditions against a value read
 /// (<c>Within</c>, <c>Intersects</c>, <c>InBox</c>; <c>Contains</c> and <c>DWithin</c> of a point); a geometry is
 /// never unique nor in an index over several columns.
@@ -290,10 +292,15 @@ public sealed record Capability(string Name)
     public static readonly Capability SqlUnsafe = new("sql:unsafe");
     public static readonly Capability BlobsUse = new("blobs:use");
     public static readonly Capability McpTools = new("mcp:tools");
+    /// <summary>
+    /// Starts and messages agents of other plugins, those <see cref="Plugin.CallsAgents"/> names; its own agents need no
+    /// capability.
+    /// </summary>
+    public static readonly Capability AgentsCall = new("agents:call");
 
     internal static readonly HashSet<string> Known =
     [
-        "authz:bypass", "identity:manage", "push:send", "sql:write", "sql:unsafe", "blobs:use", "mcp:tools",
+        "authz:bypass", "identity:manage", "push:send", "sql:write", "sql:unsafe", "blobs:use", "mcp:tools", "agents:call",
     ];
 }
 

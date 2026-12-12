@@ -78,6 +78,7 @@ import {
   type ViewRow,
   type WColumn,
   type WExpr,
+  type WOrder,
   type WTerm,
 } from "./schema.js";
 import { snake } from "./names.js";
@@ -648,7 +649,7 @@ interface Tree {
   groupBy: WColumn[];
   having?: WExpr;
   select: Record<string, unknown>[];
-  order: { term: WTerm; desc: boolean }[];
+  order: WOrder[];
   limit: number;
 }
 
@@ -1119,10 +1120,11 @@ function combine(prev: WExpr | undefined, conds: CondLike[]): WExpr | undefined 
   return { and: { items: [prev, next] } };
 }
 
-function orderWire(o: QOrder | Order<any>): { term: WTerm; desc: boolean } {
+function orderWire(o: QOrder | Order<any>): WOrder {
   if (o instanceof QOrder) return o.wire;
   if (!o.source) throw internal(new Error(`query: the order by ${o.field} is not of an entity's field handle`));
-  return { term: { column: { source: defaultAlias(o.source), field: o.field } }, desc: o.desc };
+  const wire: WOrder = { term: { column: { source: defaultAlias(o.source), field: o.field } }, desc: o.desc };
+  return o.nulls === "first" ? { ...wire, nullsFirst: true } : wire;
 }
 
 /** The entity a ref names, by its name in a query. */

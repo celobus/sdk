@@ -23,7 +23,15 @@
       "title": "Assistant"
     }
   ],
-  "capabilities": [],
+  "capabilities": [
+    {
+      "agents": [
+        "*"
+      ],
+      "name": "agents:call",
+      "reason": "Its sessions screen offers every agent the person may call."
+    }
+  ],
   "connections": [
     {
       "description": "The basemap of the deals.",

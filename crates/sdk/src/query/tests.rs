@@ -667,3 +667,27 @@ async fn a_view_is_read_as_a_source_with_its_buckets() {
     );
     let _ = seen;
 }
+
+#[test]
+fn an_order_says_where_its_nulls_go() {
+    let ctx = Ctx::test("shop", "1.0.0");
+    let q = ctx
+        .query::<Order>()
+        .join::<OrderLine>(OrderLine::order_id)
+        .group_by(Order::customer_id)
+        .select((Order::customer_id, sum(OrderLine::amount)))
+        .order_by(Order::customer_id.desc().nulls_first())
+        .order_by(sum(OrderLine::amount).asc().nulls_first())
+        .order_by(count().desc().nulls_first().nulls_last())
+        .order_by(Order::customer_id.asc());
+    let order: Vec<(bool, bool)> = q
+        .tree()
+        .order
+        .iter()
+        .map(|o| (o.desc, o.nulls_first))
+        .collect();
+    assert_eq!(
+        order,
+        [(true, true), (false, true), (true, false), (false, false)]
+    );
+}

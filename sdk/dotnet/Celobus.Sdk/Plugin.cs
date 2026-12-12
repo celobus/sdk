@@ -35,6 +35,8 @@ internal sealed class PluginDefinition(string id, string version)
     public List<Type> Entities { get; } = [];
     public List<(Type Entity, System.Text.Json.Nodes.JsonObject Rules)> Accesses { get; } = [];
     public List<(Type Entity, string[] Ops)> Bypass { get; } = [];
+    /// <summary>The agents of other plugins of <c>agents:call</c> (<c>.CallsAgents(..)</c>), in the order declared.</summary>
+    public List<string> CallsAgents { get; } = [];
     public List<Type> Messages { get; } = [];
     public List<EndpointRegistration> Endpoints { get; } = [];
     /// <summary>The raw endpoints (<c>.Raw&lt;T&gt;()</c>), in the order declared; described after the endpoints.</summary>
@@ -304,6 +306,21 @@ public sealed class Plugin
     public Plugin Bypass<T>(params Perm[] ops) where T : class
     {
         _def.Bypass.Add((typeof(T), [.. ops.Select(o => o.Name)]));
+        return this;
+    }
+
+    /// <summary>
+    /// The agents of other plugins the plugin's code starts and messages (<c>ctx.Agents().Run(..)</c>, <c>Send(..)</c>),
+    /// the scope of the <c>agents:call</c> capability (<c>.Capability(Capability.AgentsCall, "&lt;why&gt;")</c>):
+    /// <c>"*"</c>, alone, for every agent of every installed plugin, or <c>"&lt;plugin&gt;.&lt;name&gt;"</c> of each
+    /// agent, once, at most 32 (<c>.CallsAgents("crm.helper", "billing.clerk")</c>). The person who installs the plugin
+    /// reviews them. Its own agents need no entry; a start of, or a message to, another plugin's agent not named here is
+    /// refused with 403 <c>capability_missing</c>, and <c>ctx.Agents().Available()</c> lists, of other plugins' agents,
+    /// only these. Several calls add up.
+    /// </summary>
+    public Plugin CallsAgents(params string[] agents)
+    {
+        _def.CallsAgents.AddRange(agents);
         return this;
     }
 

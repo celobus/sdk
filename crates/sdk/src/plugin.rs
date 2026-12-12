@@ -75,6 +75,8 @@ pub struct Plugin {
     accesses: Vec<(&'static str, serde_json::Value)>,
     /// the scope of `authz:bypass`: entity and operations
     bypass: Vec<serde_json::Value>,
+    /// the agents of other plugins of `agents:call`
+    calls_agents: Vec<String>,
     messages: Vec<Register>,
     /// the analytic views: their row message, and their declaration (or the mistake made building it), with the
     /// row message's name (whose description is the view's)
@@ -148,6 +150,7 @@ impl Plugin {
             entities: Vec::new(),
             accesses: Vec::new(),
             bypass: Vec::new(),
+            calls_agents: Vec::new(),
             messages: Vec::new(),
             views: Vec::new(),
             endpoints: Vec::new(),
@@ -448,6 +451,17 @@ impl Plugin {
         let ops: Vec<crate::access::Perm> = ops.into_iter().collect();
         self.bypass
             .push(crate::access::bypass_decl(E::ENTITY, &ops));
+        self
+    }
+
+    /// The agents of other plugins the plugin's code starts and messages (`ctx.agents().run(..)`, `.send(..)`), the
+    /// scope of the `agents:call` capability (`.capability(Capability::AGENTS_CALL, "<why>")`): `"*"`, alone, for every
+    /// agent of every installed plugin, or `"<plugin>.<name>"` of each agent, once, at most 32 (`["crm.helper",
+    /// "billing.clerk"]`). The person who installs the plugin reviews them. Its own agents need no entry; a start of, or
+    /// a message to, another plugin's agent not named here is refused with 403 `capability_missing`, and
+    /// `ctx.agents().available()` lists, of other plugins' agents, only these. Several calls add up.
+    pub fn calls_agents<S: Into<String>>(mut self, agents: impl IntoIterator<Item = S>) -> Self {
+        self.calls_agents.extend(agents.into_iter().map(Into::into));
         self
     }
 
@@ -843,9 +857,10 @@ impl Plugin {
                         columns: ix
                             .columns
                             .iter()
-                            .map(|(name, desc)| IndexColumnDecl {
+                            .map(|(name, desc, nulls_first)| IndexColumnDecl {
                                 name: name.to_string(),
                                 desc: *desc,
+                                nulls_first: *nulls_first,
                             })
                             .collect(),
                         unique: ix.unique,
@@ -922,6 +937,19 @@ impl Plugin {
                 "E_CAPABILITY_SCOPE",
                 "capabilities".into(),
                 "a bypass scope needs the capability authz:bypass".into(),
+            );
+        }
+        if !self.calls_agents.is_empty()
+            && !self
+                .capabilities
+                .iter()
+                .any(|(c, _)| *c == Capability::AGENTS_CALL)
+        {
+            err(
+                &mut errors,
+                "E_CAPABILITY_SCOPE",
+                "capabilities".into(),
+                "the agents of .calls_agents(..) need the capability agents:call".into(),
             );
         }
         let declared_roles: HashSet<&str> = self.roles.iter().map(|r| r.name()).collect();
@@ -1431,6 +1459,11 @@ impl Plugin {
                     } else {
                         vec![]
                     },
+                    agents: if *c == Capability::AGENTS_CALL {
+                        self.calls_agents.clone()
+                    } else {
+                        vec![]
+                    },
                 })
                 .collect(),
             permissions: self.permissions.clone(),
@@ -1562,8 +1595,11 @@ impl Plugin {
                 || !a.call_scopes.is_empty()
         }) || d.connections.iter().any(|c| !c.roles.is_empty())
             || !d.workspace_operations.is_empty();
+        // the agents of `agents:call`: the package's own rules too (E_CAPABILITY_SCOPE)
+        let calls_agents = d.capabilities.iter().any(|c| c.name == "agents:call");
         if (!d.jobs.is_empty()
             || role_lists
+            || calls_agents
             || !d.views.is_empty()
             || !d.lake_tables.is_empty()
             || !d.lake_models.is_empty()
@@ -1591,6 +1627,8 @@ impl Plugin {
                         || e.code == "E_AGENT_SCOPES"
                         || e.code == "E_AGENT_CALL_SCOPES"
                         || e.code == "E_WORKSPACE_OPERATION_UNKNOWN"
+                        || (e.code == "E_CAPABILITY_SCOPE"
+                            && e.path.starts_with("capabilities[agents:call]"))
                         // a connection's list of roles; whether its kind takes roles is left to the check
                         || (e.code == "E_CONNECTION_ROLES"
                             && !e.message.starts_with("an api connection names")

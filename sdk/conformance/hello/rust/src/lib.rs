@@ -47,7 +47,7 @@ pub struct Note {
 
 // A greeting: whom it greeted. The greetings are counted, not a counter kept.
 #[derive(Entity, Clone, Debug, PartialEq)]
-#[entity(key = i64, append_only)]
+#[entity(key = i64, append_only, index(note_id nulls first, created_at desc))]
 pub struct Greeting {
     pub id: Id<Greeting>,
     #[col(index)]

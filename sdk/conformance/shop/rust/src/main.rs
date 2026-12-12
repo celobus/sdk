@@ -1154,6 +1154,12 @@ async fn payment_hook(_ctx: Ctx, req: HttpRequest) -> Result<HttpResponse> {
 fn plugin() -> Plugin {
     Plugin::new("shop", "1.0.0")
         .role(CLERK)
+        // the agents of other plugins its code starts and messages, by name
+        .capability(
+            Capability::AGENTS_CALL,
+            "Hands a customer's questions to the CRM's helper and a refund to billing's clerk.",
+        )
+        .calls_agents(["crm.helper", "billing.clerk"])
         .agent(
             Agent::new("helper")
                 .roles([CLERK])

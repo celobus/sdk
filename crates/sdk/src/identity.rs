@@ -189,6 +189,9 @@ impl Capability {
     pub const SQL_UNSAFE: Capability = Capability::new("sql:unsafe");
     pub const BLOBS_USE: Capability = Capability::new("blobs:use");
     pub const MCP_TOOLS: Capability = Capability::new("mcp:tools");
+    /// Starts and messages agents of other plugins, those `Plugin::calls_agents` names; its own agents need no
+    /// capability.
+    pub const AGENTS_CALL: Capability = Capability::new("agents:call");
 
     /// The capabilities the platform knows (`E_CAPABILITY_UNKNOWN` for any other).
     pub const KNOWN: &'static [Capability] = &[
@@ -199,6 +202,7 @@ impl Capability {
         Self::SQL_UNSAFE,
         Self::BLOBS_USE,
         Self::MCP_TOOLS,
+        Self::AGENTS_CALL,
     ];
 
     pub const fn new(name: &'static str) -> Self {

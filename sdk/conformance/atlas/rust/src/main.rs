@@ -1475,6 +1475,12 @@ pub fn plugin() -> Plugin {
         .role(MANAGER)
         .scope(PROPOSE)
         .scope(SENSITIVE)
+        // the sessions screen offers every agent of the workspace the person may call
+        .capability(
+            Capability::AGENTS_CALL,
+            "Its sessions screen offers every agent the person may call.",
+        )
+        .calls_agents(["*"])
         .depends_on("crm", ["UpdateLead"])
         .reads(
             "crm",

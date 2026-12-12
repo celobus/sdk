@@ -51,6 +51,52 @@ pub struct Manifest {
     /// table (`invitations_create`, `groups_add_member`, …). Whoever installs the plugin sees them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace_operations: Vec<String>,
+    /// The agents of other plugins the plugin's code starts and writes to (the capability `agents:call`): `*` (any
+    /// agent of any installed plugin) or `<plugin>.<name>`, each once, at most [`MAX_CALLS_AGENTS`]. A start of, or
+    /// a message to, another plugin's agent that is not listed is refused (`capability_missing`); its own agents need
+    /// no entry. Whoever installs the plugin sees them. Written only when declared, so a plugin without them keeps its
+    /// manifest and its digest.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls_agents: Vec<String>,
+}
+
+/// The most entries of `calls_agents` (the agents a plugin's code starts and writes to, `agents:call`).
+pub const MAX_CALLS_AGENTS: usize = 32;
+
+/// An agent's name: snake_case, `[a-z][a-z0-9_]{0,62}`.
+fn agent_name_ok(s: &str) -> bool {
+    let b = s.as_bytes();
+    (1..=63).contains(&b.len())
+        && b[0].is_ascii_lowercase()
+        && b.iter()
+            .all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+}
+
+/// What is wrong with entry `i` of the agents a plugin's code starts and writes to (`calls_agents`, the capability
+/// `agents:call`), to follow the entry: `*` alone (every agent of every installed plugin), or `<plugin>.<name>` of an
+/// agent of another plugin, each once. `own` is the plugin's own id when it is known: its own agents need no entry.
+pub fn calls_agent_error(entries: &[String], i: usize, own: Option<&str>) -> Option<&'static str> {
+    let s = entries[i].as_str();
+    if entries[..i].iter().any(|x| x == s) {
+        return Some("is listed twice");
+    }
+    if s == "*" {
+        return (entries.len() > 1)
+            .then_some("stands alone: \"*\" already names every agent of every installed plugin");
+    }
+    match s.split_once('.') {
+        Some((plugin, "*")) if plugin_name_shape_ok(plugin) => Some(
+            "names every agent of a plugin: name each agent (<plugin>.<agent>), or \"*\" for all",
+        ),
+        Some((plugin, name)) if plugin_name_ok(plugin) && agent_name_ok(name) => {
+            if own == Some(plugin) {
+                Some("is an agent of this plugin: its own agents need no entry")
+            } else {
+                None
+            }
+        }
+        _ => Some("is not \"*\" or <plugin>.<agent>"),
+    }
 }
 
 /// The modes an agent's runs may act in (`Agent::modes`): `service` (as the agent's own account, with its roles) and
@@ -629,6 +675,17 @@ impl Manifest {
                 return Err(format!("uses_connections {u:?} is listed twice"));
             }
         }
+        if self.calls_agents.len() > MAX_CALLS_AGENTS {
+            return Err(format!(
+                "calls_agents lists {} agents; at most {MAX_CALLS_AGENTS}",
+                self.calls_agents.len()
+            ));
+        }
+        for (i, a) in self.calls_agents.iter().enumerate() {
+            if let Some(why) = calls_agent_error(&self.calls_agents, i, None) {
+                return Err(format!("calls_agents {a:?} {why}"));
+            }
+        }
         for q in &self.requires {
             if !q.method.starts_with('/') {
                 return Err(format!(
@@ -822,6 +879,7 @@ impl Manifest {
                 .collect(),
             uses_connections: self.uses_connections.clone(),
             workspace_operations: self.workspace_operations.clone(),
+            calls_agents: self.calls_agents.clone(),
         }
     }
 
@@ -1214,7 +1272,7 @@ mod tests {
         )
         .unwrap();
         let explicit = Manifest::from_json(
-            br#"{"uses_connections":[],"connections":[{"name":"model","kind":"llm","title":"Model","base_url":""}],
+            br#"{"uses_connections":[],"calls_agents":[],"connections":[{"name":"model","kind":"llm","title":"Model","base_url":""}],
                 "agents":[{"name":"a","connection":"model","callers":[],"scopes":[],"call_scopes":[]}]}"#,
         )
         .unwrap();
@@ -1239,6 +1297,67 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(plain.digest(), digest_pb(&old));
+    }
+
+    #[test]
+    fn calls_agents_name_other_plugins_agents_in_the_digest() {
+        let m = Manifest::from_json(br#"{"calls_agents":["crm.helper","billing.clerk"]}"#).unwrap();
+        assert_eq!(m.to_pb().calls_agents, ["crm.helper", "billing.clerk"]);
+        let json = serde_json::to_string(&m).unwrap();
+        assert!(json.contains(r#""calls_agents":["crm.helper","billing.clerk"]"#));
+        assert_eq!(Manifest::from_json(json.as_bytes()).unwrap(), m);
+        let any = Manifest::from_json(br#"{"calls_agents":["*"]}"#).unwrap();
+        assert_eq!(any.to_pb().calls_agents, ["*"]);
+        // whoever installs the plugin reviews them: part of the digest
+        let bare = Manifest::from_json(b"{}").unwrap();
+        assert_ne!(bare.digest(), m.digest());
+        assert_ne!(any.digest(), m.digest());
+        // none declared: the manifest, its JSON and its digest as they were
+        let empty = Manifest::from_json(br#"{"calls_agents":[]}"#).unwrap();
+        assert_eq!(empty.digest(), bare.digest());
+        assert_eq!(bare.digest(), digest_pb(&pb::PluginManifest::default()));
+        assert_eq!(
+            serde_json::to_string(&empty).unwrap(),
+            r#"{"roles":[],"scopes":[],"agents":[],"depends":[],"permissions":[],"requires":[]}"#
+        );
+    }
+
+    #[test]
+    fn calls_agents_are_checked() {
+        for (agents, why) in [
+            (r#"["crm.*"]"#, "names every agent of a plugin"),
+            (r#"["crm"]"#, "is not \"*\" or <plugin>.<agent>"),
+            (r#"["helper"]"#, "is not \"*\" or <plugin>.<agent>"),
+            (r#"["platform.helper"]"#, "is not \"*\" or <plugin>.<agent>"),
+            (r#"["crm.Helper"]"#, "is not \"*\" or <plugin>.<agent>"),
+            (r#"["crm.helper","crm.helper"]"#, "listed twice"),
+            (r#"["*","crm.helper"]"#, "stands alone"),
+        ] {
+            let json = format!(r#"{{"calls_agents":{agents}}}"#);
+            let err = Manifest::from_json(json.as_bytes()).unwrap_err();
+            assert!(err.contains(why), "{json}: {err}");
+        }
+        let many: Vec<String> = (0..=MAX_CALLS_AGENTS)
+            .map(|i| format!("crm.a{i}"))
+            .collect();
+        let m = Manifest {
+            calls_agents: many.clone(),
+            ..Default::default()
+        };
+        assert!(m.validate().unwrap_err().contains("at most 32"));
+        let m = Manifest {
+            calls_agents: many[..MAX_CALLS_AGENTS].to_vec(),
+            ..Default::default()
+        };
+        m.validate().unwrap();
+        // the plugin's own agents need no entry, where its id is known
+        let own = ["orders.sync".to_string()];
+        assert!(calls_agent_error(&own, 0, None).is_none());
+        assert!(
+            calls_agent_error(&own, 0, Some("orders"))
+                .unwrap()
+                .contains("its own agents need no entry")
+        );
     }
 
     #[test]

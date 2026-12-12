@@ -137,20 +137,38 @@ pub(crate) fn db_value(v: Value) -> pb::DbValue {
     pb::DbValue { kind }
 }
 
-/// A column the rows are ordered by.
+/// A column the rows are ordered by: `Task::due_at.asc()`, `.desc()`; its nulls come last in either direction unless
+/// `.nulls_first()`.
 pub struct Order<E> {
     field: &'static str,
     desc: bool,
+    nulls_first: bool,
     _e: PhantomData<fn() -> E>,
 }
 
 impl<E> Order<E> {
+    /// The nulls before the values (on a column that is never null, nothing changes).
+    pub fn nulls_first(mut self) -> Self {
+        self.nulls_first = true;
+        self
+    }
+
+    /// The nulls after the values: the default.
+    pub fn nulls_last(mut self) -> Self {
+        self.nulls_first = false;
+        self
+    }
+
     pub(crate) fn field(&self) -> &'static str {
         self.field
     }
 
     pub(crate) fn is_desc(&self) -> bool {
         self.desc
+    }
+
+    pub(crate) fn is_nulls_first(&self) -> bool {
+        self.nulls_first
     }
 }
 
@@ -205,6 +223,7 @@ impl<E: crate::query::Queryable, T: FieldValue> Field<E, T> {
         Order {
             field: self.name(),
             desc: false,
+            nulls_first: false,
             _e: PhantomData,
         }
     }
@@ -213,6 +232,7 @@ impl<E: crate::query::Queryable, T: FieldValue> Field<E, T> {
         Order {
             field: self.name(),
             desc: true,
+            nulls_first: false,
             _e: PhantomData,
         }
     }
@@ -850,6 +870,7 @@ impl<E: Message + Entity, M> Find<E, M> {
         self.order.push(pb::DbOrder {
             field: o.field.into(),
             desc: o.desc,
+            nulls_first: o.nulls_first,
         });
         self
     }

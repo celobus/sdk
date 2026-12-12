@@ -353,7 +353,10 @@ message DbValue {
     bytes geometry_wkb = 7;
   }
 }
-message DbOrder { string field = 1; bool desc = 2; }
+// A column of an order. Nulls come last unless `nulls_first`, ascending and descending alike; on a column that is
+// never null (`id`, `created_at`, `updated_at`, `version`, a required field no mask hides) `nulls_first` changes
+// nothing.
+message DbOrder { string field = 1; bool desc = 2; bool nulls_first = 3; }
 
 message DbRows {
   repeated bytes rows = 1;        // as in DbCreate, with the system columns
@@ -981,7 +984,8 @@ message QuerySelect {
 
 message QueryOrder {
   QueryTerm term = 1;
-  bool desc = 2;      // ascending: nulls last; descending: nulls first
+  bool desc = 2;
+  bool nulls_first = 3;  // nulls come last unless set, ascending and descending alike
 }
 
 message TxCommit { uint64 request_id = 1; uint64 tx = 2; }
@@ -1088,15 +1092,18 @@ message GroupsPage  { repeated Group groups = 1; string next_page_token = 2; }
 
 // Agent runs from a plugin's code. A plugin starts the runs of its own
 // agents (`agent` is a name it declares) and of the agents of the workspace's other plugins that the caller of the
-// request it handles reaches (`<plugin>.<name>`; never for a caller that is an agent's account: `forbidden`). It reads and acts on the runs of its own agents and on the runs
-// its code started; any other run answers `not_found`. Starting a run and writing to one (AgentRunSend) also need the
-// caller to hold one of the roles the agent's declaration lists in `callers` (AgentDecl.callers; an empty list lets
-// nobody in, owners and admins included: `missing_role` otherwise) and to carry every scope it lists in
-// `call_scopes` (AgentDecl.call_scopes; a person carries every scope: `missing_scope` otherwise). For a call made by
-// an agent's run the caller is that run's principal now (in service mode the agent's account, in delegated mode the
-// current speaker) with the run's scopes. Errors are `<code>: <message>` in SyscallResult.error: `unknown_agent`,
-// `not_found` (404), `run_ended` (409), `bad_request` (400), `forbidden`, `missing_role`, `missing_scope` and the
-// admission refusals (403).
+// request it handles reaches (`<plugin>.<name>`; never for a caller that is an agent's account: `forbidden`) and that
+// it declares in the capability `agents:call` (`*` or `<plugin>.<name>`; `capability_missing` otherwise); every plugin
+// whose call led to this one must declare them too. It reads and acts on the runs of its own agents and on the runs
+// its code started; any other run answers `not_found`.
+// Starting a run and writing to one (AgentRunSend) also need the caller to hold one of the roles the agent's
+// declaration lists in `callers` (AgentDecl.callers; an empty list lets nobody in, owners and admins included:
+// `missing_role` otherwise) and to carry every scope it lists in `call_scopes` (AgentDecl.call_scopes; a person
+// carries every scope: `missing_scope` otherwise). For a call made by an agent's run the caller is that run's
+// principal now (in service mode the agent's account, in delegated mode the current speaker) with the run's scopes.
+// Errors are `<code>: <message>` in SyscallResult.error: `unknown_agent`, `not_found` (404), `run_ended` (409),
+// `bad_request` (400), `forbidden`, `capability_missing`, `missing_role`, `missing_scope` and the admission refusals
+// (403).
 //
 // Who starts a run, and sends a message, is the context of `request_id`:
 // - a request of a signed-in caller: that caller, as above;
@@ -1111,7 +1118,7 @@ message AgentRunStart {
   // the agent: its name in the calling plugin (`assistant`), or `<plugin>.<name>` of an agent of another installed
   // plugin, which the caller of the request (`request_id`) must reach as for `POST /sys/agent-runs` (`forbidden`);
   // either way the caller holds one of the agent's `callers` (`missing_role`) and carries its `call_scopes`
-  // (`missing_scope`)
+  // (`missing_scope`). Another plugin's agent also needs the capability `agents:call` for it (`capability_missing`)
   string agent = 1;
   string input = 2;            // the task
   // What a start leaves out is what the agent's declaration says, then the platform's default.
@@ -1182,7 +1189,8 @@ message AgentRunList { string agent = 1; uint32 limit = 2; string group = 3; }
 // that serves it: the caller or member of `request_id` (`as_system` changes nothing here; in a call made by an
 // agent's delegated run, that run's speaker), else `on_behalf_of`; no person is `speaker_required`, a person who
 // holds none of the agent's `callers` is `speaker_not_allowed`. The turn that serves an input acts with the agent's
-// scopes narrowed by those of every input of the turn.
+// scopes narrowed by those of every input of the turn. A run of another plugin's agent is written to only when the
+// plugin declares the capability `agents:call` for that agent (`capability_missing` otherwise).
 message AgentRunSend {
   string run_id = 1;
   string text = 2;
@@ -1263,7 +1271,8 @@ message AgentRunInput { uint64 seq = 1; }   // the sequence number of the input 
 // The agents of the workspace's installed plugins that the caller of the request in progress (`request_id`) may
 // start a run of: those of the plugins they reach, the calling plugin's own among them, whose `callers` name a role
 // they hold and whose `call_scopes` they carry (for a call of an agent's run: the run's principal now and its
-// scopes). Refused (`forbidden`) without a request of a signed-in caller.
+// scopes). Of the other plugins' agents it holds only those the plugin declares in the capability `agents:call`
+// (`*`: all of them). Refused (`forbidden`) without a request of a signed-in caller.
 message AgentsAvailable { uint64 request_id = 1; }
 
 // A workspace operation, done as the caller of the request
@@ -1885,6 +1894,11 @@ message PluginManifest {
   // The workspace operations the plugin's code does as its callers (WorkspaceCall): operation names
   // (`invitations_create`, `groups_add_member`, `access_grant`, …). The install review shows them.
   repeated string workspace_operations = 10;
+  // The agents of other plugins the plugin's code starts and writes to (the capability `agents:call`): `*` (any agent
+  // of any installed plugin) or `<plugin>.<name>`, each once, at most 32. A start of, or a message to, another
+  // plugin's agent that is not listed is refused (`capability_missing`); its own agents need no entry. The install
+  // review shows them.
+  repeated string calls_agents = 11;
 }
 message ConnectionDecl {
   string name = 1;           // snake_case, unique in the plugin

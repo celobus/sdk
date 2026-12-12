@@ -477,7 +477,9 @@ public readonly struct Agents
     /// run-change hook) or in <c>ctx.AsSystem(..)</c> the plugin itself starts it, as the agent's own account, with no
     /// callers to hold: its own agents only (another plugin's: 403 <c>forbidden</c>), for the member
     /// <see cref="AgentRunOptions.OnBehalfOf"/> names or for no one. 404 <c>unknown_agent</c> when there is no such
-    /// agent. With
+    /// agent. Another plugin's agent needs the capability <c>agents:call</c> naming it (<see cref="Plugin.CallsAgents"/>),
+    /// and so does each plugin whose call led to this code, unless it is the agent's own: 403 <c>capability_missing</c>
+    /// otherwise. With
     /// <see cref="AgentRunOptions.Group"/> the run joins a group this plugin's code founded (the
     /// <see cref="AgentRun.Group"/> of a run its code started) instead of founding one: 404 <c>unknown_group</c> when
     /// the platform no longer remembers the group's first run or another plugin founded it, 409 <c>agent_in_group</c>
@@ -522,7 +524,9 @@ public readonly struct Agents
     /// The agents of the workspace this request's caller may start a run of: those of the plugins they reach, this
     /// plugin's own among them, whose callers (<c>AgentOptions.Callers</c>) name a role the caller holds and whose call
     /// scopes (<c>AgentOptions.CallScopes</c>) it carries (for a call of an agent's run: the run's person now and the
-    /// run's scopes), sorted by plugin and name. 403 <c>forbidden</c> outside a request of a signed-in caller and for an agent's account.
+    /// run's scopes), sorted by plugin and name; of other plugins' agents, only those the plugin declares
+    /// (<c>agents:call</c>, <see cref="Plugin.CallsAgents"/>). 403 <c>forbidden</c> outside a request of a signed-in
+    /// caller and for an agent's account.
     /// </summary>
     public async Task<IReadOnlyList<AvailableAgent>> Available()
     {
@@ -581,7 +585,10 @@ public readonly struct Agents
     /// the sequence number of the input. A caller or member must hold one of the run's agent's callers
     /// (<c>AgentOptions.Callers</c>): 403 <c>missing_role</c> otherwise, and carry its call scopes
     /// (<c>AgentOptions.CallScopes</c>): 403 <c>missing_scope</c> otherwise; the plugin itself writes to the runs of its own
-    /// agents only (403 <c>forbidden</c> otherwise), as the agent's account. 409 <c>run_ended</c> when the run is over.
+    /// agents only (403 <c>forbidden</c> otherwise), as the agent's account. 409 <c>run_ended</c> when the run is over. A
+    /// run of another plugin's agent takes messages only from a plugin that declares the capability <c>agents:call</c>
+    /// naming it (<see cref="Plugin.CallsAgents"/>), as <see cref="Run"/> starts it: 403 <c>capability_missing</c>
+    /// otherwise.
     /// <para>
     /// Delegated mode: the person of this request (its caller, also in <c>ctx.AsSystem(..)</c>) wrote the message and is
     /// its speaker: the turn that serves it acts for them. Forward each person's message in that person's own request.

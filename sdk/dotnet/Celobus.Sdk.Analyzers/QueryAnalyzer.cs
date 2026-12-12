@@ -43,7 +43,9 @@ public sealed class QueryAnalyzer : DiagnosticAnalyzer
     private static bool IsType(ITypeSymbol? t, string ns, string name) =>
         t is not null && t.Name == name && t.ContainingNamespace?.ToDisplayString() == ns;
 
-    private static bool IsQueryable(IMethodSymbol m) => IsType(m.ContainingType, "System.Linq", "Queryable");
+    /// <summary>A LINQ operator of a query: Queryable's, or the SDK's orders with the place of their nulls.</summary>
+    private static bool IsQueryable(IMethodSymbol m) =>
+        IsType(m.ContainingType, "System.Linq", "Queryable") || IsType(m.ContainingType, "Celobus.Sdk", "QueryOrdering");
 
     private static bool IsCtxQuery(IMethodSymbol m) => m.Name == "Query" && IsType(m.ContainingType, "Celobus.Sdk", "Ctx");
 

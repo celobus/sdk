@@ -671,3 +671,61 @@ test("api connections, their OAuth and who uses them are described", () => {
     );
   }
 });
+
+test("agents:call names the agents of other plugins: written on the capability, checked as the platform checks them", () => {
+  const every = plugin({ id: "shop", version: "1.0.0", capabilities: { "agents:call": { reason: "Offers every agent the person may call.", agents: ["*"] } } });
+  assert.deepEqual(every.check(), []);
+  assert.deepEqual(every.describe().capabilities, [{ name: "agents:call", reason: "Offers every agent the person may call.", agents: ["*"] }]);
+  const narrow = plugin({
+    id: "shop",
+    version: "1.0.0",
+    capabilities: {
+      "push:send": "Tells clerks of new orders.",
+      "agents:call": { reason: "Hands questions to the CRM's helper and billing's clerk.", agents: ["crm.helper", "billing.clerk"] },
+    },
+  });
+  assert.deepEqual(narrow.check(), []);
+  assert.deepEqual(JSON.parse(JSON.stringify(narrow.describe().capabilities)), [
+    { name: "push:send", reason: "Tells clerks of new orders." },
+    { name: "agents:call", reason: "Hands questions to the CRM's helper and billing's clerk.", agents: ["crm.helper", "billing.clerk"] },
+  ]);
+  // a plugin without it writes no agents
+  assert.equal(hello.describe().capabilities.length, 2);
+  assert.ok(hello.describe().capabilities.every((c) => !("agents" in c)));
+
+  const errors = (c) => plugin({ id: "shop", version: "1.0.0", capabilities: c }).check().map((e) => `${e.code} ${e.path}`);
+  const calling = (agents) => errors({ "agents:call": { reason: "Asks other plugins' agents.", agents } });
+  const at = (j) => `E_CAPABILITY_SCOPE capabilities."agents:call".agents[${j}]`;
+  for (const [agents, expected] of [
+    [["crm.*"], [at(0)]],
+    [["crm"], [at(0)]],
+    [["helper"], [at(0)]],
+    [["shop.helper"], [at(0)]],
+    [["platform.helper"], [at(0)]],
+    [["lake.helper"], [at(0)]],
+    [["pgstore.helper"], [at(0)]],
+    [["Crm.helper"], [at(0)]],
+    [["crm.Helper"], [at(0)]],
+    [["crm.help-er"], [at(0)]],
+    [["crm.helper.x"], [at(0)]],
+    [["crm.helper", "crm.helper"], [at(1)]],
+    [["*", "crm.helper"], [at(0)]],
+    [["*", "*"], [at(0), at(1)]],
+    [[], ['E_CAPABILITY_SCOPE capabilities."agents:call".agents']],
+    [undefined, ['E_CAPABILITY_SCOPE capabilities."agents:call".agents']],
+    ["crm.helper", ['E_CAPABILITY_SCOPE capabilities."agents:call".agents']],
+    [Array.from({ length: 33 }, (_, i) => `crm.agent${i}`), ['E_CAPABILITY_SCOPE capabilities."agents:call".agents']],
+    [Array.from({ length: 32 }, (_, i) => `crm.agent${i}`), []],
+  ]) {
+    assert.deepEqual(calling(agents), expected, JSON.stringify(agents));
+  }
+  // the string form names no agents
+  assert.deepEqual(errors({ "agents:call": "Asks other plugins' agents." }), ['E_CAPABILITY_SCOPE capabilities."agents:call".agents']);
+  // only agents:call names agents; every capability has a reason
+  assert.deepEqual(errors({ "push:send": { reason: "Tells clerks.", agents: ["crm.helper"] } }), ['E_CAPABILITY_SCOPE capabilities."push:send".agents']);
+  assert.deepEqual(errors({ "agents:call": { reason: " ", agents: ["*"] } }), ['E_CAPABILITY_REASON capabilities."agents:call"']);
+  // the messages say what is wrong and how to name the agents
+  const [own] = plugin({ id: "shop", version: "1.0.0", capabilities: { "agents:call": { reason: "Asks.", agents: ["shop.helper"] } } }).check();
+  assert.equal(own.message, '"shop.helper" is an agent of this plugin: its own agents need no entry');
+  assert.match(own.help, /<plugin>\.<agent> of each agent of another plugin/);
+});

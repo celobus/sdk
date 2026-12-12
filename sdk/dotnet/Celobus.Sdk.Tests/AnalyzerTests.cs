@@ -50,8 +50,9 @@ public class AnalyzerTests
                 where ctx.Query<Line>().Any(l => l.OrderId == o.Id && l.Amount.ToString() == "1")
                 select o.Number;
             public static object V() => from o in Views.From<Order>() select new { Day = o.PlacedAt.AddDays(1) };
+            public static object O(Ctx ctx) => ctx.Query<Order>().OrderBy(o => o.Total, Nulls.First).Select(o => o.Number.Trim());
             """);
-        Assert.Equal(["String.ToUpperInvariant", "Q.Shout", "Decimal.ToString", "DateTimeOffset.AddDays"],
+        Assert.Equal(["String.ToUpperInvariant", "Q.Shout", "Decimal.ToString", "DateTimeOffset.AddDays", "String.Trim"],
             d.OrderBy(x => x.Location.SourceSpan.Start).Select(x => x.GetMessage().Split(' ')[0]).ToArray());
         Assert.All(d, x => Assert.Equal((QueryAnalyzer.Id, DiagnosticSeverity.Error), (x.Id, x.Severity)));
     }
@@ -75,6 +76,9 @@ public class AnalyzerTests
                 where o.PlacedAt >= Query.DaysAgo(30) && Query.Between(Query.Month(Query.CreatedAt(o)), new DateOnly(2026, 1, 1), new DateOnly(2026, 6, 1))
                 group o by Query.Week(o.PlacedAt) into g
                 select new { Week = g.Key, Orders = g.LongCount() };
+            // the orders with the place of their nulls
+            public static object O(Ctx ctx) =>
+                ctx.Query<Order>().OrderByDescending(o => o.PlacedAt, Nulls.First).ThenBy(o => o.Total, Nulls.Last).Select(o => o.Number);
             // not a query of ctx.Query<T>(): LINQ to objects is not the analyzer's business
             public static object N() => new List<Order>().AsQueryable().Where(o => o.Number.Trim() == "");
             """);

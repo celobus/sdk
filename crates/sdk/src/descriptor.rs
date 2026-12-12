@@ -160,6 +160,9 @@ pub struct CapabilityDecl {
     /// `authz:bypass` only: entities and operations; written only when declared.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub on: Vec<Value>,
+    /// `agents:call` only: `*` or `<plugin>.<name>` of each agent of another plugin; written only when declared.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -315,6 +318,8 @@ pub struct IndexColumnDecl {
     pub name: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub desc: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub nulls_first: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

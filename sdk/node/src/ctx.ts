@@ -396,7 +396,9 @@ const DENIALS = new Set(["call_undeclared", "missing_role", "missing_scope", "re
  * What the platform refuses an `agent_*` syscall with, and the status each code answers: an agent or a run the plugin does
  * not have is 404, a run that ended the platform's `run_ended` conflict; a group the plugin did not found is 404, a
  * group that has the agent already or is full a conflict. A caller without one of the agent's `callers` is
- * `missing_role`, one without its `call_scopes` `missing_scope` (both 403, among the admission refusals). Delegated mode
+ * `missing_role`, one without its `call_scopes` `missing_scope` (both 403, among the admission refusals). A start of, or
+ * a message to, another plugin's agent the plugin does not declare (`agents:call`) is 403 `capability_missing`, among
+ * the db codes. Delegated mode
  * adds a mode the agent does not declare (`mode_not_declared`), a start or message with no person to act for
  * (`speaker_required`), a person who may not drive the agent (`speaker_not_allowed`) or who left the workspace
  * (`speaker_left`), a call of a turn that has ended (`turn_ended`), a start across modes (`mode_not_supported`), a
@@ -767,6 +769,9 @@ export interface Agents {
    * job declared `as: 'system'`, the run-change hook) or in `ctx.asSystem(..)` the plugin itself starts it, as the
    * agent's own account, with no `callers` or `call_scopes` to hold: its own agents only (another plugin's: 403 `forbidden`), for the
    * member `options.onBehalfOf` names or for no one. 404 `unknown_agent` when there is no such agent.
+   * Another plugin's agent needs the capability `agents:call` naming it (`capabilities: { 'agents:call': { reason,
+   * agents } }`), and so does each plugin whose call led to this code, unless it is the agent's own: 403
+   * `capability_missing` otherwise.
    * With `options.group` the run joins a group this plugin's code founded (the `group` of a run its code started);
    * without it the run founds a new group. 404 `unknown_group` when the platform no longer remembers the group's first
    * run or another plugin founded it, 409 `agent_in_group` when the agent has a live run in the group already, 409
@@ -776,7 +781,7 @@ export interface Agents {
   /**
    * The agents of the workspace this request's caller may start a run of: those of the plugins they reach, this
    * plugin's own among them, whose `callers` name a role the caller holds and whose `call_scopes` they carry, sorted by
-   * plugin and name. 403 `forbidden`
+   * plugin and name; of other plugins' agents, only those the plugin declares (`agents:call`). 403 `forbidden`
    * outside a request of a signed-in caller and for an agent's account.
    */
   available(): Promise<AvailableAgent[]>;
@@ -803,7 +808,9 @@ export interface Agents {
    * Sends a follow-up message to a run that has not ended, as whoever starts runs in this context (`run`); resolves
    * with the sequence number of the input. A caller or member must hold one of the run's agent's `callers` and carry
    * its `call_scopes`: 403 `missing_role`, `missing_scope` otherwise; the plugin itself writes to the runs of its own agents only (403 `forbidden` otherwise),
-   * as the agent's account. 409 `run_ended` when the run is over.
+   * as the agent's account. 409 `run_ended` when the run is over. A run of another plugin's agent takes messages only
+   * from a plugin that declares the capability `agents:call` naming it, as `run` starts it: 403 `capability_missing`
+   * otherwise.
    *
    * Delegated mode: the person of this request (its caller, also in `ctx.asSystem(..)`) wrote the message and is its
    * speaker: the turn that serves it acts for them. Forward each person's message in that person's own request.

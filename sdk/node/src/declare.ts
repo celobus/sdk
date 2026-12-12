@@ -469,8 +469,16 @@ export interface PluginOptions {
   roles?: Record<string, RoleDef>;
   /** Extra scopes and the titles of `read` and `write` (implicit). */
   scopes?: Record<string, ScopeOptions>;
-  /** `{ 'push:send': 'Reminds clerks of their unpaid orders.' }`: a reason for each. */
-  capabilities?: Record<string, string | { reason: string; on?: readonly BypassScope[] }>;
+  /**
+   * `{ 'push:send': 'Reminds clerks of their unpaid orders.' }`: a reason for each. `on`: the scope of `authz:bypass`
+   * (`BypassScope`). `agents`: the agents of other plugins the plugin's code starts and messages (`ctx.agents.run`,
+   * `send`), the scope of `agents:call` (`{ 'agents:call': { reason, agents: ['crm.helper', 'billing.clerk'] } }`):
+   * `'*'`, alone, for every agent of every installed plugin, or `'<plugin>.<name>'` of each agent, once, at most 32.
+   * The person who installs the plugin reviews them. Its own agents need no entry; a start of, or a message to,
+   * another plugin's agent not named is refused with 403 `capability_missing`, and `ctx.agents.available()` lists, of
+   * other plugins' agents, only these.
+   */
+  capabilities?: Record<string, string | { reason: string; on?: readonly BypassScope[]; agents?: readonly string[] }>;
   /** Directory data beyond names: `['members.email']`. */
   permissions?: readonly string[];
   /**

@@ -56,10 +56,12 @@ pub const CAPABILITIES: &[&str] = &[
     "sql:unsafe",
     "blobs:use",
     "mcp:tools",
+    "agents:call",
 ];
 
 /// The capabilities that reach past the access rules or the workspace's people: an install or upgrade review marks
-/// them for a second read, and an upgrade that adds one says so in its question.
+/// them for a second read, and an upgrade that adds one says so in its question. `agents:call` is sensitive by what it
+/// names, not by its name: read a declared capability with [`capability_sensitive`].
 pub const SENSITIVE_CAPABILITIES: &[&str] =
     &["authz:bypass", "identity:manage", "sql:write", "sql:unsafe"];
 
@@ -71,8 +73,16 @@ pub fn capability_title(name: &str) -> &'static str {
         "push:send" => "sends notifications",
         "sql:write" => "writes the plugins' tables with SQL, past their access rules",
         "sql:unsafe" => "reads the plugins' tables with SQL, past their access rules",
+        "agents:call" => "starts and messages agents of other plugins",
         _ => "",
     }
+}
+
+/// A capability a review marks for a second read: one of [`SENSITIVE_CAPABILITIES`], or `agents:call` over every
+/// agent (`*`); `agents:call` that names its agents one by one is not.
+pub fn capability_sensitive(c: &Capability) -> bool {
+    SENSITIVE_CAPABILITIES.contains(&c.name.as_str())
+        || (c.name == "agents:call" && c.agents.iter().any(|a| a == "*"))
 }
 
 /// The engines an agent may run on; a run without one runs on the first.
@@ -500,6 +510,10 @@ pub struct Capability {
     /// access rules of. Written only when declared.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub on: Vec<BypassScope>,
+    /// The agents of `agents:call`: `*` (every agent of every installed plugin) or `<plugin>.<name>` of another
+    /// plugin's agent, each once (see `celobus_manifest::Manifest::calls_agents`). Written only when declared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<String>,
 }
 
 /// An entity and the operations (`read`, `create`, `update`, `delete`) of a bypass.
@@ -725,6 +739,10 @@ pub struct IndexColumn {
     pub name: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub desc: bool,
+    /// nulls before the values (they come last otherwise, ascending and descending alike): what an order with
+    /// `nulls_first` reads in index order; nothing on a column that is never null
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nulls_first: bool,
 }
 
 /// The columns the store adds to every entity's table; a field may not take their names.
@@ -1452,6 +1470,12 @@ pub fn to_manifest(d: &Descriptor) -> Manifest {
             .collect(),
         uses_connections: d.uses_connections.clone(),
         workspace_operations: d.workspace_operations.clone(),
+        calls_agents: d
+            .capabilities
+            .iter()
+            .filter(|c| c.name == "agents:call")
+            .flat_map(|c| c.agents.iter().cloned())
+            .collect(),
         connections: d
             .connections
             .iter()

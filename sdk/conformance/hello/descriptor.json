@@ -391,6 +391,20 @@
           "type": "ref:platform.user"
         }
       ],
+      "indexes": [
+        {
+          "columns": [
+            {
+              "name": "note_id",
+              "nulls_first": true
+            },
+            {
+              "desc": true,
+              "name": "created_at"
+            }
+          ]
+        }
+      ],
       "key": "i64",
       "label": "name",
       "message": "Greeting",

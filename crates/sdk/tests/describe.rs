@@ -45,7 +45,7 @@ pub struct Note {
 }
 
 #[derive(Entity, Clone, Debug)]
-#[entity(key = i64, append_only)]
+#[entity(key = i64, append_only, index(note_id nulls first, created_at desc))]
 pub struct Greeting {
     pub id: Id<Greeting>,
     #[col(index)]
@@ -923,5 +923,150 @@ fn public_and_raw_endpoints_are_checked() {
             .endpoint(Endpoint::new(apply))
             .check()
             .is_empty()
+    );
+}
+
+/// `agents:call` and the agents of other plugins it names (`.calls_agents(..)`): written on the capability, checked
+/// by the package's own rules.
+#[test]
+fn agents_call_names_the_agents_of_other_plugins() {
+    let capabilities = |p: Plugin| -> serde_json::Value {
+        let d = p.describe_json().unwrap();
+        // what the SDK prints, the platform reads
+        let parsed = celobus_descriptor::parse(d.as_bytes()).unwrap();
+        assert!(celobus_descriptor::validate(&parsed).is_empty());
+        serde_json::from_str::<serde_json::Value>(&d).unwrap()["capabilities"].clone()
+    };
+    let every = Plugin::new("shop", "1.0.0")
+        .capability(
+            Capability::AGENTS_CALL,
+            "Offers every agent the person may call.",
+        )
+        .calls_agents(["*"]);
+    assert_eq!(
+        capabilities(every),
+        serde_json::json!([
+            { "name": "agents:call", "reason": "Offers every agent the person may call.", "agents": ["*"] }
+        ])
+    );
+    // several calls add up; another capability names no agents
+    let narrow = Plugin::new("shop", "1.0.0")
+        .capability(Capability::PUSH_SEND, "Tells clerks of new orders.")
+        .capability(
+            Capability::AGENTS_CALL,
+            "Hands questions to the CRM's helper and billing's clerk.",
+        )
+        .calls_agents(["crm.helper"])
+        .calls_agents(vec!["billing.clerk".to_string()]);
+    assert_eq!(
+        capabilities(narrow),
+        serde_json::json!([
+            { "name": "push:send", "reason": "Tells clerks of new orders." },
+            {
+                "name": "agents:call",
+                "reason": "Hands questions to the CRM's helper and billing's clerk.",
+                "agents": ["crm.helper", "billing.clerk"]
+            }
+        ])
+    );
+    // a plugin without it writes no agents
+    let hello = capabilities(hello_plugin());
+    assert_eq!(hello.as_array().unwrap().len(), 2);
+    assert!(
+        hello
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c.get("agents").is_none())
+    );
+
+    let errors = |agents: &[&str]| -> Vec<(&'static str, String)> {
+        Plugin::new("shop", "1.0.0")
+            .capability(Capability::AGENTS_CALL, "Asks other plugins' agents.")
+            .calls_agents(agents.iter().copied())
+            .check()
+            .into_iter()
+            .map(|e| (e.code, e.path))
+            .collect()
+    };
+    let at = |j: usize| format!("capabilities[agents:call].agents[{j}]");
+    for (agents, path) in [
+        (&["crm.*"][..], at(0)),
+        (&["crm"], at(0)),
+        (&["helper"], at(0)),
+        (&["shop.helper"], at(0)),
+        (&["platform.helper"], at(0)),
+        (&["crm.Helper"], at(0)),
+        (&["crm.helper.x"], at(0)),
+        (&["crm.helper", "crm.helper"], at(1)),
+        (&["*", "crm.helper"], at(0)),
+        (&[], "capabilities[agents:call].agents".to_string()),
+    ] {
+        assert_eq!(
+            errors(agents),
+            [("E_CAPABILITY_SCOPE", path.clone())],
+            "{agents:?}"
+        );
+    }
+    // `*` twice: it stands alone, and it is listed twice
+    assert_eq!(
+        errors(&["*", "*"]),
+        [("E_CAPABILITY_SCOPE", at(0)), ("E_CAPABILITY_SCOPE", at(1))]
+    );
+    let many: Vec<String> = (0..33).map(|i| format!("crm.agent{i}")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    assert_eq!(
+        errors(&many),
+        [(
+            "E_CAPABILITY_SCOPE",
+            "capabilities[agents:call].agents".to_string()
+        )]
+    );
+    assert!(errors(&many[..32]).is_empty());
+    // the messages say what is wrong and how to name the agents
+    let e = Plugin::new("shop", "1.0.0")
+        .capability(Capability::AGENTS_CALL, "Asks other plugins' agents.")
+        .calls_agents(["shop.helper"])
+        .check();
+    assert!(
+        e[0].message.starts_with(
+            r#""shop.helper" is an agent of this plugin: its own agents need no entry"#
+        ),
+        "{}",
+        e[0].message
+    );
+    // declared once
+    let e = Plugin::new("shop", "1.0.0")
+        .capability(Capability::AGENTS_CALL, "Asks the CRM.")
+        .capability(Capability::AGENTS_CALL, "Asks billing.")
+        .calls_agents(["crm.helper"])
+        .check();
+    assert_eq!(
+        e.iter()
+            .map(|e| (e.code, e.path.as_str()))
+            .collect::<Vec<_>>(),
+        [("E_CAPABILITY_SCOPE", "capabilities[agents:call]")]
+    );
+    // agents need the capability; the capability, a reason
+    let e = Plugin::new("shop", "1.0.0")
+        .calls_agents(["crm.helper"])
+        .check();
+    assert_eq!(
+        e.iter()
+            .map(|e| (e.code, e.path.as_str(), e.message.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            "E_CAPABILITY_SCOPE",
+            "capabilities",
+            "the agents of .calls_agents(..) need the capability agents:call"
+        )]
+    );
+    let e = Plugin::new("shop", "1.0.0")
+        .capability(Capability::AGENTS_CALL, " ")
+        .calls_agents(["*"])
+        .check();
+    assert_eq!(
+        e.iter().map(|e| e.code).collect::<Vec<_>>(),
+        ["E_CAPABILITY_REASON"]
     );
 }

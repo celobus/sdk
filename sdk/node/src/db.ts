@@ -1,8 +1,9 @@
 // The repository of the plugin's own entities (`ctx.db(entity)`). The platform stores the rows; the SDK
 // sends it typed requests: rows in the entity's protobuf JSON,
 // filters as a tree of conditions on field handles (`note.f.title.eq('a')`, combined with `and`, `or`, `not`),
-// orders (`note.f.title.desc()`). Reads return `Stored<E>`: the row and its system columns. A dependency's entity
-// is read through the same calls with `dependency` set (`ctx.query(customer)`), and has no writes.
+// orders (`note.f.title.desc()`, nulls last unless `.nullsFirst()`). Reads return `Stored<E>`: the row and its system
+// columns. A dependency's entity is read through the same calls with `dependency` set (`ctx.query(customer)`), and
+// has no writes.
 import { checkCall } from "./keys.js";
 import { decodeFieldValue, decodeMessage, encodeFieldValue, encodeMessage, messageFields, type FieldErrors } from "./codec.js";
 import { Decimal } from "./decimal.js";
@@ -208,7 +209,7 @@ export class Delete extends Pending<void> {
 
 /** A query being built: `db.find(filter).orderBy(..).limit(..)`, read with `all()`, `first()` or `page()`. */
 export class Find<E extends EntityDef<any>> {
-  private readonly order: { field: string; desc: boolean }[] = [];
+  private readonly order: { field: string; desc: boolean; nullsFirst?: true }[] = [];
   private size = 0;
   private token = "";
   private deleted = false;
@@ -234,9 +235,12 @@ export class Find<E extends EntityDef<any>> {
     return this;
   }
 
-  /** Orders by a column; called again, by the next one (ties end by id). */
+  /**
+   * Orders by a column (`note.f.dueAt.asc()`, its nulls last unless `.nullsFirst()`); called again, by the next one
+   * (ties end by id).
+   */
   orderBy(o: Order<Row<E>>): this {
-    this.order.push({ field: o.field, desc: o.desc });
+    this.order.push(o.nulls === "first" ? { field: o.field, desc: o.desc, nullsFirst: true } : { field: o.field, desc: o.desc });
     return this;
   }
 

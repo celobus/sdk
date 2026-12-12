@@ -769,6 +769,13 @@ export default plugin({
   id: 'shop',
   version: '1.0.0',
   roles: { clerk },
+  // the agents of other plugins its code starts and messages, by name
+  capabilities: {
+    'agents:call': {
+      reason: "Hands a customer's questions to the CRM's helper and a refund to billing's clerk.",
+      agents: ['crm.helper', 'billing.clerk'],
+    },
+  },
   agents: {
     helper: {
       roles: [clerk],

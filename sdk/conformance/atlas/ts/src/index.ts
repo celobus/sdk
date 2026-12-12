@@ -1098,6 +1098,8 @@ export default plugin({
     [PROPOSE]: { title: 'Propose and change offers' },
     [SENSITIVE]: { title: 'See commissions', sensitive: true },
   },
+  // the sessions screen offers every agent of the workspace the person may call
+  capabilities: { 'agents:call': { reason: 'Its sessions screen offers every agent the person may call.', agents: ['*'] } },
   dependencies: [
     {
       plugin: 'crm',

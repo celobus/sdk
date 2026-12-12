@@ -63,7 +63,9 @@ pub fn derive_message(input: TokenStream) -> TokenStream {
 /// defaults to `uuid`, the label to the first of `name`, `title`, `number` the struct has, else `id`.
 /// `#[entity(plugin = "customers")]` declares another plugin's entity (for `Id<E>` refs to it): it is
 /// not part of this plugin's descriptor. `#[entity(index(created_by, created_at desc))]` and
-/// `#[entity(unique_index(owner_id, title))]` declare an index over several columns (fields or system columns);
+/// `#[entity(unique_index(owner_id, title))]` declare an index over several columns (fields or system columns),
+/// each column `asc` (the default) or `desc`, its nulls last unless `nulls first` (`due_at desc nulls first`), as an
+/// order that reads in index order puts them;
 /// `#[col(unique)]` and `#[col(index)]` on a field, one over that column (`#[col(index)]` on a `Geometry` field: a
 /// spatial index that the analytic engine's spatial conditions against a value read, never unique or in an index over
 /// several columns); `#[col(encrypted)]` keeps the field's
@@ -298,8 +300,8 @@ struct EntityOptions {
     append_only: bool,
     label: Option<String>,
     plugin: Option<String>,
-    /// (columns with `desc`, unique)
-    indexes: Vec<(Vec<(String, bool)>, bool)>,
+    /// (columns with `desc` and `nulls first`, unique)
+    indexes: Vec<(Vec<IndexColumn>, bool)>,
     /// `history(layer = .., all, unmasked)`: the layer, all, unmasked
     history: Option<(syn::Path, bool, bool)>,
     /// `storage = olap`: its rows are kept in the analytic copy only
@@ -308,28 +310,39 @@ struct EntityOptions {
     olap_key: Vec<String>,
 }
 
-/// `(a, b desc, c asc)`: the columns of an index.
-fn index_columns(input: syn::parse::ParseStream) -> syn::Result<Vec<(String, bool)>> {
+/// A column of an index: its name, descending, its nulls first.
+type IndexColumn = (String, bool, bool);
+
+/// `(a, b desc, c asc nulls first)`: the columns of an index, each with its direction and where its nulls go (last
+/// unless `nulls first`).
+fn index_columns(input: syn::parse::ParseStream) -> syn::Result<Vec<IndexColumn>> {
     let content;
     syn::parenthesized!(content in input);
     let mut out = Vec::new();
     while !content.is_empty() {
         let name: Ident = content.parse()?;
         let mut desc = false;
-        if content.peek(Ident) {
-            let dir: Ident = content.parse()?;
-            desc = match dir.to_string().as_str() {
-                "desc" => true,
-                "asc" => false,
-                _ => {
-                    return Err(syn::Error::new(
-                        dir.span(),
-                        "a column is followed by asc or desc",
-                    ));
-                }
-            };
+        let mut nulls_first = false;
+        let mut words: Vec<Ident> = Vec::new();
+        while content.peek(Ident) {
+            words.push(content.parse()?);
         }
-        out.push((unraw(&name), desc));
+        let mut rest = words.as_slice();
+        if let Some(dir) = rest.first().filter(|w| *w == "asc" || *w == "desc") {
+            desc = *dir == "desc";
+            rest = &rest[1..];
+        }
+        match rest {
+            [] => {}
+            [n, w] if n == "nulls" && (w == "first" || w == "last") => nulls_first = w == "first",
+            [w, ..] => {
+                return Err(syn::Error::new(
+                    w.span(),
+                    "a column is followed by asc or desc, then nulls first or nulls last",
+                ));
+            }
+        }
+        out.push((unraw(&name), desc, nulls_first));
         if !content.is_empty() {
             content.parse::<syn::Token![,]>()?;
         }
@@ -1031,9 +1044,8 @@ fn message_struct(input: &DeriveInput, entity: Option<EntityOptions>) -> syn::Re
             let (soft_delete, version, append_only) =
                 (opts.soft_delete, opts.version, opts.append_only);
             let indexes = opts.indexes.iter().map(|(cols, unique)| {
-                let (cols, descs): (Vec<&String>, Vec<bool>) =
-                    cols.iter().map(|(c, d)| (c, *d)).unzip();
-                quote! { __p::IndexInfo { columns: ::std::vec![ #( (#cols, #descs) ),* ], unique: #unique } }
+                let cols = cols.iter().map(|(c, d, n)| quote! { (#c, #d, #n) });
+                quote! { __p::IndexInfo { columns: ::std::vec![ #( #cols ),* ], unique: #unique } }
             });
             let history = match &opts.history {
                 Some((layer, all, unmasked)) => quote! {
@@ -1350,5 +1362,43 @@ mod tests {
         assert!(json_literal.parse_str("-\"x\"").is_err());
         assert!(json_literal.parse_str("'c'").is_err());
         assert_eq!(json_string("a\"b\\c\nd\u{1}"), r#""a\"b\\c\nd\u0001""#);
+    }
+
+    #[test]
+    fn index_columns_take_a_direction_and_where_the_nulls_go() {
+        use syn::parse::Parser as _;
+        let cols = |s: &str| index_columns.parse_str(s);
+        let own = |c: &[(&str, bool, bool)]| {
+            c.iter()
+                .map(|(n, d, f)| (n.to_string(), *d, *f))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            cols("(a nulls first, b desc nulls last)").unwrap(),
+            own(&[("a", false, true), ("b", true, false)])
+        );
+        assert_eq!(
+            cols("(a, b desc, c asc, d desc nulls first, e asc nulls last)").unwrap(),
+            own(&[
+                ("a", false, false),
+                ("b", true, false),
+                ("c", false, false),
+                ("d", true, true),
+                ("e", false, false),
+            ])
+        );
+        let err = |s: &str| cols(s).unwrap_err().to_string();
+        let said = "a column is followed by asc or desc, then nulls first or nulls last";
+        for bad in [
+            "(a up)",
+            "(a desc nulls)",
+            "(a nulls)",
+            "(a nulls middle)",
+            "(a desc asc)",
+            "(a nulls first desc)",
+            "(a desc nulls first extra)",
+        ] {
+            assert_eq!(err(bad), said, "{bad}");
+        }
     }
 }

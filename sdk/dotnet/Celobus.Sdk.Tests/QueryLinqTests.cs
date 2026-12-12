@@ -233,6 +233,36 @@ public class QueryLinqTests
     }
 
     [Fact]
+    public async Task AnOrderPutsItsNullsLastUnlessFirst()
+    {
+        var platform = new FakeSyscalls(_ => new SyscallResult { DbRows = new DbRows() });
+        var ctx = Context(platform);
+        var first = Nulls.First;
+        var rows = ctx.Query<Revenue.Order>()
+            .OrderBy(o => o.CustomerId, first)
+            .ThenByDescending(o => o.Total, Nulls.First)
+            .ThenBy(o => o.Number, Nulls.Last)
+            .ThenByDescending(o => o.Qty)
+            .Select(o => o.Number);
+        await rows.ToListAsync();
+        var sent = platform.Calls.Single().Query.Query.Order;
+        Assert.Equal(
+            [("customer_id", false, true), ("total", true, true), ("number", false, false), ("qty", true, false)],
+            sent.Select(o => (o.Term.Column.Field, o.Desc, o.NullsFirst)).ToArray());
+        // in the tree's JSON, only where set
+        var order = JsonNode.Parse(rows.TreeJson())!["order"]!.AsArray();
+        Assert.Equal([true, true, null, null], order.Select(o => (bool?)o!["nullsFirst"]));
+
+        // an aggregate's order
+        var groups = from o in ctx.Query<Revenue.Order>()
+                     group o by o.CustomerId into g
+                     select new { g.Key, Total = g.Sum(x => x.Total) };
+        var byTotal = groups.OrderByDescending(g => g.Total, Nulls.First);
+        var agg = JsonNode.Parse(byTotal.TreeJson())!["order"]![0]!;
+        Assert.Equal((true, true, "SUM"), ((bool?)agg["desc"], (bool?)agg["nullsFirst"], (string?)agg["term"]!["aggregate"]!["fn"]));
+    }
+
+    [Fact]
     public async Task WhatTheTranslationRefusesIsQueryInvalidAndNothingIsSent()
     {
         var platform = new FakeSyscalls(_ => new SyscallResult { Ok = new Empty() });

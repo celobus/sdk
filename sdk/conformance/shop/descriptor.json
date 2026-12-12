@@ -44,7 +44,16 @@
       "roles": []
     }
   ],
-  "capabilities": [],
+  "capabilities": [
+    {
+      "agents": [
+        "crm.helper",
+        "billing.clerk"
+      ],
+      "name": "agents:call",
+      "reason": "Hands a customer's questions to the CRM's helper and a refund to billing's clerk."
+    }
+  ],
   "connections": [
     {
       "description": "The model provider the order helper runs on.",

@@ -185,6 +185,73 @@ pub(crate) fn required_without_default(d: &Descriptor, name: &str) -> Option<Str
     walk(d, name, &mut vec![])
 }
 
+impl V {
+    /// The agents of `agents:call` (`capabilities[agents:call].agents`): `*` alone or `<plugin>.<name>` of another
+    /// plugin's agent, each once, at most [`celobus_manifest::MAX_CALLS_AGENTS`], the capability declared once; no
+    /// other capability names agents.
+    fn agents_call(&mut self, d: &Descriptor, c: &crate::Capability, p: &str, i: usize) {
+        if c.name != "agents:call" {
+            if !c.agents.is_empty() {
+                self.push(Error::new(
+                    "E_CAPABILITY_SCOPE",
+                    format!("{p}.agents"),
+                    format!("{} names no agents", c.name),
+                ));
+            }
+            return;
+        }
+        let help = "\"*\" for every agent of every installed plugin, or <plugin>.<agent> of each agent of another \
+                    plugin; its own agents need no entry";
+        if d.capabilities[..i].iter().any(|x| x.name == c.name) {
+            self.push(
+                Error::new(
+                    "E_CAPABILITY_SCOPE",
+                    p.to_string(),
+                    "agents:call is declared twice",
+                )
+                .help("list every agent in one agents:call"),
+            );
+            return;
+        }
+        if c.agents.is_empty() {
+            self.push(
+                Error::new(
+                    "E_CAPABILITY_SCOPE",
+                    format!("{p}.agents"),
+                    "agents:call names the agents of other plugins it starts and messages",
+                )
+                .help(help),
+            );
+        }
+        if c.agents.len() > celobus_manifest::MAX_CALLS_AGENTS {
+            self.push(
+                Error::new(
+                    "E_CAPABILITY_SCOPE",
+                    format!("{p}.agents"),
+                    format!(
+                        "{} agents; agents:call names at most {}",
+                        c.agents.len(),
+                        celobus_manifest::MAX_CALLS_AGENTS
+                    ),
+                )
+                .help("name all of them with \"*\""),
+            );
+        }
+        for (j, a) in c.agents.iter().enumerate() {
+            if let Some(why) = celobus_manifest::calls_agent_error(&c.agents, j, Some(&d.id)) {
+                self.push(
+                    Error::new(
+                        "E_CAPABILITY_SCOPE",
+                        format!("{p}.agents[{j}]"),
+                        format!("{a:?} {why}"),
+                    )
+                    .help(help),
+                );
+            }
+        }
+    }
+}
+
 /// snake_case (for the other modules' names).
 pub(crate) fn snake(s: &str) -> bool {
     snake_ok(s)
@@ -372,6 +439,7 @@ impl V {
                     .help("say why the plugin needs it; the install screen shows it to the admin"),
                 );
             }
+            self.agents_call(d, c, &p, i);
         }
         for (i, a) in d.agents.iter().enumerate() {
             let p = format!("agents[{}]", at(&a.name, i));

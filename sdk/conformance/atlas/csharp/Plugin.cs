@@ -399,6 +399,9 @@ public static class AtlasPlugin
         .Role(Roles.Manager)
         .Scope(Scopes.Propose)
         .Scope(Scopes.Sensitive)
+        // the sessions screen offers every agent of the workspace the person may call
+        .Capability(Capability.AgentsCall, "Its sessions screen offers every agent the person may call.")
+        .CallsAgents("*")
         .DependsOn("crm", "UpdateLead")
         .Reads("crm", [new DependencyRead("lead", [new ReadField("id", "ref:crm.lead"), new ReadField("name", "string")])])
         .Entity<Offer>()

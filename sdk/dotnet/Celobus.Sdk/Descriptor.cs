@@ -24,6 +24,44 @@ internal static partial class Descriptor
     private static readonly string[] DefaultLabels = ["name", "title", "number"];
 
     /// <summary>
+    /// The names no plugin may take, the ids an entry of <c>agents:call</c> cannot name: the platform's scope areas, the
+    /// platform's own words, and every name starting with <c>pg</c>.
+    /// </summary>
+    private static readonly HashSet<string> ReservedPluginNames =
+    [
+        "core", "system", "workspace", "mcp", "lake", "olap", "dev", "registry", "realtime", "graphql", "platform", "admin",
+        "push", "celobus", "ui", "placement", "organization", "id", "plugin", "sys", "api", "app", "auth", "sdk", "cell",
+        "public", "internal",
+    ];
+
+    /// <summary>The most agents <c>agents:call</c> names.</summary>
+    private const int MaxCallsAgents = 32;
+
+    private const string CallsAgentsHelp =
+        "\"*\" for every agent of every installed plugin, or <plugin>.<agent> of each agent of another plugin; its own agents need no entry";
+
+    /// <summary>
+    /// What is wrong with entry <paramref name="i"/> of the agents of <c>agents:call</c>, to follow the entry: <c>*</c>
+    /// alone (every agent of every installed plugin), or <c>&lt;plugin&gt;.&lt;name&gt;</c> of an agent of another plugin
+    /// (<paramref name="own"/>: this plugin's id), each once.
+    /// </summary>
+    internal static string? CallsAgentError(IReadOnlyList<string> entries, int i, string own)
+    {
+        var s = entries[i];
+        if (entries.Take(i).Contains(s)) return "is listed twice";
+        if (s == "*") return entries.Count > 1 ? "stands alone: \"*\" already names every agent of every installed plugin" : null;
+        var dot = s.IndexOf('.');
+        var plugin = dot < 0 ? "" : s[..dot];
+        var name = dot < 0 ? "" : s[(dot + 1)..];
+        var shape = PluginId().IsMatch(plugin);
+        if (dot >= 0 && name == "*" && shape)
+            return "names every agent of a plugin: name each agent (<plugin>.<agent>), or \"*\" for all";
+        var pluginOk = shape && !ReservedPluginNames.Contains(plugin) && !plugin.StartsWith("pg", StringComparison.Ordinal);
+        if (dot < 0 || !pluginOk || !CalledAgentName().IsMatch(name)) return "is not \"*\" or <plugin>.<agent>";
+        return plugin == own ? "is an agent of this plugin: its own agents need no entry" : null;
+    }
+
+    /// <summary>
     /// Names the plugin in the screens' and overlays' params and state that hold its own entities' ids: the builders
     /// spell them <c>ref:.&lt;entity&gt;</c>, and they become <c>ref:&lt;plugin&gt;.&lt;entity&gt;</c>.
     /// </summary>
@@ -104,10 +142,33 @@ internal static partial class Descriptor
                     ["entity"] = Names.Snake(b.Entity.Name),
                     ["ops"] = Strings(b.Ops),
                 })]);
+            // the agents of agents:call: `*` alone, or <plugin>.<name> of other plugins' agents, each once, at most 32
+            if (c.Name == "agents:call")
+            {
+                if (p.Capabilities.Take(i).Any(x => x.Capability.Name == "agents:call"))
+                    Error("E_CAPABILITY_SCOPE", $"capabilities[{i}]", "agents:call is declared twice (list every agent in one agents:call)");
+                else
+                {
+                    var called = p.CallsAgents;
+                    if (called.Count == 0)
+                        Error("E_CAPABILITY_SCOPE", $"capabilities[{i}].agents",
+                            $"agents:call names the agents of other plugins it starts and messages ({CallsAgentsHelp})");
+                    if (called.Count > MaxCallsAgents)
+                        Error("E_CAPABILITY_SCOPE", $"capabilities[{i}].agents",
+                            $"{called.Count} agents; agents:call names at most {MaxCallsAgents} (name all of them with \"*\")");
+                    for (var j = 0; j < called.Count; j++)
+                        if (CallsAgentError(called, j, p.Id) is { } why)
+                            Error("E_CAPABILITY_SCOPE", $"capabilities[{i}].agents[{j}]", $"\"{called[j]}\" {why} ({CallsAgentsHelp})");
+                }
+                // written only when declared
+                if (p.CallsAgents.Count > 0) capability["agents"] = Strings(p.CallsAgents);
+            }
             capabilities.Add(capability);
         }
         if (p.Bypass.Count > 0 && p.Capabilities.All(x => x.Capability.Name != "authz:bypass"))
             Error("E_CAPABILITY_SCOPE", "capabilities", "a bypass scope needs the capability authz:bypass");
+        if (p.CallsAgents.Count > 0 && p.Capabilities.All(x => x.Capability.Name != "agents:call"))
+            Error("E_CAPABILITY_SCOPE", "capabilities", "the agents of .CallsAgents(..) need the capability agents:call");
 
         var agents = new JsonArray();
         foreach (var a in p.Agents)
@@ -409,9 +470,9 @@ internal static partial class Descriptor
                 var columns = new JsonArray();
                 foreach (var c in ix.Columns)
                 {
-                    var parts = c.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                    var column = new JsonObject { ["name"] = Names.Snake(parts.Length > 0 ? parts[0] : "") };
-                    if (parts.Length > 1 && parts[1].Equals("desc", StringComparison.OrdinalIgnoreCase)) column["desc"] = true;
+                    var column = IndexColumn(c, out var bad);
+                    if (bad) Error("E_IDX_COLUMN", $"{path}.indexes[{indexes.Count}].columns[{columns.Count}]",
+                        $"`{c}`: a column is followed by asc or desc, then nulls first or nulls last");
                     columns.Add(column);
                 }
                 var index = new JsonObject { ["columns"] = columns };
@@ -831,6 +892,36 @@ internal static partial class Descriptor
             models.Add(model);
         }
         return models;
+    }
+
+    /// <summary>
+    /// A column of an entity's index, <c>"&lt;Prop&gt; [asc|desc] [nulls first|nulls last]"</c>: its snake_case name,
+    /// <c>desc</c> and <c>nulls_first</c> when set; <paramref name="bad"/> when other words follow the name.
+    /// </summary>
+    private static JsonObject IndexColumn(string spec, out bool bad)
+    {
+        static bool Is(string w, string word) => w.Equals(word, StringComparison.OrdinalIgnoreCase);
+        var words = spec.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var column = new JsonObject { ["name"] = Names.Snake(words.Length > 0 ? words[0] : "") };
+        var rest = words.Skip(1).ToArray();
+        if (rest.Length > 0 && (Is(rest[0], "asc") || Is(rest[0], "desc")))
+        {
+            if (Is(rest[0], "desc")) column["desc"] = true;
+            rest = rest[1..];
+        }
+        bad = false;
+        switch (rest)
+        {
+            case []:
+                break;
+            case [var n, var w] when Is(n, "nulls") && (Is(w, "first") || Is(w, "last")):
+                if (Is(w, "first")) column["nulls_first"] = true;
+                break;
+            default:
+                bad = true;
+                break;
+        }
+        return column;
     }
 
     /// <summary>
@@ -1416,6 +1507,9 @@ internal static partial class Descriptor
 
     [GeneratedRegex("^[a-z][a-z0-9_]{0,62}$")]
     private static partial Regex SqlName();
+
+    [GeneratedRegex("^[a-z][a-z0-9_]{0,62}$")]
+    private static partial Regex CalledAgentName();
 
     [GeneratedRegex("^[a-z][a-z0-9_]{0,31}$")]
     private static partial Regex KindName();

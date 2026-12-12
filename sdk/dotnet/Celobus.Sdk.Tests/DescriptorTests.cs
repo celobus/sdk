@@ -221,6 +221,118 @@ public class DescriptorTests
             Assert.True(f!["unique"] is null && f["index"] is null && f["encrypted"] is null, f["name"]!.GetValue<string>());
     }
 
+    [Entity]
+    [Index("DueAt desc nulls first", "Title asc nulls last", "CreatedAt")]
+    [Index("DueAt NULLS FIRST")]
+    public sealed partial record Chore(Id<Chore> Id, string Title, DateTimeOffset? DueAt);
+
+    [Entity]
+    [Index("DueAt nulls")]
+    [Index("DueAt first", "Title desc foo", "Title nulls first desc", "Title asc desc")]
+    public sealed partial record BadChore(Id<BadChore> Id, string Title, DateTimeOffset? DueAt);
+
+    [Fact]
+    public void AnIndexColumnSaysItsDirectionAndWhereItsNullsGo()
+    {
+        var plugin = Plugin.Create("chores").Version("1.0.0").Entity<Chore>();
+        Assert.Empty(plugin.Check());
+        var indexes = JsonNode.Parse(plugin.DescriptorJson())!["entities"]![0]!["indexes"];
+        var expected = JsonNode.Parse("""
+            [{"columns":[{"name":"due_at","desc":true,"nulls_first":true},{"name":"title"},{"name":"created_at"}]},
+             {"columns":[{"name":"due_at","nulls_first":true}]}]
+            """);
+        Assert.True(JsonNode.DeepEquals(expected, indexes), indexes!.ToJsonString());
+    }
+
+    [Fact]
+    public void AnIndexColumnRefusesOtherWords()
+    {
+        var errors = Plugin.Create("chores").Version("1.0.0").Entity<BadChore>().Check()
+            .Where(e => e.Code == "E_IDX_COLUMN").ToList();
+        Assert.Equal(
+            ["entities.bad_chore.indexes[0].columns[0]", "entities.bad_chore.indexes[1].columns[0]",
+             "entities.bad_chore.indexes[1].columns[1]", "entities.bad_chore.indexes[1].columns[2]",
+             "entities.bad_chore.indexes[1].columns[3]"],
+            errors.Select(e => e.Path).ToArray());
+        Assert.Contains("a column is followed by asc or desc, then nulls first or nulls last", errors[0].Message);
+    }
+
+    [Fact]
+    public void AgentsCallNamesTheAgentsOfOtherPlugins()
+    {
+        var every = Plugin.Create("shop").Version("1.0.0")
+            .Capability(Capability.AgentsCall, "Offers every agent the person may call.")
+            .CallsAgents("*");
+        Assert.Empty(every.Check());
+        var caps = JsonNode.Parse(every.DescriptorJson())!["capabilities"];
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(
+            """[{ "name": "agents:call", "reason": "Offers every agent the person may call.", "agents": ["*"] }]"""), caps),
+            caps!.ToJsonString());
+        // several calls add up; another capability names no agents
+        var narrow = Plugin.Create("shop").Version("1.0.0")
+            .Capability(Capability.PushSend, "Tells clerks of new orders.")
+            .Capability(Capability.AgentsCall, "Hands questions to the CRM's helper and billing's clerk.")
+            .CallsAgents("crm.helper")
+            .CallsAgents("billing.clerk");
+        Assert.Empty(narrow.Check());
+        caps = JsonNode.Parse(narrow.DescriptorJson())!["capabilities"];
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""
+            [
+              { "name": "push:send", "reason": "Tells clerks of new orders." },
+              { "name": "agents:call", "reason": "Hands questions to the CRM's helper and billing's clerk.",
+                "agents": ["crm.helper", "billing.clerk"] }
+            ]
+            """), caps), caps!.ToJsonString());
+        // a plugin without it writes no agents
+        var hello = JsonNode.Parse(HelloPlugin.Define().DescriptorJson())!["capabilities"]!.AsArray();
+        Assert.Equal(2, hello.Count);
+        Assert.All(hello, c => Assert.Null(c!["agents"]));
+
+        string[] Errors(params string[] agents) => [.. Plugin.Create("shop").Version("1.0.0")
+            .Capability(Capability.AgentsCall, "Asks other plugins' agents.")
+            .CallsAgents(agents)
+            .Check()
+            .Select(e => $"{e.Code} {e.Path}")];
+        static string At(int j) => $"E_CAPABILITY_SCOPE capabilities[0].agents[{j}]";
+        foreach (var (agents, expected) in new (string[], string[])[]
+        {
+            (["crm.*"], [At(0)]),
+            (["crm"], [At(0)]),
+            (["helper"], [At(0)]),
+            (["shop.helper"], [At(0)]),
+            (["platform.helper"], [At(0)]),
+            (["lake.helper"], [At(0)]),
+            (["pgstore.helper"], [At(0)]),
+            (["Crm.helper"], [At(0)]),
+            (["crm.Helper"], [At(0)]),
+            (["crm.help-er"], [At(0)]),
+            (["crm.helper.x"], [At(0)]),
+            (["crm.helper", "crm.helper"], [At(1)]),
+            (["*", "crm.helper"], [At(0)]),
+            (["*", "*"], [At(0), At(1)]),
+            ([], ["E_CAPABILITY_SCOPE capabilities[0].agents"]),
+            ([.. Enumerable.Range(0, 33).Select(i => $"crm.agent{i}")], ["E_CAPABILITY_SCOPE capabilities[0].agents"]),
+            ([.. Enumerable.Range(0, 32).Select(i => $"crm.agent{i}")], []),
+        })
+            Assert.True(expected.SequenceEqual(Errors(agents)), $"{string.Join(",", agents)}: {string.Join("; ", Errors(agents))}");
+        // the messages say what is wrong and how to name the agents
+        var own = Assert.Single(Plugin.Create("shop").Version("1.0.0")
+            .Capability(Capability.AgentsCall, "Asks.").CallsAgents("shop.helper").Check());
+        Assert.StartsWith("\"shop.helper\" is an agent of this plugin: its own agents need no entry", own.Message);
+        // agents need the capability; the capability is declared once, with a reason
+        var missing = Assert.Single(Plugin.Create("shop").Version("1.0.0").CallsAgents("crm.helper").Check());
+        Assert.Equal(("E_CAPABILITY_SCOPE", "capabilities", "the agents of .CallsAgents(..) need the capability agents:call"),
+            (missing.Code, missing.Path, missing.Message));
+        var twice = Plugin.Create("shop").Version("1.0.0")
+            .Capability(Capability.AgentsCall, "Asks the CRM.")
+            .Capability(Capability.AgentsCall, "Asks billing.")
+            .CallsAgents("crm.helper")
+            .Check();
+        Assert.Equal(["E_CAPABILITY_SCOPE capabilities[1]"], twice.Select(e => $"{e.Code} {e.Path}"));
+        var reasonless = Plugin.Create("shop").Version("1.0.0").Capability(Capability.AgentsCall, " ").CallsAgents("*").Check();
+        Assert.Equal(["E_CAPABILITY_REASON"], reasonless.Select(e => e.Code));
+    }
+
     [Fact]
     public void CollectsDefinitionErrors()
     {

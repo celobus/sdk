@@ -106,8 +106,9 @@ pub use identity::{
 };
 pub use jobs::{Enqueued, Job, JobInfo, Jobs, Retry, RunState};
 pub use lake::{
-    Lake, Layer, Load, Loaded, Model, OnDuplicate, Refresh, RefreshPolicy, Refreshed, Snapshot,
-    Ticket, TicketState, TicketStatus, VisibilityToken, Visible, WaitVisible, Written,
+    Lake, LakeColumn, LakeRows, LakeSql, Layer, Load, Loaded, Model, OnDuplicate, Refresh,
+    RefreshPolicy, Refreshed, Snapshot, Ticket, TicketState, TicketStatus, VisibilityToken,
+    Visible, WaitVisible, Written,
 };
 pub use message::{Call, Entity, Enum, FieldValue, Message};
 pub use notify::Notifications;

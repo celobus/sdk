@@ -654,7 +654,7 @@ interface Tree {
 }
 
 /** Where the query was composed: the first frame of the stack outside the SDK (`src/report.ts:52`). */
-function callerSource(): string {
+export function callerSource(): string {
   const sdk = new URL(".", import.meta.url).pathname;
   const lines = (new Error().stack ?? "").split("\n").slice(1);
   for (const line of lines) {

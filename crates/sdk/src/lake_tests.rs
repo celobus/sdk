@@ -416,3 +416,81 @@ async fn a_system_context_s_write_carries_its_reason() {
         .collect();
     assert_eq!(reasons, ["", "payment webhook"]);
 }
+
+/// A row of lake SQL as a message.
+#[derive(Message, Clone, Debug, PartialEq)]
+pub struct SkuTotal {
+    pub sku: String,
+    pub total: Decimal,
+    pub n: i64,
+    pub last_seen: Option<Timestamp>,
+    pub raw: Vec<u8>,
+}
+
+#[tokio::test]
+async fn lake_sql_reads_as_the_caller_and_answers_its_columns() {
+    let (ctx, seen) = ctx_with(|call| match call {
+        syscall::Call::LakeSql(_) => Ok(syscall_result::Result::LakeSqlRows(pb::LakeSqlRows {
+            columns: vec![
+                pb::LakeSqlColumn {
+                    name: "sku".into(),
+                    r#type: "VARCHAR".into(),
+                },
+                pb::LakeSqlColumn {
+                    name: "total".into(),
+                    r#type: "DECIMAL(38,18)".into(),
+                },
+            ],
+            // as the platform writes them: a decimal's exact text, a timestamp in RFC 3339, a blob in base64
+            rows: vec![bytes::Bytes::from(
+                r#"{"sku":"a","total":"1234567890.123456789012345678","n":9007199254740993,"last_seen":"2026-01-02T03:04:05.500000Z","raw":"AP8="}"#,
+            )],
+            cut: true,
+        })),
+        _ => Err(("unavailable: not here".into(), None)),
+    });
+    let out = ctx
+        .lake()
+        .sql(
+            "select sku, sum(on_hand) as total from core.retail_stock where day >= $1 group by sku",
+        )
+        .bind("2026-01-01")
+        .bind(2)
+        .rows::<SkuTotal>()
+        .await
+        .unwrap();
+    assert!(out.cut);
+    assert_eq!(out.columns[1].type_name, "DECIMAL(38,18)");
+    let r = &out.rows[0];
+    assert_eq!(r.total.to_string(), "1234567890.123456789012345678");
+    assert_eq!(r.n, 9_007_199_254_740_993);
+    assert_eq!(
+        r.last_seen.unwrap().to_rfc3339(),
+        "2026-01-02T03:04:05.500+00:00"
+    );
+    assert_eq!(r.raw, vec![0, 255]);
+    let json = ctx.lake().sql("select 1").json().await.unwrap();
+    assert_eq!(json.rows[0]["sku"], "a");
+    let calls = seen.lock().unwrap().clone();
+    let syscall::Call::LakeSql(sent) = &calls[0] else {
+        panic!("not lake SQL")
+    };
+    assert_eq!(
+        serde_json::from_slice::<Value>(&sent.params).unwrap(),
+        json!(["2026-01-01", 2])
+    );
+    assert!(sent.source.contains("lake_tests.rs:"), "{}", sent.source);
+    assert_eq!(sent.as_system, "");
+    // in the system context
+    ctx.as_system("a nightly report")
+        .lake()
+        .sql("select 1")
+        .json()
+        .await
+        .unwrap();
+    let calls = seen.lock().unwrap().clone();
+    let syscall::Call::LakeSql(sys) = &calls[2] else {
+        panic!("not lake SQL")
+    };
+    assert_eq!(sys.as_system, "a nightly report");
+}

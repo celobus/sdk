@@ -334,6 +334,8 @@ export {
   type Written,
   type RefreshOptions,
   type Refreshed,
+  type LakeColumn,
+  type LakeRows,
 } from "./lake.js";
 export {
   Workspace,

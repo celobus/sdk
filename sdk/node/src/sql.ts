@@ -13,14 +13,14 @@ export type SqlRow = Record<string, unknown>;
  * text (a value carries no type of its own, so `'42'` and `42` are the same),
  * `undefined` is null, an object or array its JSON.
  */
-export function sqlParams(params: readonly unknown[]): Buffer {
+export function sqlParams(params: readonly unknown[], call = "ctx.sql()"): Buffer {
   try {
     const text = JSON.stringify(params.map((v) => (v === undefined ? null : v)), (_key, v: unknown) =>
       typeof v === "bigint" ? v.toString() : v,
     );
     return Buffer.from(text, "utf8");
   } catch (e) {
-    throw internal(new Error(`ctx.sql(): a parameter is not JSON: ${(e as Error).message}`));
+    throw internal(new Error(`${call}: a parameter is not JSON: ${(e as Error).message}`));
   }
 }
 

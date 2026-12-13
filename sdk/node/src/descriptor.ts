@@ -352,6 +352,7 @@ export const RESERVED_IDS = [
 ];
 export const CAPABILITIES = [
   "authz:bypass", "identity:manage", "push:send", "sql:write", "sql:unsafe", "blobs:use", "mcp:tools", "agents:call",
+  "lake:sql",
 ];
 /**
  * The names no plugin may take, the ids an entry of `agents:call` cannot name: the platform's scope areas, the

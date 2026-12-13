@@ -46,6 +46,7 @@ public static class JobsdemoPlugin
             a.Create(Member);
         })
         .Capability(Capability.AuthzBypass, "The lake's models copy the estimates and the budgets")
+        .Capability(Capability.LakeSql, "Answers members' questions about the lake in SQL")
         .Bypass<Estimate>(Perm.Read)
         .Bypass<Budget>(Perm.Read)
         .Endpoint<CreateTask>()
@@ -62,6 +63,7 @@ public static class JobsdemoPlugin
         .Endpoint<StageDays>()
         .Endpoint<SettleWrites>()
         .Endpoint<WaitVisible>()
+        .Endpoint<AskLake>()
         .Job<ProcessTaskJob>()
         .Job<ImportFileJob>()
         .Job<DailyReportJob>()

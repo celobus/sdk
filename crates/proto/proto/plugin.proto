@@ -117,6 +117,7 @@ message Syscall {
     WorkspaceCall workspace_call = 61;      // a workspace operation as the request's caller
     LakeSettle lake_settle = 62;
     AnalyticsWaitVisible analytics_wait_visible = 63;
+    LakeSql lake_sql = 64;
   }
 }
 
@@ -575,6 +576,72 @@ message LakeSettle {
 }
 message LakeSettled {
   bytes token = 1;
+}
+
+// SQL over the Data Lakehouse (`ctx.lake().sql(..)`): one statement that reads
+// (`select`, `with`), in DuckDB's SQL, as the caller of the request (`request_id`; in an agent's run in delegated mode,
+// the person it acts for). The plugin declares the capability `lake:sql` with a reason; without it every call is
+// `capability_missing`. `params` is a JSON array: `$1` is its first value (a string, a number, `true`, `false`,
+// `null`; an object or a list is its JSON text), at most 64 KiB each; a value never becomes SQL. A value carries no
+// type of its own: it takes the type of what it is compared with (`day >= $1` with `"2026-01-01"` reads a date);
+// where that is ambiguous, cast it (`$1::BIGINT + 5`).
+//  * Names: a lake table is `<layer>.<plugin>_<table>` (`raw.shop_orders`), an entity's history the view
+//    `<layer>.<plugin>_<entity>` (each version of a row with `valid_from` and `valid_to`): the names outside readers
+//    see too. An unqualified name (`shop_orders`) is looked up in the layers of what the caller reads; `lake.` before a
+//    name is allowed.
+//  * Who reads what: the caller reads the plugin's own lake tables and histories one of whose read roles it holds
+//    (`<plugin>.<role>`), and another plugin's that this plugin declares it reads (`dependencies[].lake`) and its
+//    owner exports, when the caller holds one of its read roles. A system context (`as_system`) reads only the plugin's
+//    own that are declared to be read so (the descriptor's `system_read`), and each such read is recorded in
+//    the workspace's audit. A call without a caller (a job's run that carries none) reads only in a system context
+//    (`permission_denied` otherwise).
+//  * What a statement may use: joins, subqueries, CTEs (recursive too), set operations, window functions, `range`,
+//    `generate_series` and `unnest` as tables, and DuckDB's scalar, aggregate and window functions of an allow-list.
+//    `format()` takes PostgreSQL's template (`%s`, `%I`, `%L`), `~` is a regular expression's match, `7 / 2` is
+//    `3.5` (`//` divides integers).
+//    Refused: anything but one read; catalogs (`information_schema`, `pg_catalog`, DuckDB's own), files and URLs,
+//    extensions, settings and variables, other databases, time travel, spatial functions. What a statement makes is
+//    bounded: a value made by `repeat` or in one row at most 64 KiB, the values made over many rows by the engine's
+//    memory.
+//  * The answer, LakeSqlRows: the columns (name and DuckDB type) and the rows, each one JSON object of the columns by
+//    name: a timestamp as RFC 3339 text in UTC (`2026-01-02T03:04:05.500000Z`; one without a time zone is read as
+//    UTC), a decimal as its exact text without trailing zeros (`"17.5"`, `"100"`), a blob as base64, integers and
+//    floats as numbers (an integer past 2^53 loses digits in JavaScript: cast it to text), text, `true`/`false`,
+//    `null`, dates (`2026-01-02`), intervals (`3 days`), a geometry as its WKT (`POINT (1 2)`), NaN and the
+//    infinities as the strings `"NaN"`, `"Infinity"`, `"-Infinity"`. Lists are arrays, structs and maps objects, the
+//    values in them as DuckDB's `to_json` writes them (a timestamp `2026-01-02 03:04:05.5+00`, a decimal a number):
+//    `unnest` them or cast to text for the forms above. A column whose name an earlier column has is
+//    renamed with a suffix (`id_1`); an unnamed one is named as PostgreSQL names it (`count`, `?column?`). At most
+//    10,000 rows and 4 MiB of row text: past either, the rows read so far and `cut` (a statement with a `limit` of its
+//    own reads no more than it needs); one row alone may be larger, up to 60 MiB (`query_response_limit` past it).
+//  * Limits: 10 s (`lake_time_limit`), the memory of the lake's engine (`lake_memory_limit`), four lake queries of the
+//    workspace at once (`lake_busy`, after a short wait); a statement of at most 1 MiB; it runs apart from any
+//    declared transaction; `unavailable` when the workspace has no lake, or the engine failed otherwise (retry).
+//  * Errors say what to change: `invalid` (a syntax error with its place, `at character 15`; a statement that
+//    does not read; a function, type, column or form not offered; a table or history the caller cannot name, with the
+//    names it can; a value too large; a regular expression that would work too long), `permission_denied` (a lake
+//    table or history that exists but whose read roles the caller does not hold, or that this plugin does not declare
+//    or its owner does not export, naming which; a call with neither a caller nor a system context),
+//    `capability_missing` (the plugin does not declare `lake:sql`; a system context's read of what is not declared
+//    to be read so, or of another plugin's).
+message LakeSql {
+  uint64 request_id = 1;
+  string query = 2;
+  bytes params = 3;      // a JSON array, `[]` or empty for none
+  string as_system = 4;
+  // where the statement was composed (`src/endpoints.rs:52`): the platform logs it with a slow or refused statement
+  string source = 5;
+}
+
+message LakeSqlRows {
+  repeated LakeSqlColumn columns = 1;
+  repeated bytes rows = 2;   // one JSON object per row, its columns by name
+  bool cut = 3;              // more rows than 10,000 or 4 MiB: the rows read so far
+}
+
+message LakeSqlColumn {
+  string name = 1;
+  string type = 2;           // DuckDB's type (`BIGINT`, `VARCHAR`, `DECIMAL(38,18)`, `TIMESTAMP WITH TIME ZONE`)
 }
 
 // Runs the model of one of the calling plugin's lake tables (`ctx.lake().refresh::<T>()`)
@@ -1825,6 +1892,7 @@ message SyscallResult {
     WorkspaceCallResult workspace_call = 40;    // WorkspaceCall
     LakeSettled lake_settled = 42;              // LakeSettle
     AnalyticsVisible analytics_visible = 43;    // AnalyticsWaitVisible
+    LakeSqlRows lake_sql_rows = 44;             // LakeSql
   }
   DbErrorDetails error_details = 17;        // with some `error` codes of the Db* calls
   // whether calling again can succeed, for the codes the platform knows (see ErrorClass)

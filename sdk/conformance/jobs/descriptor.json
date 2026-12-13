@@ -18,6 +18,10 @@
         }
       ],
       "reason": "The lake's models copy the estimates and the budgets"
+    },
+    {
+      "name": "lake:sql",
+      "reason": "Answers members' questions about the lake in SQL"
     }
   ],
   "contract": 2,
@@ -235,6 +239,21 @@
       "input": "WaitVisibleRequest",
       "name": "WaitVisible",
       "output": "WaitVisibleReply",
+      "roles": [
+        "member"
+      ],
+      "scopes": [
+        "write"
+      ],
+      "timeout_ms": 30000
+    },
+    {
+      "auth": "user",
+      "description": "Runs a statement over the lake as its caller.",
+      "idempotency": "off",
+      "input": "AskLakeRequest",
+      "name": "AskLake",
+      "output": "AskLakeReply",
       "roles": [
         "member"
       ],
@@ -2052,6 +2071,84 @@
       ],
       "kind": "message",
       "name": "WaitVisibleReply"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "sql",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "since",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "system",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        }
+      ],
+      "kind": "message",
+      "name": "AskLakeRequest"
+    },
+    {
+      "description": "",
+      "fields": [
+        {
+          "description": "",
+          "name": "rows",
+          "number": 1,
+          "optional": false,
+          "repeated": false,
+          "type": "int32"
+        },
+        {
+          "description": "",
+          "name": "cut",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "bool"
+        },
+        {
+          "description": "",
+          "name": "columns",
+          "number": 3,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "sku",
+          "number": 4,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "total",
+          "number": 5,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        }
+      ],
+      "kind": "message",
+      "name": "AskLakeReply"
     },
     {
       "description": "",

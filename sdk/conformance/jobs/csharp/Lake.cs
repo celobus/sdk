@@ -52,6 +52,17 @@ public sealed partial record LoadStageDaysReply(string Ticket, string State, lon
 // Token: what the request wrote, as text: a reader waits on it
 [Message] public sealed partial record SettleWritesReply(string Token);
 
+/// <param name="Sql">One statement that reads, `$1` the day `Since`.</param>
+/// <param name="System">In the plugin's system context.</param>
+[Message] public sealed partial record AskLakeRequest(string Sql, string Since, bool System);
+
+/// <param name="Columns">Each column as `name TYPE`, joined by `, `.</param>
+/// <param name="Sku">The first row's sku and total (a decimal's text; "" for none).</param>
+[Message] public sealed partial record AskLakeReply(int Rows, bool Cut, string Columns, string Sku, string Total);
+
+/// <summary>A row of the conformance statement.</summary>
+[Message] public sealed partial record SkuTotal(string Sku, decimal Total);
+
 // DeadlineMs: at most this long (0: until the request's deadline)
 [Message] public sealed partial record WaitVisibleRequest(string Token, long DeadlineMs);
 // Run: the refresh run that built the last of it
@@ -313,6 +324,22 @@ public sealed class SettleWrites : Endpoint<SettleWritesRequest, SettleWritesRep
 
     public override async Task<SettleWritesReply> Handle(Ctx ctx, SettleWritesRequest req) =>
         new((await ctx.Lake().SettleAsync()).ToString());
+}
+
+/// <summary>Lake SQL as the caller, or in the plugin's system context: the statement's rows, read as records.</summary>
+public sealed class AskLake : Endpoint<AskLakeRequest, AskLakeReply>
+{
+    public override void Configure(EndpointOptions e) =>
+        e.Describe("Runs a statement over the lake as its caller.").Roles(JobsdemoPlugin.Member);
+
+    public override async Task<AskLakeReply> Handle(Ctx ctx, AskLakeRequest req)
+    {
+        var on = req.System ? ctx.AsSystem("The nightly report") : ctx;
+        var out_ = await on.Lake().Sql<SkuTotal>(req.Sql, req.Since);
+        var first = out_.Rows.Count > 0 ? out_.Rows[0] : null;
+        return new(out_.Rows.Count, out_.Cut, string.Join(", ", out_.Columns.Select(c => $"{c.Name} {c.Type}")),
+            first?.Sku ?? "", first?.Total.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "");
+    }
 }
 
 /// <summary>Waits until what the token names is visible to the plugin's analytic reads.</summary>

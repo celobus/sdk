@@ -6,8 +6,8 @@
 # `jobsdemo` (background jobs with and without roles, a singleton and a coalesced enqueue, analytic views and the Data Lakehouse, a dependency's api connection
 # in uses_connections; geodata: a layer `geo` with the lake tables `district` and `poi` of geometry columns, the models
 # `poi_per_district` (a spatial join) and `district_shape` (area and simplify), the entities `place` and `zone` with
-# geometry fields (`zone.area` with a spatial index) and the analytic-only view `place_zone` over a spatial join; in
-# sdk/conformance/jobs),
+# geometry fields (`zone.area` with a spatial index) and the analytic-only view `place_zone` over a spatial join; lake
+# SQL as the caller and in the system context, with the capability `lake:sql`; in sdk/conformance/jobs),
 # `prefs` (settings, in sdk/conformance/settings; with `--form` it lays its settings form out by hand, with catalog
 # texts (a UI of texts only), and checks each change, and must equal descriptor-form.json there) and
 # `atlas` (catalog revision 4: time travel with every read, control, grain and option, compare on charts and maps,
@@ -35,7 +35,8 @@
 # last, rows), the answers, the lake query (engine LAKE, the tree of sdk/conformance/query/lake.json), the refreshes of
 # the models (table, partition filter, the refusals' statuses), the history reads (whole and per day), a write of
 # districts with GeoJSON boundaries and the spatial lake query of sdk/conformance/query/geo_near.json (the nearest
-# pharmacies, read back as ids, GeoJSON points and metres); it needs
+# pharmacies, read back as ids, GeoJSON points and metres), lake SQL (the statement, its parameter, the system
+# context's reason; the columns and rows read back as records, cut; a refusal's status); it needs
 # cargo for every language. jobsdemo's descriptor holds a model of each kind of source, two histories and an entity
 # stored in OLAP with its load; the leg also requests the load, follows its ticket (a status, a wait) and maps every
 # refusal and failure code of loads.

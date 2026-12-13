@@ -1,5 +1,5 @@
 {
-  "about": "The lake calls of jobsdemo, the same from every SDK: each step is a request (`endpoint`, `body`) or a job's run (`job`, `run`, `attempt`, `payload`) a fake platform sends, and what the plugin must send and answer (`expect`): its answer, each LakeWrite chunk (its members, its rows counted, the first and last row as JSON, a text over 64 bytes as its length), each query (`query/lake.json` and `query/geo_near.json`: the shared trees) and each LakeRefresh (its table and partition filter). Each chunk lists its key rule (`onDuplicate`: the first chunk's REJECT by default, LAST when the body asks for `last`; later chunks UNSPECIFIED). The fake answers a chunk with write 41 and the rows so far, commits with `last`, skips an append keyed `seen` and refuses one keyed `busy` with lake_busy (transient), one keyed `partitions` with lake_partitions_limit, one keyed `dup` or a run's `run-dup#..` with lake_duplicate_key (permanent; two keys named of three, in the error's details, which the answer then lists), a run's `run-odd#..` with a code no SDK knows (permanent) and a run's `run-busy#..` with lake_busy (transient): a run's error lists whether it ended permanent; it answers a refresh of partitions with 2 stale partitions; it answers a refresh of task_hours, budget_copy and a whole open_by_day, refuses a refresh whose filter names no partition (invalid), and refuses the others each with a code of its own (lake_model_rows_limit, lake_model_parse, lake_model_changed, unavailable); it answers a history read with two changes of a task as objects and a query of poi with two pharmacies (an id, a GeoJSON point, metres); it answers a request for loads with the ticket t-1, pending, and follows a ticket by its id (t-1 is building until it is asked twice, then done; rows, time, dup, invalid, failed and blank failed with that code or none; busy and gone are refused), each request and ticket's state listed under `loads` (a step with `auto` is answered as a request of automatic loads: ticket none, run run-9, which a wait follows by run until it is done as t-2); it answers a refresh of poi_per_district (an automatic model) as asked for in run run-7, queued; it answers a settle with the token tok-1 (`settles` counts them) and a wait for visibility by the token (`visibles`, each token's text and the wait asked): tok-1 pending (quiet) the first time then visible in run-8, tok-fail failed (task_hours, lake_model_parse, permanent), slow pending (an open write) after the wait asked for; a step's `refuse` is the code the fake refuses its request for loads and its queries with. sdk/conformance/jobs/rust/tests/lake.rs runs it.",
+  "about": "The lake calls of jobsdemo, the same from every SDK: each step is a request (`endpoint`, `body`) or a job's run (`job`, `run`, `attempt`, `payload`) a fake platform sends, and what the plugin must send and answer (`expect`): its answer, each LakeWrite chunk (its members, its rows counted, the first and last row as JSON, a text over 64 bytes as its length), each query (`query/lake.json` and `query/geo_near.json`: the shared trees) and each LakeRefresh (its table and partition filter). Each chunk lists its key rule (`onDuplicate`: the first chunk's REJECT by default, LAST when the body asks for `last`; later chunks UNSPECIFIED). The fake answers a chunk with write 41 and the rows so far, commits with `last`, skips an append keyed `seen` and refuses one keyed `busy` with lake_busy (transient), one keyed `partitions` with lake_partitions_limit, one keyed `dup` or a run's `run-dup#..` with lake_duplicate_key (permanent; two keys named of three, in the error's details, which the answer then lists), a run's `run-odd#..` with a code no SDK knows (permanent) and a run's `run-busy#..` with lake_busy (transient): a run's error lists whether it ended permanent; it answers a refresh of partitions with 2 stale partitions; it answers a refresh of task_hours, budget_copy and a whole open_by_day, refuses a refresh whose filter names no partition (invalid), and refuses the others each with a code of its own (lake_model_rows_limit, lake_model_parse, lake_model_changed, unavailable); it answers a history read with two changes of a task as objects and a query of poi with two pharmacies (an id, a GeoJSON point, metres); it answers a request for loads with the ticket t-1, pending, and follows a ticket by its id (t-1 is building until it is asked twice, then done; rows, time, dup, invalid, failed and blank failed with that code or none; busy and gone are refused), each request and ticket's state listed under `loads` (a step with `auto` is answered as a request of automatic loads: ticket none, run run-9, which a wait follows by run until it is done as t-2); it answers a refresh of poi_per_district (an automatic model) as asked for in run run-7, queued; it answers a settle with the token tok-1 (`settles` counts them) and a wait for visibility by the token (`visibles`, each token's text and the wait asked): tok-1 pending (quiet) the first time then visible in run-8, tok-fail failed (task_hours, lake_model_parse, permanent), slow pending (an open write) after the wait asked for; it answers lake SQL with two rows of `sku` and `total` (a decimal's text), cut, each statement listed under `sqls` (its query, its parameters, its system context's reason); a step's `refuse` is the code the fake refuses its request for loads, its queries and its lake SQL with. sdk/conformance/jobs/rust/tests/lake.rs runs it.",
   "steps": [
     {
       "body": {
@@ -3942,6 +3942,94 @@
         "writes": []
       },
       "name": "a text that is no token: 400 invalid, nothing asked"
+    },
+    {
+      "name": "lake SQL as the caller: the statement and its parameter sent, the columns and rows read back, cut",
+      "endpoint": "AskLake",
+      "body": {
+        "sql": "select sku, sum(hours) as total from mart.jobsdemo_task_day where day >= $1 group by sku order by total desc",
+        "since": "2026-11-01",
+        "system": false
+      },
+      "expect": {
+        "answer": {
+          "body": {
+            "columns": "sku VARCHAR, total DECIMAL(38,18)",
+            "cut": true,
+            "rows": 2,
+            "sku": "a-1",
+            "total": "17.5"
+          },
+          "status": 200
+        },
+        "sqls": [
+          {
+            "asSystem": "",
+            "params": [
+              "2026-11-01"
+            ],
+            "query": "select sku, sum(hours) as total from mart.jobsdemo_task_day where day >= $1 group by sku order by total desc"
+          }
+        ],
+        "writes": []
+      }
+    },
+    {
+      "name": "lake SQL in the plugin's system context: the reason sent",
+      "endpoint": "AskLake",
+      "body": {
+        "sql": "select sku, sum(hours) as total from mart.jobsdemo_task_day where day >= $1 group by sku order by total desc",
+        "since": "2026-11-01",
+        "system": true
+      },
+      "expect": {
+        "answer": {
+          "body": {
+            "columns": "sku VARCHAR, total DECIMAL(38,18)",
+            "cut": true,
+            "rows": 2,
+            "sku": "a-1",
+            "total": "17.5"
+          },
+          "status": 200
+        },
+        "sqls": [
+          {
+            "asSystem": "The nightly report",
+            "params": [
+              "2026-11-01"
+            ],
+            "query": "select sku, sum(hours) as total from mart.jobsdemo_task_day where day >= $1 group by sku order by total desc"
+          }
+        ],
+        "writes": []
+      }
+    },
+    {
+      "name": "lake SQL refused: 400 invalid, the statement being the caller's",
+      "endpoint": "AskLake",
+      "refuse": "invalid",
+      "body": {
+        "sql": "select nope",
+        "since": "2026-11-01",
+        "system": false
+      },
+      "expect": {
+        "answer": {
+          "code": "invalid",
+          "status": 400
+        },
+        "sqls": [
+          {
+            "asSystem": "",
+            "params": [
+              "2026-11-01"
+            ],
+            "query": "select nope"
+          }
+        ],
+        "writes": []
+      }
     }
   ]
 }

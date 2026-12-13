@@ -66,6 +66,49 @@
 // wait); at most 1,000 rows or pages of 100. Never inside a transaction. Decimals read back without trailing zeros
 // (1.5). 503 `unavailable` when the workspace has no lake.
 //
+// SQL. ctx.Lake().Sql(query, args) runs one statement that reads (`select`, `with`), in DuckDB's SQL, as the caller of
+// the request (in an agent's run in delegated mode, the person it acts for): what a person, an agent or an analyst's
+// tool asks in its own words. The plugin declares the capability `lake:sql` with a reason
+// (.Capability(Capability.LakeSql, "..")); 403 `capability_missing` otherwise.
+//  * Names: a lake table is `<layer>.<plugin>_<table>` (`raw.shop_orders`), an entity's history the view
+//    `<layer>.<plugin>_<entity>` (each version of a row with `valid_from` and `valid_to`): the names BI tools see too.
+//    An unqualified name (`shop_orders`) is looked up in the layers of what the caller reads.
+//  * Who reads what: the caller reads the plugin's own lake tables and histories one of whose read roles it holds
+//    (.LakeRead<T>(..), .HistoryRead<T>(..)), and another plugin's this plugin declares (.LakeDependency<T>(),
+//    .HistoryDependency<T>()) and its owner exports, when the caller holds one of its read roles. The plugin's system
+//    context (ctx.AsSystem(..)) reads only its own declared so (.LakeReadAsSystem<T>(), .HistoryReadAsSystem<T>()),
+//    each read recorded in the workspace's audit; a call without a caller (a job's run that carries none) reads only
+//    so (403 `permission_denied` otherwise).
+//  * What a statement may use: joins, subqueries, CTEs (recursive too), set operations, window functions, `range`,
+//    `generate_series` and `unnest` as tables, and DuckDB's functions of an allow-list; `format()` takes PostgreSQL's
+//    template (`%s`, `%I`, `%L`), `~` is a regular expression's match. Refused: anything but one read, catalogs, files
+//    and URLs, extensions, settings, other databases, time travel, spatial functions. A value made by `repeat` or in
+//    one row is at most 64 KiB; a statement at most 1 MiB, a parameter at most 64 KiB.
+//  * Parameters: `$1`, `$2`, … in order (a long is sent as its text). A value carries no type of its own: it takes
+//    the type of what it is compared with (`day >= $1` with a DateOnly reads a date); where that is ambiguous, cast
+//    it (`$1::BIGINT + 5`).
+//  * The answer (LakeRows<T>): the columns (name and DuckDB's type) and the rows, each a JSON object of its columns by
+//    name (read as T by column name: `total_on_hand` fills TotalOnHand). A timestamp is RFC 3339 in UTC (one without a
+//    time zone is read as UTC), a decimal its exact text (`"17.5"`, read into a decimal), a blob base64, a date
+//    `2026-01-02`, an interval `3 days`, a geometry its WKT, NaN and the infinities `"NaN"`, `"Infinity"`,
+//    `"-Infinity"`; integers are numbers. Lists, structs and maps are arrays and objects, the values in them as
+//    DuckDB's `to_json` writes them (a timestamp `2026-01-02 03:04:05.5+00`, a decimal a number): `unnest` them or
+//    cast to text for the forms above. A column without a name gets PostgreSQL's (`count`, `?column?`); a name
+//    an earlier column has gets a suffix (`id_1`). At most 10,000 rows and 4 MiB of rows: past either, the rows read
+//    so far and Cut. One row alone may be larger, up to 60 MiB (422 `query_response_limit` past it).
+//  * Limits: 10 s (422 `lake_time_limit`), the lake's memory (422 `lake_memory_limit`), four lake queries of the
+//    workspace at once (503 `lake_busy`); it runs apart from any declared transaction; 503 `unavailable` when the
+//    workspace has no lake.
+//  * Errors say what to change: 400 `invalid` (a syntax error with its place; a statement that does not read; a
+//    function, type, column or form not offered; a name the caller cannot read, with the names it can), 403
+//    `permission_denied` (a table or history whose read roles the caller does not hold, or that this plugin does not
+//    declare or its owner does not export), 403 `capability_missing` (no `lake:sql`; a system context's read not
+//    declared so).
+//
+//   var top = await ctx.Lake().Sql<SkuTotal>(
+//       "select sku, sum(on_hand) as total from core.retail_stock where day >= $1 group by sku order by total desc limit 10",
+//       new DateOnly(2026, 1, 1));                                 // top.Columns, top.Rows, top.Cut
+//
 // Models. A lake table may be computed by the platform from other tables: its model
 // (.Model(query)) is LINQ over LakeModel.From<T>() whose row is the table's, over lake tables (the plugin's own its
 // system context reads, or another plugin's it declares and whose owner lets models copy it: .LakeExportToModels<T>()),
@@ -292,6 +335,15 @@ public sealed class VisibilityToken : IEquatable<VisibilityToken>
     }
 }
 
+/// <summary>A column of a lake SQL answer: its name and DuckDB's type (<c>BIGINT</c>, <c>VARCHAR</c>, <c>DECIMAL(38,18)</c>).</summary>
+public sealed record LakeColumn(string Name, string Type);
+
+/// <summary>The answer of <c>ctx.Lake().Sql(..)</c>: its columns, its rows, and whether there were more.</summary>
+/// <param name="Columns">Its columns, in order.</param>
+/// <param name="Rows">Its rows, each read from its columns by name.</param>
+/// <param name="Cut">More than 10,000 rows or 4 MiB: <paramref name="Rows"/> are the first ones.</param>
+public sealed record LakeRows<T>(IReadOnlyList<LakeColumn> Columns, IReadOnlyList<T> Rows, bool Cut);
+
 /// <summary>What <c>ctx.Analytics().WaitVisibleAsync(..)</c> found: the refresh run that built the last of it (empty: nothing reads what the token names).</summary>
 public sealed record Visible(string Run);
 
@@ -365,6 +417,47 @@ public sealed class Lake
         var r = await _ctx.Syscall(new Syscall { LakeSettle = new LakeSettle { RequestId = _ctx.Request.Id } });
         var settled = r.LakeSettled ?? throw PluginError.Unavailable("platform: a settle was answered with something else");
         return new VisibilityToken(settled.Token.ToByteArray());
+    }
+
+    /// <summary>
+    /// One statement that reads (<c>select</c>, <c>with</c>) over the lake, in DuckDB's SQL, as the caller of the request
+    /// (in an agent's run in delegated mode, the person it acts for; in the system context, the plugin's own tables
+    /// declared so): "SQL" in Lake.cs. Its columns and its rows, each a JSON object of its columns by name; at most
+    /// 10,000 rows or 4 MiB: past either, the rows read so far and <see cref="LakeRows{T}.Cut"/>.
+    /// </summary>
+    /// <param name="query">The SQL text, with <c>$1</c>, <c>$2</c>, … where the values go.</param>
+    /// <param name="args">The values of <c>$1</c>, <c>$2</c>, …, as JSON (a <c>long</c> as its text); each is a value,
+    /// never SQL.</param>
+    public Task<LakeRows<JsonElement>> Sql(string query, params object?[] args) => RunSql(query, args);
+
+    /// <summary>
+    /// <see cref="Sql(string, object?[])"/> with each row read as <typeparamref name="T"/> by column name (a
+    /// <c>[Message]</c> record: <c>select sku, sum(on_hand) as total ..</c> fills <c>Sku</c> and <c>Total</c>).
+    /// </summary>
+    public async Task<LakeRows<T>> Sql<T>(string query, params object?[] args)
+    {
+        var a = await RunSql(query, args);
+        return new LakeRows<T>(a.Columns,
+            [.. a.Rows.Select(row => row.Deserialize<T>(CelobusJson.Options) ?? throw PluginError.Unavailable("platform: an empty row"))],
+            a.Cut);
+    }
+
+    private async Task<LakeRows<JsonElement>> RunSql(string query, object?[]? args)
+    {
+        if (string.IsNullOrWhiteSpace(query)) throw PluginError.Internal();
+        var r = await _ctx.Syscall(new Syscall
+        {
+            LakeSql = new LakeSql
+            {
+                RequestId = _ctx.Request.Id, Query = query, AsSystem = _ctx.System,
+                Params = ByteString.CopyFromUtf8(JsonSerializer.Serialize(args ?? [null], CelobusJson.Options)),
+            },
+        });
+        var rows = r.LakeSqlRows ?? throw PluginError.Unavailable("platform: lake SQL was answered with something else");
+        return new LakeRows<JsonElement>(
+            [.. rows.Columns.Select(c => new LakeColumn(c.Name, c.Type))],
+            [.. rows.Rows.Select(row => JsonSerializer.Deserialize<JsonElement>(row.Span))],
+            rows.Cut);
     }
 
     /// <summary>How long before a request's deadline a wait gives up, to answer in time.</summary>

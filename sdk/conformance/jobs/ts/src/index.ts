@@ -570,6 +570,36 @@ export const settleWrites = endpoint({
   },
 });
 
+/** Lake SQL as the caller, or in the plugin's system context: the statement's rows. */
+export const askLake = endpoint({
+  description: 'Runs a statement over the lake as its caller.',
+  input: t.message('AskLakeRequest', {
+    sql: t.text(), // one statement that reads, `$1` the day `since`
+    since: t.text(),
+    system: t.bool(), // in the plugin's system context
+  }),
+  output: t.message('AskLakeReply', {
+    rows: t.int(),
+    cut: t.bool(),
+    columns: t.text(), // each column as `name TYPE`, joined by `, `
+    sku: t.text(), // the first row's sku and total (a decimal's text; "" for none)
+    total: t.text(),
+  }),
+  roles: [member],
+  async handler(ctx, req) {
+    const on = req.system ? ctx.asSystem('The nightly report') : ctx;
+    const out = await on.lake().sql<{ sku: string; total: string }>(req.sql, req.since);
+    const first = out.rows[0];
+    return {
+      rows: out.rows.length,
+      cut: out.cut,
+      columns: out.columns.map((c) => `${c.name} ${c.type}`).join(', '),
+      sku: first?.sku ?? '',
+      total: first?.total ?? '',
+    };
+  },
+});
+
 /** Waits until what the token names is visible to the plugin's analytic reads. */
 export const waitVisible = endpoint({
   description: "Waits until a token's writes are visible to analytic reads.",
@@ -854,10 +884,11 @@ export default plugin({
         { entity: budget, ops: ['read'] },
       ],
     },
+    'lake:sql': "Answers members' questions about the lake in SQL",
   },
   entities: { task, stage, estimate, budget, document, stageDay, place, zone },
   views: { recentTask, tasksByWeek, longEstimate, placeZone },
-  endpoints: { createTask, enqueueReport, refreshReport, cancelRun, addDocument, exportTasks, loadTasks, taskDays: readTaskDays, refreshTables, taskTrail, loadStageDays, stageDays: readStageDays, settleWrites, waitVisible, loadDistricts, nearPharmacies },
+  endpoints: { createTask, enqueueReport, refreshReport, cancelRun, addDocument, exportTasks, loadTasks, taskDays: readTaskDays, refreshTables, taskTrail, loadStageDays, stageDays: readStageDays, settleWrites, waitVisible, askLake, loadDistricts, nearPharmacies },
   jobs: { processTask, importFile, dailyReport, heartbeat, flaky, doomed, slow, taskBatch },
   layers: { raw, mart, audit, geo },
   lakeTables: { taskLoad, taskDay, taskHours, issueWeek, budgetCopy, longEstimateCopy, openByDay, district, poi, poiPerDistrict, districtShape },

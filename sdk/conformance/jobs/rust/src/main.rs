@@ -433,6 +433,10 @@ pub fn plugin() -> Plugin {
             Capability::AUTHZ_BYPASS,
             "The lake's models copy the estimates and the budgets",
         )
+        .capability(
+            Capability::LAKE_SQL,
+            "Answers members' questions about the lake in SQL",
+        )
         .bypass::<Estimate>([Perm::READ])
         .bypass::<Budget>([Perm::READ])
         .endpoint(

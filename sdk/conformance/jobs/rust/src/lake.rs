@@ -550,6 +550,61 @@ pub async fn settle_writes(ctx: Ctx, _req: SettleWritesRequest) -> Result<Settle
 }
 
 #[derive(Message, Clone, Debug)]
+pub struct AskLakeRequest {
+    // one statement that reads, `$1` the day `since`
+    pub sql: String,
+    pub since: String,
+    // in the plugin's system context
+    pub system: bool,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct AskLakeReply {
+    pub rows: i32,
+    pub cut: bool,
+    // each column as `name TYPE`, joined by `, `
+    pub columns: String,
+    // the first row's sku and total (a decimal's text; "" for none)
+    pub sku: String,
+    pub total: String,
+}
+
+/// A row of the conformance statement.
+#[derive(Message, Clone, Debug)]
+pub struct SkuTotal {
+    pub sku: String,
+    pub total: Decimal,
+}
+
+/// Lake SQL as the caller, or in the plugin's system context: the statement's rows, read as messages.
+pub async fn ask_lake(ctx: Ctx, req: AskLakeRequest) -> Result<AskLakeReply> {
+    let ctx = if req.system {
+        ctx.as_system("The nightly report")
+    } else {
+        ctx
+    };
+    let out = ctx
+        .lake()
+        .sql(req.sql)
+        .bind(req.since)
+        .rows::<SkuTotal>()
+        .await?;
+    let first = out.rows.first();
+    Ok(AskLakeReply {
+        rows: out.rows.len() as i32,
+        cut: out.cut,
+        columns: out
+            .columns
+            .iter()
+            .map(|c| format!("{} {}", c.name, c.type_name))
+            .collect::<Vec<_>>()
+            .join(", "),
+        sku: first.map(|r| r.sku.clone()).unwrap_or_default(),
+        total: first.map(|r| r.total.to_string()).unwrap_or_default(),
+    })
+}
+
+#[derive(Message, Clone, Debug)]
 pub struct WaitVisibleRequest {
     pub token: String,
     // at most this long (0: until the request's deadline)
@@ -673,6 +728,11 @@ pub fn declare(p: Plugin) -> Plugin {
         .endpoint(
             Endpoint::new(wait_visible)
                 .describe("Waits until a token's writes are visible to analytic reads.")
+                .roles([MEMBER]),
+        )
+        .endpoint(
+            Endpoint::new(ask_lake)
+                .describe("Runs a statement over the lake as its caller.")
                 .roles([MEMBER]),
         )
         .job(

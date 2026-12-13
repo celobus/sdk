@@ -67,6 +67,48 @@
 // 1,000 rows or pages of 100. Never inside a transaction. Decimals read back without trailing zeros (`1.5`). 503
 // `unavailable` when the workspace has no lake.
 //
+// SQL. `ctx.lake().sql(query, ...params)` runs one statement that reads (`select`, `with`), in DuckDB's SQL, as the
+// caller of the request (in an agent's run in delegated mode, the person it acts for): what a person, an agent or an
+// analyst's tool asks in its own words. The plugin declares the capability `lake:sql` with a reason
+// (`capabilities: { 'lake:sql': '..' }`; 403 `capability_missing` otherwise).
+//  * Names: a lake table is `<layer>.<plugin>_<table>` (`raw.shop_orders`), an entity's history the view
+//    `<layer>.<plugin>_<entity>` (each version of a row with `valid_from` and `valid_to`): the names BI tools see too.
+//    An unqualified name (`shop_orders`) is looked up in the layers of what the caller reads.
+//  * Who reads what: the caller reads the plugin's own lake tables and histories one of whose read roles it holds
+//    (`read`), and another plugin's this plugin declares (`lakeDependencies`, `historyDependencies`) and its owner
+//    exports, when the caller holds one of its read roles. The plugin's system context (`ctx.asSystem(..)`) reads only
+//    its own declared `systemRead`, each read recorded in the workspace's audit; a call without a caller (a job's run that carries none)
+//    reads only so (403 `permission_denied` otherwise).
+//  * What a statement may use: joins, subqueries, CTEs (recursive too), set operations, window functions, `range`,
+//    `generate_series` and `unnest` as tables, and DuckDB's functions of an allow-list; `format()` takes PostgreSQL's
+//    template (`%s`, `%I`, `%L`), `~` is a regular expression's match. Refused: anything but one read, catalogs, files
+//    and URLs, extensions, settings, other databases, time travel, spatial functions. A value made by `repeat` or in
+//    one row is at most 64 KiB; a statement at most 1 MiB, a parameter at most 64 KiB.
+//  * Parameters: `$1`, `$2`, … in order (a `bigint` is sent as its text). A value carries no type of its own: it takes
+//    the type of what it is compared with (`day >= $1` with `'2026-01-01'` reads a date); where that is ambiguous,
+//    cast it (`$1::BIGINT + 5`).
+//  * The answer (`LakeRows`): the columns (name and DuckDB's type) and the rows, each a JSON object of its columns by
+//    name. A timestamp is RFC 3339 in UTC (one without a time zone is read as UTC), a decimal its exact text
+//    (`"17.5"`), a blob base64, a date `2026-01-02`, an interval `3 days`, a geometry its WKT, NaN and the infinities
+//    `"NaN"`, `"Infinity"`, `"-Infinity"`; integers are JSON numbers (exact up to 2^53: cast a larger one to text).
+//    Lists, structs and maps are arrays and objects, the values in them as DuckDB's `to_json` writes them (a timestamp
+//    `2026-01-02 03:04:05.5+00`, a decimal a number): `unnest` them or cast to text for the forms above. A column without a name gets PostgreSQL's (`count`, `?column?`); a name an earlier column has gets a
+//    suffix (`id_1`). At most 10,000 rows and 4 MiB of rows: past either, the rows read so far and `cut`. One row
+//    alone may be larger, up to 60 MiB (422 `query_response_limit` past it).
+//  * Limits: 10 s (422 `lake_time_limit`), the lake's memory (422 `lake_memory_limit`), four lake queries of the
+//    workspace at once (503 `lake_busy`); it runs apart from any declared transaction; 503 `unavailable` when the
+//    workspace has no lake.
+//  * Errors say what to change: 400 `invalid` (a syntax error with its place; a statement that does not read; a
+//    function, type, column or form not offered; a name the caller cannot read, with the names it can), 403
+//    `permission_denied` (a table or history whose read roles the caller does not hold, or that this plugin does not
+//    declare or its owner does not export), 403 `capability_missing` (no `lake:sql`; a system context's read not
+//    declared so).
+//
+//   const top = await ctx.lake().sql<{ sku: string; total: string }>(
+//     "select sku, sum(on_hand) as total from core.retail_stock where day >= $1 group by sku order by total desc limit 10",
+//     "2026-01-01",
+//   );                                                    // top.columns, top.rows, top.cut
+//
 // Models. A lake table may be computed by the platform from other tables (automatically after they change, or when
 // the plugin asks: "Automatic refreshes" below): its `model` is a view's query whose row is the table's, over lake
 // tables (the plugin's own its system context reads, or another plugin's it declares and whose owner lets models copy
@@ -116,7 +158,8 @@ import type { JobInfo, RoleLike } from "./ctx.js";
 import { durationMs, type Duration } from "./declare.js";
 import { RpcError, internal } from "./errors.js";
 import { pascal } from "./names.js";
-import { startQuery, type ModelDecl, type ModelStart, type Query } from "./query.js";
+import { callerSource, startQuery, type ModelDecl, type ModelStart, type Query } from "./query.js";
+import { sqlParams, sqlRows, type SqlRow } from "./sql.js";
 import { historyOf, type HistoryDef } from "./history.js";
 import { EntityDef, Filter, copyFields, fieldRefs, type FieldRefs, type Infer, type Shape } from "./schema.js";
 
@@ -337,6 +380,33 @@ export class Lake<InRun extends boolean = boolean> {
   }
 
   /**
+   * One statement that reads (`select`, `with`) over the lake, in DuckDB's SQL, as the caller of the request (in an
+   * agent's run in delegated mode, the person it acts for; in the system context, the plugin's own tables declared
+   * `systemRead`): "SQL" above. `$1` is the first of `params` (a `bigint` is its decimal text, a `Date` its ISO text).
+   * Its columns and its rows, each a JSON object of its columns by name; `R` only types them, nothing is checked. At
+   * most 10,000 rows or 4 MiB: past either, the rows read so far and `cut`.
+   */
+  async sql<R = SqlRow>(query: string, ...params: unknown[]): Promise<LakeRows<R>> {
+    if (typeof query !== "string" || query.trim() === "") throw internal(new Error("ctx.lake().sql(): the query is empty"));
+    const r = await this.link.db.syscall({
+      lakeSql: {
+        requestId: this.link.db.requestId,
+        query,
+        params: sqlParams(params, "ctx.lake().sql()"),
+        asSystem: this.link.db.asSystem,
+        source: callerSource(),
+      },
+    });
+    const out = r.lakeSqlRows;
+    if (!out) throw internal(new Error("the platform answered lake SQL with something else"));
+    return {
+      columns: (out.columns ?? []).map((c) => ({ name: c.name ?? "", type: c.type ?? "" })),
+      rows: sqlRows(out.rows ?? []) as R[],
+      cut: !!out.cut,
+    };
+  }
+
+  /**
    * Says that the request is done writing the lake: the models and loads that refresh automatically and read what it
    * wrote need not wait for their quiet period (they run in the next refresh run). Answers a token of what it wrote,
    * which `ctx.analytics().waitVisible(token)` waits on, in this request or another one (pass it on as text:
@@ -351,6 +421,20 @@ export class Lake<InRun extends boolean = boolean> {
     if (!out) throw internal(new Error("the platform answered a settle with something else"));
     return new VisibilityToken(new Uint8Array(out.token ?? []));
   }
+}
+
+/** A column of a lake SQL answer: its name and DuckDB's type (`BIGINT`, `VARCHAR`, `DECIMAL(38,18)`). */
+export interface LakeColumn {
+  name: string;
+  type: string;
+}
+
+/** The answer of `ctx.lake().sql(..)`: its columns, its rows, and whether there were more. */
+export interface LakeRows<R = SqlRow> {
+  columns: LakeColumn[];
+  rows: R[];
+  /** More than 10,000 rows or 4 MiB: `rows` are the first ones. */
+  cut: boolean;
 }
 
 /** The mode of a `RefreshPolicy`: by the platform after what it reads changes, or only when the plugin asks. */

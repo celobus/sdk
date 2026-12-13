@@ -297,10 +297,16 @@ public sealed record Capability(string Name)
     /// capability.
     /// </summary>
     public static readonly Capability AgentsCall = new("agents:call");
+    /// <summary>
+    /// Runs SQL over the lake as its caller (<c>ctx.Lake().Sql(..)</c>): what the caller's roles let it read, nothing
+    /// more.
+    /// </summary>
+    public static readonly Capability LakeSql = new("lake:sql");
 
     internal static readonly HashSet<string> Known =
     [
         "authz:bypass", "identity:manage", "push:send", "sql:write", "sql:unsafe", "blobs:use", "mcp:tools", "agents:call",
+        "lake:sql",
     ];
 }
 

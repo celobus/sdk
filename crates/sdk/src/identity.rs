@@ -192,6 +192,8 @@ impl Capability {
     /// Starts and messages agents of other plugins, those `Plugin::calls_agents` names; its own agents need no
     /// capability.
     pub const AGENTS_CALL: Capability = Capability::new("agents:call");
+    /// Runs SQL over the lake as its caller (`ctx.lake().sql(..)`): what the caller's roles let it read, nothing more.
+    pub const LAKE_SQL: Capability = Capability::new("lake:sql");
 
     /// The capabilities the platform knows (`E_CAPABILITY_UNKNOWN` for any other).
     pub const KNOWN: &'static [Capability] = &[
@@ -203,6 +205,7 @@ impl Capability {
         Self::BLOBS_USE,
         Self::MCP_TOOLS,
         Self::AGENTS_CALL,
+        Self::LAKE_SQL,
     ];
 
     pub const fn new(name: &'static str) -> Self {

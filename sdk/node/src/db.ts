@@ -43,6 +43,8 @@ export interface DbResult {
   } | null;
   /** The answer to a settle (`lake.ts`): the token of what the request wrote. */
   lakeSettled?: { token?: Uint8Array | null } | null;
+  /** The answer to lake SQL (`lake.ts`): its columns, its rows as JSON objects, whether there were more. */
+  lakeSqlRows?: { columns?: { name?: string; type?: string }[] | null; rows?: Buffer[] | null; cut?: boolean } | null;
   /** The answer to a wait for visibility (`lake.ts`). */
   analyticsVisible?: {
     state?: string | number;

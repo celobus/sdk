@@ -100,6 +100,46 @@ public class LakeTests
 
     private static readonly DateOnly Day = new(2026, 1, 1);
 
+    /// <summary>A row of lake SQL.</summary>
+    [Message]
+    public sealed record SkuTotal(string Sku, decimal Total, long N, DateTimeOffset? LastSeen, byte[] Raw);
+
+    [Fact]
+    public async Task LakeSqlReadsAsTheCallerAndAnswersItsColumns()
+    {
+        var platform = new FakeSyscalls(call => call.LakeSql is not null
+            ? new SyscallResult
+            {
+                LakeSqlRows = new LakeSqlRows
+                {
+                    Columns = { new LakeSqlColumn { Name = "sku", Type = "VARCHAR" }, new LakeSqlColumn { Name = "total", Type = "DECIMAL(38,18)" } },
+                    // as the platform writes them: a decimal's exact text, a timestamp in RFC 3339, a blob in base64
+                    Rows = { ByteString.CopyFromUtf8("""{"sku":"a","total":"1234567890.123456789012345678","n":9007199254740993,"last_seen":"2026-01-02T03:04:05.500000Z","raw":"AP8="}""") },
+                    Cut = true,
+                },
+            }
+            : new SyscallResult { Error = "unavailable: not here" });
+        var ctx = new Ctx(platform, new PluginInfo("retail", "1.0.0"),
+            new RequestInfo(77, "Load", DateTimeOffset.UtcNow.AddSeconds(30), null),
+            new Caller("retail", null), NullLogger.Instance, CancellationToken.None);
+        var top = await ctx.Lake().Sql<SkuTotal>("select sku, sum(on_hand) as total from core.retail_stock where day >= $1 group by sku", "2026-01-01", 2L);
+        Assert.True(top.Cut);
+        Assert.Equal("DECIMAL(38,18)", top.Columns[1].Type);
+        var r = top.Rows[0];
+        Assert.Equal(1234567890.123456789012345678m, r.Total);
+        Assert.Equal(9_007_199_254_740_993L, r.N);
+        Assert.Equal(new DateTimeOffset(2026, 1, 2, 3, 4, 5, 500, TimeSpan.Zero), r.LastSeen);
+        Assert.Equal(new byte[] { 0, 255 }, r.Raw);
+        var json = await ctx.Lake().Sql("select 1");
+        Assert.Equal("a", json.Rows[0].GetProperty("sku").GetString());
+        var sent = platform.Calls[0].LakeSql;
+        Assert.Equal(77UL, sent.RequestId);
+        Assert.Equal("""["2026-01-01","2"]""", sent.Params.ToStringUtf8());
+        Assert.Equal("", sent.AsSystem);
+        await ctx.AsSystem("a nightly report").Lake().Sql("select 1");
+        Assert.Equal("a nightly report", platform.Calls[2].LakeSql.AsSystem);
+    }
+
     [Fact]
     public async Task ASystemContextsWriteCarriesItsReason()
     {

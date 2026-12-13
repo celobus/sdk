@@ -473,6 +473,7 @@ async fn run_step(
     let mut asked = 0u32;
     let mut settles = 0u32;
     let mut visibles = vec![];
+    let mut sqls = vec![];
     // the step's request for loads is answered as one of automatic loads: a ticket by run
     let auto = step["auto"].as_bool().unwrap_or(false);
     // what the step asks the fake to refuse its requests for loads and its queries with
@@ -573,6 +574,39 @@ async fn run_step(
                             String::new(),
                         )
                     }
+                    syscall::Call::LakeSql(r) => {
+                        assert_eq!(r.request_id, id, "lake SQL carries the request's id");
+                        sqls.push(json!({
+                            "query": r.query,
+                            "params": serde_json::from_slice::<Value>(&r.params).unwrap_or(Value::Null),
+                            "asSystem": r.as_system,
+                        }));
+                        match &refuse {
+                            Some(code) => (None, format!("{code}: refused by the fake")),
+                            None => (
+                                Some(syscall_result::Result::LakeSqlRows(pb::LakeSqlRows {
+                                    columns: vec![
+                                        pb::LakeSqlColumn {
+                                            name: "sku".into(),
+                                            r#type: "VARCHAR".into(),
+                                        },
+                                        pb::LakeSqlColumn {
+                                            name: "total".into(),
+                                            r#type: "DECIMAL(38,18)".into(),
+                                        },
+                                    ],
+                                    rows: vec![
+                                        bytes::Bytes::from_static(
+                                            br#"{"sku":"a-1","total":"17.5"}"#,
+                                        ),
+                                        bytes::Bytes::from_static(br#"{"sku":"b-2","total":"2"}"#),
+                                    ],
+                                    cut: true,
+                                })),
+                                String::new(),
+                            ),
+                        }
+                    }
                     syscall::Call::LakeSettle(r) => {
                         assert_eq!(r.request_id, id, "a settle carries the request's id");
                         settles += 1;
@@ -653,6 +687,9 @@ async fn run_step(
     }
     if settles > 0 {
         out["settles"] = json!(settles);
+    }
+    if !sqls.is_empty() {
+        out["sqls"] = Value::Array(sqls);
     }
     if !visibles.is_empty() {
         out["visibles"] = Value::Array(visibles);

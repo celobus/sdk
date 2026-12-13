@@ -287,3 +287,44 @@ test("lake_duplicate_key and lake_model_duplicate: 422, permanent, the taken key
     assert.deepEqual(e.toJSON(), { code, message: "12 keys are taken", details: e.details });
   }
 });
+
+test("lake SQL reads as the caller and answers its columns, rows and cut", async () => {
+  const seen = [];
+  const session = {
+    invalidate() {},
+    async syscall(call) {
+      seen.push(call);
+      if (call.lakeSql) {
+        return {
+          lakeSqlRows: {
+            columns: [{ name: "sku", type: "VARCHAR" }, { name: "total", type: "DECIMAL(38,18)" }],
+            rows: [Buffer.from('{"sku":"a","total":"17.5","at":"2026-01-02T03:04:05.500000Z"}')],
+            cut: true,
+          },
+        };
+      }
+      throw new SyscallError("unavailable: not here");
+    },
+  };
+  const request = { id: "77", deadline: new Date(Date.now() + 30_000), signal: new AbortController().signal };
+  const ctx = new Ctx(session, new Caller(undefined, "retail", () => undefined), request, { id: "retail", version: "1.0.0" }, quiet);
+  const out = await ctx.lake().sql("select sku, sum(on_hand) as total from core.retail_stock where day >= $1 group by sku", "2026-01-01", 2n);
+  assert.deepEqual(out.columns, [{ name: "sku", type: "VARCHAR" }, { name: "total", type: "DECIMAL(38,18)" }]);
+  assert.deepEqual(out.rows, [{ sku: "a", total: "17.5", at: "2026-01-02T03:04:05.500000Z" }]);
+  assert.equal(out.cut, true);
+  const sent = seen[0].lakeSql;
+  assert.equal(sent.requestId, "77");
+  assert.deepEqual(JSON.parse(Buffer.from(sent.params).toString()), ["2026-01-01", "2"]);
+  assert.equal(sent.asSystem, "");
+  assert.match(sent.source, /lake\.test\.mjs:\d+$/);
+  await ctx.asSystem("a nightly report").lake().sql("select 1");
+  assert.equal(seen[1].lakeSql.asSystem, "a nightly report");
+  await assert.rejects(async () => ctx.lake().sql(" "), internalOf(/the query is empty/));
+  // on the wire as the contract has it
+  const { celldDefinition } = await import("../dist/serve.js");
+  const wire = celldDefinition().service.Session;
+  const encoded = wire.requestDeserialize(wire.requestSerialize({ syscall: { id: "1", ...seen[1] } })).syscall.lakeSql;
+  assert.equal(encoded.query, "select 1");
+  assert.equal(encoded.asSystem, "a nightly report");
+  assert.match(encoded.source, /lake\.test\.mjs:\d+$/);
+});

@@ -64,6 +64,21 @@
 //! (`lake_busy`). Decimals are numbers with at most 20 digits before the point and 18 after (a longer one is refused at
 //! write) and read back without trailing zeros. `unavailable` when the workspace has no lake.
 //!
+//! **SQL.** `ctx.lake().sql(..)` runs one statement that reads, in DuckDB's SQL, as the caller of the request: what a
+//! person, an agent in delegated mode or an analyst's tool asks in their own words, over what the caller may read
+//! ([`LakeSql`]). The answer is its columns and its rows as JSON objects, at most 10,000 rows or 4 MiB (`cut` past
+//! either). The plugin declares the capability `lake:sql` with a reason
+//! (`.capability(Capability::LAKE_SQL, "..")`).
+//!
+//! ```ignore
+//! let top = ctx
+//!     .lake()
+//!     .sql("select sku, sum(on_hand) as total from core.retail_stock where day >= $1 group by sku order by total desc limit 10")
+//!     .bind("2026-01-01")
+//!     .rows::<SkuTotal>()
+//!     .await?;                                               // LakeRows<SkuTotal>: columns, rows, cut
+//! ```
+//!
 //! **Models.** A lake table may be computed by the platform from other tables, when the plugin asks: its [`Model`]
 //! (`Plugin::model`) is a view's query whose row is the table's, over lake tables or over the plugin's own entities and
 //! analytic views (never both). `ctx.lake().refresh::<T>()` runs it and replaces the whole table with its rows,
@@ -224,6 +239,19 @@ impl Lake {
         }
     }
 
+    /// One statement that reads (`select`, `with`) over the lake, in DuckDB's SQL, as the caller: see [`LakeSql`].
+    /// `$1` is the first value bound.
+    #[track_caller]
+    pub fn sql(&self, query: impl Into<String>) -> LakeSql {
+        let at = std::panic::Location::caller();
+        LakeSql {
+            ctx: self.ctx.clone(),
+            query: query.into(),
+            params: vec![],
+            source: format!("{}:{}", at.file(), at.line()),
+        }
+    }
+
     /// A query of lake tables from the root `T` (the plugin's own, or another plugin's it declares it reads): the
     /// builder of `ctx.query()`.
     #[track_caller]
@@ -257,6 +285,133 @@ impl<E: crate::message::Entity + Queryable, S> Query<History<E>, S> {
             root.each_day = true;
         }
         self
+    }
+}
+
+/// SQL over the lake (`ctx.lake().sql(..)`): one statement that reads (`select`, `with`), in DuckDB's SQL, as the
+/// caller of the request (in an agent's run in delegated mode, the person it acts for). The plugin declares the
+/// capability `lake:sql` with a reason (`.capability(Capability::LAKE_SQL, "..")`; `capability_missing` otherwise).
+///
+/// * **Names.** A lake table is `<layer>.<plugin>_<table>` (`raw.shop_orders`), an entity's history the view
+///   `<layer>.<plugin>_<entity>` (each version of a row with `valid_from` and `valid_to`): the names BI tools see too.
+///   An unqualified name (`shop_orders`) is looked up in the layers of what the caller reads.
+/// * **Who reads what.** The caller reads the plugin's own lake tables and histories one of whose read roles it holds
+///   (`Plugin::lake_read`, `Plugin::history_read`), and another plugin's that this plugin declares it reads
+///   (`Plugin::lake_dependency`) and its owner exports, when the caller holds one of its read roles. The plugin's
+///   system context (`ctx.as_system(..)`) reads only its own declared so (`Plugin::lake_read_as_system`,
+///   `Plugin::history_read_as_system`), each read recorded in the workspace's audit; a call without a caller (a job's run that carries none) reads
+///   only so (`permission_denied` otherwise).
+/// * **What a statement may use.** Joins, subqueries, CTEs (recursive too), set operations, window functions,
+///   `range`, `generate_series` and `unnest` as tables, and DuckDB's functions of an allow-list; `format()` takes
+///   PostgreSQL's template (`%s`, `%I`, `%L`), `~` is a regular expression's match. Refused: anything but one read,
+///   catalogs, files and URLs, extensions, settings, other databases, time travel, spatial functions. A value made by
+///   `repeat` or in one row is at most 64 KiB; a statement at most 1 MiB, a parameter at most 64 KiB.
+/// * **Parameters** ([`LakeSql::bind`]): `$1`, `$2`, … in order. A value carries no type of its own: it takes the
+///   type of what it is compared with (`day >= $1` with `"2026-01-01"` reads a date); where that is ambiguous, cast
+///   it (`$1::BIGINT + 5`).
+/// * **The answer** ([`LakeRows`]): the columns (name and DuckDB's type) and the rows, each a JSON object of its
+///   columns by name. A timestamp is RFC 3339 in UTC (one without a time zone is read as UTC), a decimal its exact
+///   text (`"17.5"`), a blob base64, a date `2026-01-02`, an interval `3 days`, a geometry its WKT, NaN and the
+///   infinities `"NaN"`, `"Infinity"`, `"-Infinity"`; integers are numbers. Lists, structs and maps are arrays and
+///   objects, the values in them as DuckDB's `to_json` writes them (a timestamp `2026-01-02 03:04:05.5+00`, a
+///   decimal a number): `unnest` them or cast to text for the forms above. A column
+///   without a name gets PostgreSQL's (`count`, `?column?`); a name an earlier column has gets a suffix (`id_1`). At
+///   most 10,000 rows and 4 MiB of rows: past either, the rows read so far and `cut`. One row alone may be larger, up
+///   to 60 MiB (`query_response_limit` past it).
+/// * **Limits.** 10 s (`lake_time_limit`), the lake's memory (`lake_memory_limit`), four lake queries of the
+///   workspace at once (`lake_busy`); it runs apart from any declared transaction; `unavailable` when the workspace
+///   has no lake.
+/// * **Errors** say what to change: `invalid` (a syntax error with its place; a statement that does not read; a
+///   function, type, column or form not offered; a name the caller cannot read, with the names it can),
+///   `permission_denied` (a table or history whose read roles the caller does not hold, or that this plugin does not
+///   declare or its owner does not export), `capability_missing` (no `lake:sql`; a system context's read not
+///   declared so).
+#[must_use = "a statement runs when its rows are read"]
+pub struct LakeSql {
+    ctx: Ctx,
+    query: String,
+    params: Vec<serde_json::Value>,
+    source: String,
+}
+
+/// A column of [`LakeRows`]: its name and DuckDB's type (`BIGINT`, `VARCHAR`, `DECIMAL(38,18)`,
+/// `TIMESTAMP WITH TIME ZONE`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LakeColumn {
+    pub name: String,
+    pub type_name: String,
+}
+
+/// The answer of [`LakeSql`]: its columns, its rows, and whether there were more (`cut`).
+#[derive(Clone, Debug)]
+pub struct LakeRows<R = serde_json::Value> {
+    pub columns: Vec<LakeColumn>,
+    pub rows: Vec<R>,
+    /// more than 10,000 rows or 4 MiB: `rows` are the first ones
+    pub cut: bool,
+}
+
+impl LakeSql {
+    /// The value of the next `$n`: a string, a number, a bool, `None` (null), or anything that serializes to JSON (an
+    /// object or a list is its JSON text).
+    pub fn bind(mut self, value: impl serde::Serialize) -> Self {
+        self.params
+            .push(serde_json::to_value(value).unwrap_or(serde_json::Value::Null));
+        self
+    }
+
+    /// The rows as JSON objects, their columns by name.
+    pub async fn json(self) -> Result<LakeRows> {
+        let r = pb::LakeSql {
+            request_id: self.ctx.request().id(),
+            query: self.query,
+            params: Bytes::from(serde_json::to_vec(&self.params)?),
+            as_system: self.ctx.system(),
+            source: self.source,
+        };
+        let Some(syscall_result::Result::LakeSqlRows(out)) =
+            self.ctx.syscall(syscall::Call::LakeSql(r)).await?
+        else {
+            return Err(Error::internal(
+                "the platform answered lake SQL with something else",
+            ));
+        };
+        let rows = out
+            .rows
+            .iter()
+            .map(|b| {
+                serde_json::from_slice(b).map_err(|e| {
+                    Error::internal(format!("the platform sent a row that is not JSON: {e}"))
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(LakeRows {
+            columns: out
+                .columns
+                .into_iter()
+                .map(|c| LakeColumn {
+                    name: c.name,
+                    type_name: c.r#type,
+                })
+                .collect(),
+            rows,
+            cut: out.cut,
+        })
+    }
+
+    /// The rows as messages `R`, each read from its columns by name (`select sku, sum(on_hand) as total ..` fills
+    /// `sku` and `total`).
+    pub async fn rows<R: Message>(self) -> Result<LakeRows<R>> {
+        let a = self.json().await?;
+        Ok(LakeRows {
+            rows: a
+                .rows
+                .iter()
+                .map(|v| R::from_json(v, ""))
+                .collect::<Result<_>>()?,
+            columns: a.columns,
+            cut: a.cut,
+        })
     }
 }
 

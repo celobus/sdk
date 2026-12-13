@@ -57,6 +57,7 @@ pub const CAPABILITIES: &[&str] = &[
     "blobs:use",
     "mcp:tools",
     "agents:call",
+    "lake:sql",
 ];
 
 /// The capabilities that reach past the access rules or the workspace's people: an install or upgrade review marks
@@ -74,6 +75,7 @@ pub fn capability_title(name: &str) -> &'static str {
         "sql:write" => "writes the plugins' tables with SQL, past their access rules",
         "sql:unsafe" => "reads the plugins' tables with SQL, past their access rules",
         "agents:call" => "starts and messages agents of other plugins",
+        "lake:sql" => "reads the Data Lakehouse with SQL, as its caller's roles allow",
         _ => "",
     }
 }

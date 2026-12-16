@@ -66,7 +66,7 @@
 // wait); at most 1,000 rows or pages of 100. Never inside a transaction. Decimals read back without trailing zeros
 // (1.5). 503 `unavailable` when the workspace has no lake.
 //
-// SQL. ctx.Lake().Sql(query, args) runs one statement that reads (`select`, `with`), in DuckDB's SQL, as the caller of
+// SQL. ctx.Lake().Sql(query, args) runs one statement that reads (`select`, `with`), in Lakehouse SQL, as the caller of
 // the request (in an agent's run in delegated mode, the person it acts for): what a person, an agent or an analyst's
 // tool asks in its own words. The plugin declares the capability `lake:sql` with a reason
 // (.Capability(Capability.LakeSql, "..")); 403 `capability_missing` otherwise.
@@ -80,19 +80,20 @@
 //    each read recorded in the workspace's audit; a call without a caller (a job's run that carries none) reads only
 //    so (403 `permission_denied` otherwise).
 //  * What a statement may use: joins, subqueries, CTEs (recursive too), set operations, window functions, `range`,
-//    `generate_series` and `unnest` as tables, and DuckDB's functions of an allow-list; `format()` takes PostgreSQL's
+//    `generate_series` and `unnest` as tables, and the functions of an allow-list, in PostgreSQL's syntax with a few
+//    differences (`7 / 2` is `3.5`; `strftime`, not `to_char`); `format()` takes PostgreSQL's
 //    template (`%s`, `%I`, `%L`), `~` is a regular expression's match. Refused: anything but one read, catalogs, files
 //    and URLs, extensions, settings, other databases, time travel, spatial functions. A value made by `repeat` or in
 //    one row is at most 64 KiB; a statement at most 1 MiB, a parameter at most 64 KiB.
 //  * Parameters: `$1`, `$2`, … in order (a long is sent as its text). A value carries no type of its own: it takes
 //    the type of what it is compared with (`day >= $1` with a DateOnly reads a date); where that is ambiguous, cast
 //    it (`$1::BIGINT + 5`).
-//  * The answer (LakeRows<T>): the columns (name and DuckDB's type) and the rows, each a JSON object of its columns by
+//  * The answer (LakeRows<T>): the columns (name and SQL type) and the rows, each a JSON object of its columns by
 //    name (read as T by column name: `total_on_hand` fills TotalOnHand). A timestamp is RFC 3339 in UTC (one without a
 //    time zone is read as UTC), a decimal its exact text (`"17.5"`, read into a decimal), a blob base64, a date
 //    `2026-01-02`, an interval `3 days`, a geometry its WKT, NaN and the infinities `"NaN"`, `"Infinity"`,
-//    `"-Infinity"`; integers are numbers. Lists, structs and maps are arrays and objects, the values in them as
-//    DuckDB's `to_json` writes them (a timestamp `2026-01-02 03:04:05.5+00`, a decimal a number): `unnest` them or
+//    `"-Infinity"`; integers are numbers. Lists, structs and maps are arrays and objects, the values in them in
+//    their plain JSON form (a timestamp `2026-01-02 03:04:05.5+00`, a decimal a number): `unnest` them or
 //    cast to text for the forms above. A column without a name gets PostgreSQL's (`count`, `?column?`); a name
 //    an earlier column has gets a suffix (`id_1`). At most 10,000 rows and 4 MiB of rows: past either, the rows read
 //    so far and Cut. One row alone may be larger, up to 60 MiB (422 `query_response_limit` past it).
@@ -335,7 +336,7 @@ public sealed class VisibilityToken : IEquatable<VisibilityToken>
     }
 }
 
-/// <summary>A column of a lake SQL answer: its name and DuckDB's type (<c>BIGINT</c>, <c>VARCHAR</c>, <c>DECIMAL(38,18)</c>).</summary>
+/// <summary>A column of a lake SQL answer: its name and SQL type (<c>BIGINT</c>, <c>VARCHAR</c>, <c>DECIMAL(38,18)</c>).</summary>
 public sealed record LakeColumn(string Name, string Type);
 
 /// <summary>The answer of <c>ctx.Lake().Sql(..)</c>: its columns, its rows, and whether there were more.</summary>
@@ -420,7 +421,7 @@ public sealed class Lake
     }
 
     /// <summary>
-    /// One statement that reads (<c>select</c>, <c>with</c>) over the lake, in DuckDB's SQL, as the caller of the request
+    /// One statement that reads (<c>select</c>, <c>with</c>) over the lake, in Lakehouse SQL, as the caller of the request
     /// (in an agent's run in delegated mode, the person it acts for; in the system context, the plugin's own tables
     /// declared so): "SQL" in Lake.cs. Its columns and its rows, each a JSON object of its columns by name; at most
     /// 10,000 rows or 4 MiB: past either, the rows read so far and <see cref="LakeRows{T}.Cut"/>.

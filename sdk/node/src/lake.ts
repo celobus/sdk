@@ -67,7 +67,7 @@
 // 1,000 rows or pages of 100. Never inside a transaction. Decimals read back without trailing zeros (`1.5`). 503
 // `unavailable` when the workspace has no lake.
 //
-// SQL. `ctx.lake().sql(query, ...params)` runs one statement that reads (`select`, `with`), in DuckDB's SQL, as the
+// SQL. `ctx.lake().sql(query, ...params)` runs one statement that reads (`select`, `with`), in Lakehouse SQL, as the
 // caller of the request (in an agent's run in delegated mode, the person it acts for): what a person, an agent or an
 // analyst's tool asks in its own words. The plugin declares the capability `lake:sql` with a reason
 // (`capabilities: { 'lake:sql': '..' }`; 403 `capability_missing` otherwise).
@@ -80,18 +80,19 @@
 //    its own declared `systemRead`, each read recorded in the workspace's audit; a call without a caller (a job's run that carries none)
 //    reads only so (403 `permission_denied` otherwise).
 //  * What a statement may use: joins, subqueries, CTEs (recursive too), set operations, window functions, `range`,
-//    `generate_series` and `unnest` as tables, and DuckDB's functions of an allow-list; `format()` takes PostgreSQL's
+//    `generate_series` and `unnest` as tables, and the functions of an allow-list, in PostgreSQL's syntax with a few
+//    differences (`7 / 2` is `3.5`; `strftime`, not `to_char`); `format()` takes PostgreSQL's
 //    template (`%s`, `%I`, `%L`), `~` is a regular expression's match. Refused: anything but one read, catalogs, files
 //    and URLs, extensions, settings, other databases, time travel, spatial functions. A value made by `repeat` or in
 //    one row is at most 64 KiB; a statement at most 1 MiB, a parameter at most 64 KiB.
 //  * Parameters: `$1`, `$2`, … in order (a `bigint` is sent as its text). A value carries no type of its own: it takes
 //    the type of what it is compared with (`day >= $1` with `'2026-01-01'` reads a date); where that is ambiguous,
 //    cast it (`$1::BIGINT + 5`).
-//  * The answer (`LakeRows`): the columns (name and DuckDB's type) and the rows, each a JSON object of its columns by
+//  * The answer (`LakeRows`): the columns (name and SQL type) and the rows, each a JSON object of its columns by
 //    name. A timestamp is RFC 3339 in UTC (one without a time zone is read as UTC), a decimal its exact text
 //    (`"17.5"`), a blob base64, a date `2026-01-02`, an interval `3 days`, a geometry its WKT, NaN and the infinities
 //    `"NaN"`, `"Infinity"`, `"-Infinity"`; integers are JSON numbers (exact up to 2^53: cast a larger one to text).
-//    Lists, structs and maps are arrays and objects, the values in them as DuckDB's `to_json` writes them (a timestamp
+//    Lists, structs and maps are arrays and objects, the values in them in their plain JSON form (a timestamp
 //    `2026-01-02 03:04:05.5+00`, a decimal a number): `unnest` them or cast to text for the forms above. A column without a name gets PostgreSQL's (`count`, `?column?`); a name an earlier column has gets a
 //    suffix (`id_1`). At most 10,000 rows and 4 MiB of rows: past either, the rows read so far and `cut`. One row
 //    alone may be larger, up to 60 MiB (422 `query_response_limit` past it).
@@ -380,7 +381,7 @@ export class Lake<InRun extends boolean = boolean> {
   }
 
   /**
-   * One statement that reads (`select`, `with`) over the lake, in DuckDB's SQL, as the caller of the request (in an
+   * One statement that reads (`select`, `with`) over the lake, in Lakehouse SQL, as the caller of the request (in an
    * agent's run in delegated mode, the person it acts for; in the system context, the plugin's own tables declared
    * `systemRead`): "SQL" above. `$1` is the first of `params` (a `bigint` is its decimal text, a `Date` its ISO text).
    * Its columns and its rows, each a JSON object of its columns by name; `R` only types them, nothing is checked. At
@@ -423,7 +424,7 @@ export class Lake<InRun extends boolean = boolean> {
   }
 }
 
-/** A column of a lake SQL answer: its name and DuckDB's type (`BIGINT`, `VARCHAR`, `DECIMAL(38,18)`). */
+/** A column of a lake SQL answer: its name and SQL type (`BIGINT`, `VARCHAR`, `DECIMAL(38,18)`). */
 export interface LakeColumn {
   name: string;
   type: string;

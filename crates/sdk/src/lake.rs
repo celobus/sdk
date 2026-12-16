@@ -64,7 +64,7 @@
 //! (`lake_busy`). Decimals are numbers with at most 20 digits before the point and 18 after (a longer one is refused at
 //! write) and read back without trailing zeros. `unavailable` when the workspace has no lake.
 //!
-//! **SQL.** `ctx.lake().sql(..)` runs one statement that reads, in DuckDB's SQL, as the caller of the request: what a
+//! **SQL.** `ctx.lake().sql(..)` runs one statement that reads, in Lakehouse SQL, as the caller of the request: what a
 //! person, an agent in delegated mode or an analyst's tool asks in their own words, over what the caller may read
 //! ([`LakeSql`]). The answer is its columns and its rows as JSON objects, at most 10,000 rows or 4 MiB (`cut` past
 //! either). The plugin declares the capability `lake:sql` with a reason
@@ -239,7 +239,7 @@ impl Lake {
         }
     }
 
-    /// One statement that reads (`select`, `with`) over the lake, in DuckDB's SQL, as the caller: see [`LakeSql`].
+    /// One statement that reads (`select`, `with`) over the lake, in Lakehouse SQL, as the caller: see [`LakeSql`].
     /// `$1` is the first value bound.
     #[track_caller]
     pub fn sql(&self, query: impl Into<String>) -> LakeSql {
@@ -288,7 +288,7 @@ impl<E: crate::message::Entity + Queryable, S> Query<History<E>, S> {
     }
 }
 
-/// SQL over the lake (`ctx.lake().sql(..)`): one statement that reads (`select`, `with`), in DuckDB's SQL, as the
+/// SQL over the lake (`ctx.lake().sql(..)`): one statement that reads (`select`, `with`), in Lakehouse SQL, as the
 /// caller of the request (in an agent's run in delegated mode, the person it acts for). The plugin declares the
 /// capability `lake:sql` with a reason (`.capability(Capability::LAKE_SQL, "..")`; `capability_missing` otherwise).
 ///
@@ -302,18 +302,19 @@ impl<E: crate::message::Entity + Queryable, S> Query<History<E>, S> {
 ///   `Plugin::history_read_as_system`), each read recorded in the workspace's audit; a call without a caller (a job's run that carries none) reads
 ///   only so (`permission_denied` otherwise).
 /// * **What a statement may use.** Joins, subqueries, CTEs (recursive too), set operations, window functions,
-///   `range`, `generate_series` and `unnest` as tables, and DuckDB's functions of an allow-list; `format()` takes
+///   `range`, `generate_series` and `unnest` as tables, and the functions of an allow-list, in PostgreSQL's syntax
+///   with a few differences (`7 / 2` is `3.5`; `strftime`, not `to_char`); `format()` takes
 ///   PostgreSQL's template (`%s`, `%I`, `%L`), `~` is a regular expression's match. Refused: anything but one read,
 ///   catalogs, files and URLs, extensions, settings, other databases, time travel, spatial functions. A value made by
 ///   `repeat` or in one row is at most 64 KiB; a statement at most 1 MiB, a parameter at most 64 KiB.
 /// * **Parameters** ([`LakeSql::bind`]): `$1`, `$2`, … in order. A value carries no type of its own: it takes the
 ///   type of what it is compared with (`day >= $1` with `"2026-01-01"` reads a date); where that is ambiguous, cast
 ///   it (`$1::BIGINT + 5`).
-/// * **The answer** ([`LakeRows`]): the columns (name and DuckDB's type) and the rows, each a JSON object of its
+/// * **The answer** ([`LakeRows`]): the columns (name and SQL type) and the rows, each a JSON object of its
 ///   columns by name. A timestamp is RFC 3339 in UTC (one without a time zone is read as UTC), a decimal its exact
 ///   text (`"17.5"`), a blob base64, a date `2026-01-02`, an interval `3 days`, a geometry its WKT, NaN and the
 ///   infinities `"NaN"`, `"Infinity"`, `"-Infinity"`; integers are numbers. Lists, structs and maps are arrays and
-///   objects, the values in them as DuckDB's `to_json` writes them (a timestamp `2026-01-02 03:04:05.5+00`, a
+///   objects, the values in them in their plain JSON form (a timestamp `2026-01-02 03:04:05.5+00`, a
 ///   decimal a number): `unnest` them or cast to text for the forms above. A column
 ///   without a name gets PostgreSQL's (`count`, `?column?`); a name an earlier column has gets a suffix (`id_1`). At
 ///   most 10,000 rows and 4 MiB of rows: past either, the rows read so far and `cut`. One row alone may be larger, up
@@ -334,7 +335,7 @@ pub struct LakeSql {
     source: String,
 }
 
-/// A column of [`LakeRows`]: its name and DuckDB's type (`BIGINT`, `VARCHAR`, `DECIMAL(38,18)`,
+/// A column of [`LakeRows`]: its name and SQL type (`BIGINT`, `VARCHAR`, `DECIMAL(38,18)`,
 /// `TIMESTAMP WITH TIME ZONE`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LakeColumn {

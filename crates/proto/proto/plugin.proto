@@ -579,7 +579,7 @@ message LakeSettled {
 }
 
 // SQL over the Data Lakehouse (`ctx.lake().sql(..)`): one statement that reads
-// (`select`, `with`), in DuckDB's SQL, as the caller of the request (`request_id`; in an agent's run in delegated mode,
+// (`select`, `with`), in Lakehouse SQL, as the caller of the request (`request_id`; in an agent's run in delegated mode,
 // the person it acts for). The plugin declares the capability `lake:sql` with a reason; without it every call is
 // `capability_missing`. `params` is a JSON array: `$1` is its first value (a string, a number, `true`, `false`,
 // `null`; an object or a list is its JSON text), at most 64 KiB each; a value never becomes SQL. A value carries no
@@ -596,20 +596,21 @@ message LakeSettled {
 //    the workspace's audit. A call without a caller (a job's run that carries none) reads only in a system context
 //    (`permission_denied` otherwise).
 //  * What a statement may use: joins, subqueries, CTEs (recursive too), set operations, window functions, `range`,
-//    `generate_series` and `unnest` as tables, and DuckDB's scalar, aggregate and window functions of an allow-list.
+//    `generate_series` and `unnest` as tables, and the scalar, aggregate and window functions of an allow-list.
+//    Lakehouse SQL is PostgreSQL's syntax with a few differences:
 //    `format()` takes PostgreSQL's template (`%s`, `%I`, `%L`), `~` is a regular expression's match, `7 / 2` is
 //    `3.5` (`//` divides integers).
-//    Refused: anything but one read; catalogs (`information_schema`, `pg_catalog`, DuckDB's own), files and URLs,
+//    Refused: anything but one read; catalogs (`information_schema`, `pg_catalog`, the engine's own), files and URLs,
 //    extensions, settings and variables, other databases, time travel, spatial functions. What a statement makes is
 //    bounded: a value made by `repeat` or in one row at most 64 KiB, the values made over many rows by the engine's
 //    memory.
-//  * The answer, LakeSqlRows: the columns (name and DuckDB type) and the rows, each one JSON object of the columns by
+//  * The answer, LakeSqlRows: the columns (name and SQL type) and the rows, each one JSON object of the columns by
 //    name: a timestamp as RFC 3339 text in UTC (`2026-01-02T03:04:05.500000Z`; one without a time zone is read as
 //    UTC), a decimal as its exact text without trailing zeros (`"17.5"`, `"100"`), a blob as base64, integers and
 //    floats as numbers (an integer past 2^53 loses digits in JavaScript: cast it to text), text, `true`/`false`,
 //    `null`, dates (`2026-01-02`), intervals (`3 days`), a geometry as its WKT (`POINT (1 2)`), NaN and the
 //    infinities as the strings `"NaN"`, `"Infinity"`, `"-Infinity"`. Lists are arrays, structs and maps objects, the
-//    values in them as DuckDB's `to_json` writes them (a timestamp `2026-01-02 03:04:05.5+00`, a decimal a number):
+//    the values in them in their plain JSON form (a timestamp `2026-01-02 03:04:05.5+00`, a decimal a number):
 //    `unnest` them or cast to text for the forms above. A column whose name an earlier column has is
 //    renamed with a suffix (`id_1`); an unnamed one is named as PostgreSQL names it (`count`, `?column?`). At most
 //    10,000 rows and 4 MiB of row text: past either, the rows read so far and `cut` (a statement with a `limit` of its
@@ -641,7 +642,7 @@ message LakeSqlRows {
 
 message LakeSqlColumn {
   string name = 1;
-  string type = 2;           // DuckDB's type (`BIGINT`, `VARCHAR`, `DECIMAL(38,18)`, `TIMESTAMP WITH TIME ZONE`)
+  string type = 2;           // the SQL type (`BIGINT`, `VARCHAR`, `DECIMAL(38,18)`, `TIMESTAMP WITH TIME ZONE`)
 }
 
 // Runs the model of one of the calling plugin's lake tables (`ctx.lake().refresh::<T>()`)

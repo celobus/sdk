@@ -279,7 +279,7 @@ fn a_file_store_writes_the_contracts_example_and_validates() {
     let errors = celobus_descriptor::validate(&d);
     assert!(errors.is_empty(), "{errors:#?}\n{json}");
     let ui = d.ui.as_ref().unwrap();
-    assert_eq!(ui.catalog, 6);
+    assert_eq!(ui.catalog, 7);
     let r = celobus_descriptor::ui_check::requirements(ui);
     assert_eq!(r["documents"].compat(5), "unsupported");
     assert_eq!(r["documents"].compat(6), "full");

@@ -831,15 +831,25 @@ export default plugin({
           ui.call(countOpen, {}).follow(ORDERS),
           countResponse.f.count,
         ).alert(),
+        // who sees what (catalog 7): clerks have the activity in their navigation
+        ui.entry(ACTIVITY_SCREEN, 'Activity').visible(ui.callerHasRole([clerk]).eq(true)),
       ]),
     ],
     landing: ORDERS_SCREEN,
     priority: 10,
     commands: [
       ui.command.navigate('find', 'Find an order', ORDERS_SCREEN).icon('search'),
-      ui.command.navigate('week', 'Sales: last 7 days', REPORT_SCREEN, { range: '7' }).icon('bar-chart'),
+      ui.command
+        .navigate('week', 'Sales: last 7 days', REPORT_SCREEN, { range: '7' })
+        .icon('bar-chart')
+        .visible(ui.callerHasRole([clerk]).eq(true).or(ui.callerHasRole([workspace.admin]).eq(true))),
     ],
-    screens: [ordersScreen, orderScreen, reportScreen, activityScreen],
+    screens: [
+      ordersScreen,
+      orderScreen,
+      reportScreen.visible(ui.callerHasRole([clerk, workspace.admin]).eq(true)),
+      activityScreen,
+    ],
     home: [
       ui
         .home('sales', 'Sales', (w) => {

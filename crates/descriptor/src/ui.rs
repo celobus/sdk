@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
-/// The catalog revision this crate knows. Every primitive, option and step kind of revisions 1 to 6 is below
+/// The catalog revision this crate knows. Every primitive, option and step kind of revisions 1 to 7 is below
 /// (revision 2 added `viz`, the charts and figures of the charts catalogue, and `board`, the dashboard layout;
 /// revision 3 the app-like primitives `stream`, `post`, `process`, `strip`, `composer`, `header`, the `pick` input,
 /// options of `split`, `list`, `icon_button`, `agent_run` and state, the steps `draft`, `reply_to`, `scroll_to`,
@@ -22,8 +22,9 @@ use serde_json::Value as Json;
 /// the board `kanban`, the `gallery`, the values `{move: …}`, `{column: …}` and `{role: […]}`, `editable` on a
 /// board, its card and a gallery, moves by dialog, and covers: `cover` and `cover_fallback` on a record header, a
 /// table's first column, a list, a row view and a card, the map `points` role `cover` and its `popup`; revision 6 the
-/// file store `files` and the value `{move: folder}`).
-pub const CATALOG: u32 = 6;
+/// file store `files` and the value `{move: folder}`; revision 7 `visible` on a screen, a navigation entry and a
+/// command: what of the plugin's navigation each role sees).
+pub const CATALOG: u32 = 7;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
@@ -38,8 +39,8 @@ pub struct Ui {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub landing: Option<String>,
     /// Where the plugin stands in the sidebar: larger is higher, absent is 0, negative is allowed (from
-    /// -[`MAX_PRIORITY`](crate::ui_check::MAX_PRIORITY) to `MAX_PRIORITY`, `E_UI_PRIORITY`). Plugins of one priority
-    /// keep their order by plugin id; all of a plugin's groups move together, in their declared order.
+    /// -[`MAX_PRIORITY`](crate::ui_check::MAX_PRIORITY) to `MAX_PRIORITY`, `E_UI_PRIORITY`). Of plugins of one
+    /// priority, the one installed first is higher; all of a plugin's groups move together, in their declared order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<i64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -183,6 +184,31 @@ pub enum Cond {
     And(Vec<Cond>),
     Or(Vec<Cond>),
     Not(Box<Cond>),
+}
+
+impl Cond {
+    /// What the condition answers for a member, when it asks for their roles only: `{"role": […]}` compared with a
+    /// bool literal (`eq`, `ne`), and `and`, `or`, `not` of such. `holds` says whether the member has one of the
+    /// roles. `None` when it reads anything else, whatever its other parts answer, or combines no condition at all.
+    pub fn by_roles(&self, holds: &dyn Fn(&[String]) -> bool) -> Option<bool> {
+        let same = |a: &Value, b: &Value| match (a, b) {
+            (Value::Role(r), Value::Lit(Json::Bool(want)))
+            | (Value::Lit(Json::Bool(want)), Value::Role(r)) => Some(holds(r) == *want),
+            _ => None,
+        };
+        let each = |cs: &[Cond]| -> Option<Vec<bool>> {
+            (!cs.is_empty()).then_some(())?;
+            cs.iter().map(|c| c.by_roles(holds)).collect()
+        };
+        match self {
+            Cond::Eq(a, b) => same(a, b),
+            Cond::Ne(a, b) => same(a, b).map(|x| !x),
+            Cond::And(cs) => each(cs).map(|v| v.into_iter().all(|x| x)),
+            Cond::Or(cs) => each(cs).map(|v| v.into_iter().any(|x| x)),
+            Cond::Not(c) => c.by_roles(holds).map(|x| !x),
+            Cond::In { .. } | Cond::Empty(_) | Cond::Gt(..) | Cond::Lt(..) => None,
+        }
+    }
 }
 
 /// A request field set to a value.
@@ -500,6 +526,11 @@ pub struct Screen {
     /// Buttons and menus in the screen's header.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub header: Vec<Node>,
+    /// Who sees the screen (catalog 7): a condition on the viewer's roles only (`E_UI_VISIBLE`). For the others the
+    /// screen and every entry point to it are left out, and a direct link finds no page. Presentation only: the
+    /// endpoints and the entities' rules still decide who reads and writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<Cond>,
     pub layout: Node,
 }
 
@@ -579,6 +610,10 @@ pub struct NavEntry {
     pub children: Vec<NavEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rows: Option<NavRows>,
+    /// Who sees the entry and its children (catalog 7), as a screen's `visible`: for one screen several entries open
+    /// with different args ("My tasks", "All tasks").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<Cond>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -648,6 +683,9 @@ pub struct Command {
     pub icon: Option<String>,
     /// A screen to navigate to, or a document-level overlay to open.
     pub target: Target,
+    /// Who finds the command (catalog 7), as a screen's `visible`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<Cond>,
 }
 
 /// Records of the plugin the command palette finds: a read `ui` endpoint called with the typed text.

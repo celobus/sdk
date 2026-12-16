@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# SDK conformance: the plugins `hello`, `shop` (a UI; agents with callers, modes, scopes and call scopes, and one with
+# SDK conformance: the plugins `hello`, `shop` (a UI, with catalog revision 7: `visible` by the viewer's roles on a
+# screen, a navigation entry and a command; agents with callers, modes, scopes and call scopes, and one with
 # no scopes; a scheduled job that starts its agent for a member; a public endpoint and a public raw endpoint with GET and POST;
 # `agents:call` naming two agents of other plugins), `notify` (notifications;
 # api connections: each OAuth grant with scopes and an audience, a base URL, one without OAuth, their roles),

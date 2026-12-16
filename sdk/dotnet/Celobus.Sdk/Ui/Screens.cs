@@ -242,6 +242,19 @@ public sealed class Screen
         o.List("header", true).AddRange(s.HeaderNodes);
         return new Screen(o);
     }
+
+    /// <summary>
+    /// Who sees the screen, by the viewer's roles only:
+    /// <c>Screen.Build(..).Visible(Ui.CallerHasRole(Roles.Manager).Eq(true))</c> (with <c>&amp;</c>, <c>|</c>, <c>!</c>;
+    /// anything else is <c>E_UI_VISIBLE</c>). For the others the screen is left out with every navigation entry, command
+    /// and search result that opens it, and a direct link finds no page. Presentation only, never access control: the
+    /// endpoints' roles and the entities' rules decide who reads and writes.
+    /// </summary>
+    public Screen Visible(Cond when)
+    {
+        Obj["visible"] = when;
+        return this;
+    }
 }
 
 /// <summary>A built overlay: a dialog, a side panel or a sheet.</summary>

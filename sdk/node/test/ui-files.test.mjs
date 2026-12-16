@@ -140,7 +140,7 @@ const STORE = {
 test("a file store describes as the contract's fixture writes it", () => {
   assert.deepEqual(docs.check(), []);
   const d = docs.describe();
-  assert.equal(d.ui.catalog, 6);
+  assert.equal(d.ui.catalog, 7);
   assert.deepEqual(d.ui.screens[0].layout, STORE);
 });
 

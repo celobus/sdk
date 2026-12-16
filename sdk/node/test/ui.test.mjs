@@ -123,7 +123,7 @@ test("screens: params from the message, state, queries and their options", () =>
     return ui.divider();
   });
   const sc = d.ui.screens[0];
-  assert.equal(d.ui.catalog, 6);
+  assert.equal(d.ui.catalog, 7);
   assert.equal(sc.title, "Items");
   assert.equal(sc.subtitle, "All of them");
   assert.deepEqual(sc.params, [
@@ -576,7 +576,7 @@ test("charts and figures: viz kinds, options, every bind source, selection, link
       ],
     },
   );
-  assert.equal(d.ui.catalog, 6);
+  assert.equal(d.ui.catalog, 7);
   const c = d.ui.screens[0].layout.stack.children;
   assert.deepEqual(c[0], {
     viz: {
@@ -1085,6 +1085,61 @@ test("contributions: nav with badges lifted to document queries, commands, home 
   ]);
   // explicit texts win over the English of ui.text(key, en)
   assert.deepEqual(d.ui.texts, { de: { "nav.open": "Offen ({n})" }, en: { "cmd.new": "New", "nav.open": "Open ({n})" } });
+});
+
+test("visible on screens, entries and commands: a condition on the viewer's roles, only when set", () => {
+  const manager = role({ title: "Manager" });
+  const build = (roles, who) =>
+    plugin({
+      id: "items",
+      version: "1.0.0",
+      roles,
+      endpoints: { listItems: listItems.ui() },
+      topics: { ITEMS },
+      ui: ui.define({
+        nav: [
+          ui.nav("Items", "box", [
+            ui.entry(ITEMS_SCREEN, "All").icon("circle").visible(ui.callerHasRole([who]).eq(true)),
+            ui.entry(ITEMS_SCREEN, "Open", { status: "open" }),
+            ui
+              .entryRows("Rows", ui.call(listItems, {}).rows(listResponse.f.items), item.f.title, ITEMS_SCREEN)
+              .visible(ui.not(ui.callerHasRole([who]).eq(true))),
+          ]),
+        ],
+        commands: [
+          ui.command.navigate("find", "Find", ITEMS_SCREEN).visible(ui.callerHasRole([who]).eq(true).or(ui.callerHasRole(["workspace.admin"]).eq(true))),
+          ui.command.open("new", "New", ui.overlayKey("new_item")).visible(ui.callerHasRole([who]).ne(true)),
+          ui.command.navigate("all", "All", ITEMS_SCREEN),
+        ],
+        screens: [
+          ui.screen(ITEMS_SCREEN, () => ui.divider()).visible(ui.callerHasRole([who, "workspace.admin"]).eq(true)),
+          ui.screen("about", () => ui.divider()),
+        ],
+        overlays: [ui.dialog("new_item", () => ui.divider())],
+      }),
+    });
+  const p = build({ manager }, manager);
+  assert.deepEqual(p.check(), []);
+  const { nav, commands, screens } = p.describe().ui;
+  const is = (...roles) => ({ eq: [{ role: roles }, { lit: true }] });
+  const [all, open, rows] = nav[0].entries;
+  assert.deepEqual(all, { title: "All", icon: "circle", screen: "items", visible: is("manager") });
+  assert.ok(!("visible" in open));
+  assert.deepEqual(rows.visible, { not: is("manager") });
+  assert.equal(rows.rows.screen, "items");
+  assert.deepEqual(commands.map((c) => c.visible), [
+    { or: [is("manager"), is("workspace.admin")] },
+    { ne: [{ role: ["manager"] }, { lit: true }] },
+    undefined,
+  ]);
+  assert.ok(!("visible" in commands[2]));
+  assert.deepEqual(screens[0].visible, is("manager", "workspace.admin"));
+  assert.ok(!("visible" in screens[1]));
+  // a role the plugin does not declare is refused at each place
+  const strays = build({}, role({})).check().filter((e) => e.code === "E_UI_ROLE").map((e) => e.path);
+  for (const at of ["ui.screens[0].visible", "ui.nav[0].entries[0].visible", "ui.nav[0].entries[2].visible", "ui.commands[0].visible", "ui.commands[1].visible"]) {
+    assert.ok(strays.some((x) => x.startsWith(at)), `${at}: ${JSON.stringify(strays)}`);
+  }
 });
 
 test("topics: roles, scopes, authorize, manual, description; keyed invalidations", () => {

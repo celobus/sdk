@@ -1255,11 +1255,18 @@ fn plugin() -> Plugin {
         .topic(ORDER.decl().authorize(get_order))
         .ui(Ui::new()
             .nav(
-                Nav::group("Orders").icon("shopping-bag").entry(
-                    Entry::to(ORDERS_SCREEN, t("nav.all", "All orders"), |p| p)
-                        .badge(Query::call(count_open).follow(ORDERS), CountResponse::count)
-                        .alert(),
-                ),
+                Nav::group("Orders")
+                    .icon("shopping-bag")
+                    .entry(
+                        Entry::to(ORDERS_SCREEN, t("nav.all", "All orders"), |p| p)
+                            .badge(Query::call(count_open).follow(ORDERS), CountResponse::count)
+                            .alert(),
+                    )
+                    // who sees what (catalog 7): clerks have the activity in their navigation
+                    .entry(
+                        Entry::to(ACTIVITY_SCREEN, "Activity", |p| p)
+                            .visible(caller_has_role([CLERK]).eq(true)),
+                    ),
             )
             .landing(ORDERS_SCREEN)
             .priority(10)
@@ -1268,11 +1275,18 @@ fn plugin() -> Plugin {
                 Command::navigate_with("week", "Sales: last 7 days", REPORT_SCREEN, |a| {
                     a.arg(ReportParams::range, "7")
                 })
-                .icon("bar-chart"),
+                .icon("bar-chart")
+                .visible(
+                    caller_has_role([CLERK])
+                        .eq(true)
+                        .or(caller_has_role([Role::WORKSPACE_ADMIN]).eq(true)),
+                ),
             )
             .screen(orders_screen())
             .screen(order_screen())
-            .screen(report_screen())
+            .screen(
+                report_screen().visible(caller_has_role([CLERK, Role::WORKSPACE_ADMIN]).eq(true)),
+            )
             .screen(activity_screen())
             .home("sales", "Sales", |w| {
                 let days = w.query("days", Query::call(sales).rows(SalesResponse::days));

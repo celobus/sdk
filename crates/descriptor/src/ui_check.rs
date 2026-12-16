@@ -641,6 +641,28 @@ impl<'a> Check<'a> {
         }
     }
 
+    /// `visible` of a screen, a navigation entry or a command asks for the viewer's roles only: the platform answers
+    /// it before anything of the plugin is drawn, so there is no param, state or data to read (`E_UI_VISIBLE`).
+    fn visible(&mut self, c: Option<&Cond>, at: &str) {
+        let Some(c) = c else { return };
+        let p = format!("{at}.visible");
+        if c.by_roles(&|_| true).is_none() {
+            self.errors.push(
+                Error::new(
+                    "E_UI_VISIBLE",
+                    p,
+                    "visible reads something else than the viewer's roles",
+                )
+                .help(
+                    "compare whether the viewer has a role with true or false, and combine such conditions with and, \
+                     or, not; a condition on data belongs to a node inside the screen",
+                ),
+            );
+            return;
+        }
+        self.cond(c, &p, &Scope::default(), &Ctx::default());
+    }
+
     /// The sidebar priority is within -`MAX_PRIORITY`..=`MAX_PRIORITY` (`E_UI_PRIORITY`).
     fn priority(&mut self, ui: &Ui) {
         if let Some(n) = ui.priority
@@ -742,6 +764,7 @@ impl<'a> Check<'a> {
         for s in &ui.screens {
             let p = format!("ui.screens[{}]", s.id);
             self.text(&s.title, &format!("{p}.title"));
+            self.visible(s.visible.as_ref(), &p);
             let mut sc = doc.clone();
             self.params(&p, &s.params, &s.state, &mut sc);
             self.frame_form = self.form_request(&s.layout);
@@ -837,6 +860,7 @@ impl<'a> Check<'a> {
                 );
             }
             self.text(&c.title, &format!("{p}.title"));
+            self.visible(c.visible.as_ref(), &p);
             self.target(
                 &c.target,
                 &format!("{p}.target"),
@@ -1659,6 +1683,7 @@ impl<'a> Check<'a> {
         screens: &HashMap<&str, &'a Screen>,
     ) {
         self.text(&e.title, &format!("{p}.title"));
+        self.visible(e.visible.as_ref(), p);
         if let Some(s) = &e.screen {
             let t = Target {
                 screen: Some(s.clone()),

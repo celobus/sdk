@@ -377,7 +377,7 @@
   },
   "title": "Prefs",
   "ui": {
-    "catalog": 6,
+    "catalog": 7,
     "texts": {
       "en": {
         "settings.behaviour": "Behaviour",

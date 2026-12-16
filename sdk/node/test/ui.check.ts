@@ -586,3 +586,19 @@ ui.screen('documents', (s) => {
   ui.files(docs, fileDoc.f.id, fileDoc.f.name).rowEditable(fileDoc.f.name);
   return store;
 });
+
+// catalog 7: who sees a screen, an entry and a command
+{
+  const admins = ui.callerHasRole(['workspace.admin']);
+  ui.screen('visible', () => ui.divider()).visible(admins.eq(true));
+  ui.entry(ui.screenKey('visible'), 'Visible').visible(admins.eq(true));
+  ui.command.navigate('visible', 'Visible', ui.screenKey('visible')).visible(ui.not(admins.eq(true)));
+  // @ts-expect-error a condition, not a bool value
+  ui.screen('visible', () => ui.divider()).visible(admins);
+  // @ts-expect-error a condition, not a bool value
+  ui.entry(ui.screenKey('visible'), 'Visible').visible(admins);
+  // @ts-expect-error a condition, not a bool value
+  ui.command.navigate('visible', 'Visible', ui.screenKey('visible')).visible(admins);
+  // @ts-expect-error an overlay has no visible: what opens it has
+  ui.dialog('visible', () => ui.divider()).visible(admins.eq(true));
+}

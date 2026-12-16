@@ -1837,7 +1837,7 @@
     }
   ],
   "ui": {
-    "catalog": 6,
+    "catalog": 7,
     "commands": [
       {
         "icon": "search",
@@ -1861,7 +1861,35 @@
           ],
           "screen": "report"
         },
-        "title": "Sales: last 7 days"
+        "title": "Sales: last 7 days",
+        "visible": {
+          "or": [
+            {
+              "eq": [
+                {
+                  "role": [
+                    "clerk"
+                  ]
+                },
+                {
+                  "lit": true
+                }
+              ]
+            },
+            {
+              "eq": [
+                {
+                  "role": [
+                    "workspace.admin"
+                  ]
+                },
+                {
+                  "lit": true
+                }
+              ]
+            }
+          ]
+        }
       }
     ],
     "home": [
@@ -1929,6 +1957,22 @@
             "screen": "orders",
             "title": {
               "key": "nav.all"
+            }
+          },
+          {
+            "screen": "activity",
+            "title": "Activity",
+            "visible": {
+              "eq": [
+                {
+                  "role": [
+                    "clerk"
+                  ]
+                },
+                {
+                  "lit": true
+                }
+              ]
             }
           }
         ],
@@ -3181,7 +3225,20 @@
             "type": "string"
           }
         ],
-        "title": "Report"
+        "title": "Report",
+        "visible": {
+          "eq": [
+            {
+              "role": [
+                "clerk",
+                "workspace.admin"
+              ]
+            },
+            {
+              "lit": true
+            }
+          ]
+        }
       },
       {
         "actions": [

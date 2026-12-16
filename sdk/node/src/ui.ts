@@ -23,8 +23,8 @@ import { snake } from "./names.js";
 import { EntityDef, FieldRef, MessageDef, PlatformEntity, type AnyField, type File, type Infer, type IoType, type IoValue, type Shape, type ValueOf } from "./schema.js";
 import { VIZ_KINDS } from "./viz-kinds.js";
 
-/** The catalog revision these builders write (2: charts and figures, `ui.viz`, and dashboards, `ui.board`; 3: the app-like primitives; 4: time travel, `time`, and maps, `ui.viz.geo.map()`; 5: the board `ui.kanban`, the `ui.gallery` and covers; 6: the file store `ui.files`). */
-export const CATALOG = 6;
+/** The catalog revision these builders write (2: charts and figures, `ui.viz`, and dashboards, `ui.board`; 3: the app-like primitives; 4: time travel, `time`, and maps, `ui.viz.geo.map()`; 5: the board `ui.kanban`, the `ui.gallery` and covers; 6: the file store `ui.files`; 7: `.visible(..)` on screens, navigation entries and commands). */
+export const CATALOG = 7;
 
 /** A tone: a meaning (never a color) of a status, a toast, a notice, a row: `neutral` (nothing to note), `ok` (done or
  *  fine), `attention` (needs a look), `danger` (failed or at risk). */
@@ -835,12 +835,26 @@ export class ScreenBuilder<P> {
 
 /** A screen: `/w/{slug}/p/{plugin}/s/{id}?{params}`. */
 export class ScreenDef<P> extends ScreenKey<P> {
+  private visibleCond?: Cond;
+
   constructor(
     id: string,
     paramsMessage: MessageDef<any> | undefined,
     private readonly build: ScreenBuild<P>,
   ) {
     super(id, paramsMessage);
+  }
+
+  /**
+   * Who sees the screen, by the viewer's roles only: `ui.screen(..).visible(ui.callerHasRole([manager]).eq(true))`
+   * (with `.and(..)`, `.or(..)`, `ui.not(..)`; anything else is `E_UI_VISIBLE`). For the others the screen is left out
+   * with every navigation entry, command and search result that opens it, and a direct link finds no page.
+   * Presentation only, never access control: the endpoints' roles and the entities' rules decide who reads and
+   * writes.
+   */
+  visible(c: Cond): this {
+    this.visibleCond = c;
+    return this;
   }
 
   /** @internal */
@@ -857,6 +871,7 @@ export class ScreenDef<P> extends ScreenKey<P> {
       actions: some(s.actions),
       overlays: some(s.overlays.map((o) => o.json())),
       header: some(s.headerNodes),
+      visible: this.visibleCond,
       layout,
     };
   }
@@ -3276,6 +3291,7 @@ export class EntryB extends Built {
   private iconName?: string;
   private badgeValue?: unknown;
   private alertBadge = false;
+  private visibleCond?: Cond;
   /** @internal */ badgeQuery?: QueryJson;
 
   constructor(
@@ -3308,6 +3324,17 @@ export class EntryB extends Built {
     return this;
   }
 
+  /**
+   * Who sees the entry, by the viewer's roles only, as a screen's `.visible(..)`: for one screen that several entries
+   * open with different params ("All tasks" for managers, "My tasks" for everyone):
+   * `ui.entry(TASKS, 'All tasks').visible(ui.callerHasRole([manager]).eq(true))`. Presentation only, never access
+   * control: the endpoints' roles and the entities' rules decide who reads and writes.
+   */
+  visible(c: Cond): this {
+    this.visibleCond = c;
+    return this;
+  }
+
   /** @internal */ rowsJson?: Record<string, unknown>;
 
   /** Rows: each row's icon field (`hash`, an agent's `bot`). */
@@ -3336,7 +3363,7 @@ export class EntryB extends Built {
 
   /** @internal */
   json(): unknown {
-    if (this.rowsJson) return { title: txt(this.title), icon: this.iconName, rows: this.rowsJson };
+    if (this.rowsJson) return { title: txt(this.title), icon: this.iconName, rows: this.rowsJson, visible: this.visibleCond };
     return {
       title: txt(this.title),
       icon: this.iconName,
@@ -3344,6 +3371,7 @@ export class EntryB extends Built {
       args: some(this.args),
       badge: this.badgeValue,
       badge_style: this.alertBadge ? "alert" : undefined,
+      visible: this.visibleCond,
     };
   }
 }
@@ -3406,6 +3434,7 @@ function nav(title: Txt, icon?: string, entries?: readonly EntryB[]): NavB {
 /** A command-palette entry. */
 export class CommandB extends Built {
   private iconName?: string;
+  private visibleCond?: Cond;
 
   constructor(
     private readonly id: string,
@@ -3421,9 +3450,19 @@ export class CommandB extends Built {
     return this;
   }
 
+  /**
+   * Who finds the command, by the viewer's roles only, as a screen's `.visible(..)`:
+   * `ui.command.open('invite', 'Invite a client', INVITE).visible(ui.callerHasRole([manager]).eq(true))`.
+   * Presentation only, never access control: the endpoints' roles and the entities' rules decide who reads and writes.
+   */
+  visible(c: Cond): this {
+    this.visibleCond = c;
+    return this;
+  }
+
   /** @internal */
   json(): unknown {
-    return { id: this.id, title: txt(this.title), icon: this.iconName, target: this.target };
+    return { id: this.id, title: txt(this.title), icon: this.iconName, target: this.target, visible: this.visibleCond };
   }
 }
 
@@ -3492,8 +3531,9 @@ export interface UiOptions {
    *  screen of the navigation's first entry that has one. */
   landing?: ScreenKey<any>;
   /** Where the plugin stands in the sidebar: larger is higher (absent is 0, negative is allowed; -1000000 to 1000000,
-   *  `E_UI_PRIORITY`). Plugins of one priority keep their order by plugin id; all of this plugin's groups move
-   *  together, in the order they are declared. The workspace's Home stays first. */
+   *  `E_UI_PRIORITY`). Of plugins of one priority, the one the workspace installed first is higher; all of this
+   *  plugin's groups move together, in the order they are declared. A member's workspace opens on the first plugin
+   *  that shows them anything. */
   priority?: number;
   /** Widgets of the workspace's home page (`ui.home(..)`). */
   home?: readonly HomeB[];

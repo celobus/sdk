@@ -3278,3 +3278,75 @@ fn a_published_version_keeps_its_screens_whatever_its_texts() {
     assert_eq!(crate::ui_check::validate_ui(&d), vec![]);
     assert_eq!(crate::ui_check::validate_texts(&d).len(), 3);
 }
+
+#[test]
+fn visible_asks_for_the_viewers_roles_only() {
+    let held = |names: &'static [&'static str]| {
+        move |asked: &[String]| asked.iter().any(|r| names.contains(&r.as_str()))
+    };
+    let is = |r: &str| json!({ "eq": [{ "role": [r] }, { "lit": true }] });
+    let answers = |c: serde_json::Value, names: &'static [&'static str]| {
+        serde_json::from_value::<ui::Cond>(c)
+            .unwrap()
+            .by_roles(&held(names))
+    };
+    assert_eq!(answers(is("a"), &["a"]), Some(true));
+    assert_eq!(answers(is("a"), &[]), Some(false));
+    let not = json!({ "ne": [{ "lit": true }, { "role": ["a"] }] });
+    assert_eq!(answers(not, &["a"]), Some(false));
+    let both = json!({ "and": [is("a"), { "not": is("b") }] });
+    assert_eq!(answers(both.clone(), &["a"]), Some(true));
+    assert_eq!(answers(both, &["a", "b"]), Some(false));
+    assert_eq!(
+        answers(json!({ "or": [is("a"), is("b")] }), &["b"]),
+        Some(true)
+    );
+    // anything else is no answer, beside a role too
+    let data = json!({ "eq": [{ "caller": "user_id" }, { "lit": "x" }] });
+    assert_eq!(answers(data.clone(), &["a"]), None);
+    assert_eq!(answers(json!({ "or": [is("a"), data] }), &["a"]), None);
+    // nor is a combination of nothing, which would hide from everyone
+    assert_eq!(answers(json!({ "or": [] }), &["a"]), None);
+    assert_eq!(answers(json!({ "not": { "and": [] } }), &["a"]), None);
+}
+
+#[test]
+fn visible_is_checked_on_screens_entries_and_commands() {
+    let is = |r: &str| json!({ "eq": [{ "role": [r] }, { "lit": true }] });
+    let with = |c: Value| {
+        let mut ui = good_ui();
+        ui["screens"][0]["visible"] = c.clone();
+        ui["nav"][0]["entries"][0]["visible"] = c.clone();
+        ui["commands"][0]["visible"] = c;
+        errors(ui)
+    };
+    assert_eq!(with(is("workspace.admin")), vec![]);
+    let at = [
+        "ui.screens[orders].visible",
+        "ui.nav[0].entries[0].visible",
+        "ui.commands[find].visible",
+    ];
+    // a role nobody declared
+    let unknown = with(json!({ "not": is("nobody") }));
+    assert_eq!(unknown.len(), 3, "{unknown:?}");
+    for p in at {
+        assert!(
+            unknown
+                .iter()
+                .any(|(c, e)| c == "E_UI_ROLE" && e.starts_with(p)),
+            "{p}: {unknown:?}"
+        );
+    }
+    // guests are not asked for by name
+    let guest = with(is("workspace.guest"));
+    assert_eq!(guest.len(), 3, "{guest:?}");
+    assert!(guest.iter().all(|(c, _)| c == "E_UI_ROLE"), "{guest:?}");
+    // a condition on anything but roles
+    let data = with(json!({ "and": [is("workspace.admin"), { "empty": { "param": "status" } }] }));
+    let mut paths: Vec<&str> = data.iter().map(|(_, p)| p.as_str()).collect();
+    paths.sort_unstable();
+    let mut want = at;
+    want.sort_unstable();
+    assert_eq!(paths, want);
+    assert!(data.iter().all(|(c, _)| c == "E_UI_VISIBLE"), "{data:?}");
+}

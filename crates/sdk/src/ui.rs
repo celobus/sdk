@@ -23,8 +23,9 @@ use std::sync::Mutex;
 
 pub use celobus_descriptor::ui as doc;
 
-/// The catalog revision the SDK writes: the platform's newest, [`doc::CATALOG`] (6: the file store).
-pub(crate) const WRITES_CATALOG: u32 = 6;
+/// The catalog revision the SDK writes: the platform's newest, [`doc::CATALOG`] (7: `visible` on screens, navigation
+/// entries and commands).
+pub(crate) const WRITES_CATALOG: u32 = 7;
 use celobus_descriptor::ui::{
     Arg, ChartKind, Control, Direction, Emphasis, Kind, Node, OverlayKind, Step, Text, TextStyle,
     Value,
@@ -1368,8 +1369,19 @@ impl Screen {
             actions: sc.actions,
             overlays: sc.overlays,
             header: sc.header,
+            visible: None,
             layout,
         })
+    }
+
+    /// Who sees the screen, by the viewer's roles only: `Screen::build(..).visible(caller_has_role([MANAGER])
+    /// .eq(true))` (with `and`, `or`, `not`; anything else is `E_UI_VISIBLE`). For the others the screen is left out
+    /// with every navigation entry, command and search result that opens it, and a direct link finds no page.
+    /// Presentation only, never access control: the endpoints' roles and the entities' rules decide who reads and
+    /// writes.
+    pub fn visible(mut self, c: Cond) -> Self {
+        self.0.visible = Some(c.0);
+        self
     }
 }
 
@@ -4019,6 +4031,7 @@ impl Entry {
                 badge: None,
                 children: vec![],
                 rows: None,
+                visible: None,
             },
             vec![],
         )
@@ -4060,6 +4073,7 @@ impl Entry {
                     limit: 5,
                     add: None,
                 }),
+                visible: None,
             },
             vec![q],
         )
@@ -4107,6 +4121,13 @@ impl Entry {
         self
     }
 
+    /// Who sees the entry, by the viewer's roles only, as [`Screen::visible`]: for one screen that several entries
+    /// open with different params ("All tasks" for managers, "My tasks" for everyone). Presentation only.
+    pub fn visible(mut self, c: Cond) -> Self {
+        self.0.visible = Some(c.0);
+        self
+    }
+
     /// A count from a document-level query, live through the topics it follows.
     pub fn badge<Req, Resp, Row, T>(
         mut self,
@@ -4142,7 +4163,14 @@ impl Command {
                 overlay: None,
                 args: vec![],
             },
+            visible: None,
         })
+    }
+
+    /// Who finds the command, by the viewer's roles only, as [`Screen::visible`]. Presentation only.
+    pub fn visible(mut self, c: Cond) -> Self {
+        self.0.visible = Some(c.0);
+        self
     }
 
     /// Navigates to a screen with params, like a link: a report at its seven days,
@@ -4172,6 +4200,7 @@ impl Command {
                 overlay: Some(overlay.id.into()),
                 args: vec![],
             },
+            visible: None,
         })
     }
 
@@ -4255,8 +4284,9 @@ impl Ui {
     }
 
     /// Where the plugin stands in the sidebar: larger is higher (absent is 0, negative is allowed; -1000000 to
-    /// 1000000, `E_UI_PRIORITY`). Plugins of one priority keep their order by plugin id; all of this plugin's groups
-    /// move together, in the order they are declared. The workspace's Home stays first.
+    /// 1000000, `E_UI_PRIORITY`). Of plugins of one priority, the one the workspace installed first is higher; all
+    /// of this plugin's groups move together, in the order they are declared. A member's workspace opens on the first
+    /// plugin that shows them anything.
     pub fn priority(mut self, priority: i32) -> Self {
         self.doc.priority = Some(priority.into());
         self

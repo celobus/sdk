@@ -73,17 +73,20 @@ public static class ShopPlugin
         .Topic(Topics.Orders.Roles(Clerk))
         .Topic(Topics.Order.Decl().Authorize(GetOrder.Ref))
         .Ui(new PluginUi()
-            .Nav(Nav.Group("Orders").Icon("shopping-bag").Entry(
-                Entry.To(Screens.Orders, Ui.Text("nav.all", "All orders"))
+            .Nav(Nav.Group("Orders").Icon("shopping-bag")
+                .Entry(Entry.To(Screens.Orders, Ui.Text("nav.all", "All orders"))
                     .Badge(Query.Call(CountOpen.Ref).Follow(Topics.Orders), r => r.Count)
-                    .Alert()))
+                    .Alert())
+                // who sees what (catalog 7): clerks have the activity in their navigation
+                .Entry(Entry.To(Screens.Activity, "Activity").Visible(Ui.CallerHasRole(Clerk).Eq(true))))
             .Landing(Screens.Orders)
             .Priority(10)
             .Command(Command.Navigate("find", "Find an order", Screens.Orders).Icon("search"))
-            .Command(Command.Navigate("week", "Sales: last 7 days", Screens.Report, a => a.Arg(p => p.Range, "7")).Icon("bar-chart"))
+            .Command(Command.Navigate("week", "Sales: last 7 days", Screens.Report, a => a.Arg(p => p.Range, "7")).Icon("bar-chart")
+                .Visible(Ui.CallerHasRole(Clerk).Eq(true) | Ui.CallerHasRole(Role.WorkspaceAdmin).Eq(true)))
             .Screen(OrdersScreen())
             .Screen(OrderScreen())
-            .Screen(ReportScreen())
+            .Screen(ReportScreen().Visible(Ui.CallerHasRole(Clerk, Role.WorkspaceAdmin).Eq(true)))
             .Screen(ActivityScreen())
             .Home("sales", "Sales", w =>
             {

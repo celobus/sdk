@@ -836,7 +836,7 @@
   "scopes": [],
   "title": "Hello",
   "ui": {
-    "catalog": 6,
+    "catalog": 7,
     "texts": {
       "en": {
         "notes.count": "{count, plural, one {# note} other {# notes}}"

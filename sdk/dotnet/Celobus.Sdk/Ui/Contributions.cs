@@ -11,8 +11,8 @@ namespace Celobus.Sdk.Ui;
 /// </summary>
 public sealed class PluginUi
 {
-    /// <summary>The catalog revision the document is written for (2: charts and figures, <see cref="Viz"/>, and dashboards, <see cref="BoardNode"/>; 3: the app-like primitives; 4: time travel, <c>Time</c>, and maps, <c>Viz.Geo.Map()</c>; 5: the board <c>Ui.Kanban</c>, the <c>Ui.Gallery</c> and covers; 6: the file store <c>Ui.Files</c>).</summary>
-    public const int Catalog = 6;
+    /// <summary>The catalog revision the document is written for (2: charts and figures, <see cref="Viz"/>, and dashboards, <see cref="BoardNode"/>; 3: the app-like primitives; 4: time travel, <c>Time</c>, and maps, <c>Viz.Geo.Map()</c>; 5: the board <c>Ui.Kanban</c>, the <c>Ui.Gallery</c> and covers; 6: the file store <c>Ui.Files</c>; 7: <c>.Visible(..)</c> on screens, navigation entries and commands).</summary>
+    public const int Catalog = 7;
 
     private readonly List<object> _nav = [];
     private readonly List<object> _home = [];
@@ -51,8 +51,9 @@ public sealed class PluginUi
     }
 
     /// <summary>Where the plugin stands in the sidebar: larger is higher (absent is 0, negative is allowed; -1000000 to
-    /// 1000000, <c>E_UI_PRIORITY</c>). Plugins of one priority keep their order by plugin id; all of this plugin's
-    /// groups move together, in the order they are declared. The workspace's Home stays first.</summary>
+    /// 1000000, <c>E_UI_PRIORITY</c>). Of plugins of one priority, the one the workspace installed first is
+    /// higher; all of this plugin's groups move together, in the order they are declared. A member's workspace opens on
+    /// the first plugin that shows them anything.</summary>
     public PluginUi Priority(int priority)
     {
         _priority = priority;
@@ -197,6 +198,18 @@ public sealed class Entry
         return this;
     }
 
+    /// <summary>
+    /// Who sees the entry, by the viewer's roles only, as <see cref="Screen.Visible"/>: for one screen that several
+    /// entries open with different params ("All tasks" for managers, "My tasks" for everyone):
+    /// <c>Entry.To(Screens.Tasks, "All tasks").Visible(Ui.CallerHasRole(Roles.Manager).Eq(true))</c>. Presentation only,
+    /// never access control.
+    /// </summary>
+    public Entry Visible(Cond when)
+    {
+        Obj["visible"] = when;
+        return this;
+    }
+
     /// <summary>A count from a document-level query <c>badge_&lt;field&gt;</c>, live through the topics it follows (at most every 2 s).</summary>
     public Entry Badge<TReq, TRes, TRow, T>(QueryDef<TReq, TRes, TRow> query, Expression<Func<TRes, T>> count)
     {
@@ -293,6 +306,17 @@ public sealed class Command
     public Command Icon(string icon)
     {
         Obj["icon"] = icon;
+        return this;
+    }
+
+    /// <summary>
+    /// Who finds the command, by the viewer's roles only, as <see cref="Screen.Visible"/>:
+    /// <c>Command.Open("invite", "Invite a client", Screens.Invite).Visible(Ui.CallerHasRole(Roles.Manager).Eq(true))</c>.
+    /// Presentation only, never access control.
+    /// </summary>
+    public Command Visible(Cond when)
+    {
+        Obj["visible"] = when;
         return this;
     }
 }

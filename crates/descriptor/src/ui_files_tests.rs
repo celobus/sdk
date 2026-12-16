@@ -192,9 +192,9 @@ fn a_file_store_validates_round_trips_and_needs_catalog_6() {
     let mut ui = screen(flat());
     ui["catalog"] = json!(5);
     assert_eq!(errors_of(ui), vec![]);
-    // the platform knows 6 and not 7
+    // a revision the platform does not know
     let mut ui = screen(flat());
-    ui["catalog"] = json!(7);
+    ui["catalog"] = json!(crate::ui::CATALOG + 1);
     assert!(has(&errors_of(ui), "E_UI_CATALOG", "ui.catalog"));
 }
 

@@ -524,7 +524,10 @@ public static class ShopPlugin
                     .Exclude(Ui.Lit<string[]>([]))
                     .Empty("Nobody matches", "Everyone is assigned")
                     .Placeholder("Find people")
-                    .Required();
+                    .Required()
+                    .Initial(people.Field(v => v.Assigned))
+                    .Help("Who works on the order")
+                    .Half();
                 f.NoteWhen("An agent works on the order at once.", Form.PickedAgents((AssignRequest r) => r.People).Gt(0));
             },
             Ui.Text("assign.submit", "Assign {first}").Arg("first", Form.PickedFirst((AssignRequest r) => r.People)),

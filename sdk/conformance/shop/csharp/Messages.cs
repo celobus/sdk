@@ -63,7 +63,7 @@ public sealed record ActivityView(
 [Message] public sealed record GetLiveRequest(string Order);
 [Message] public sealed record LiveView(IReadOnlyList<Note> Notes, IReadOnlyList<Person> People, IReadOnlyList<Packing> Jobs, string Label, string Hint, bool CanStop);
 [Message] public sealed record GetWatchersRequest(string Order);
-[Message] public sealed record WatchersView(IReadOnlyList<Person> People);
+[Message] public sealed record WatchersView(IReadOnlyList<Person> People, string Assigned);
 [Message] public sealed record PreviewNoteRequest(string Order, string Text);
 [Message] public sealed record PreviewView(string Hint);
 [Message] public sealed record GetJobRequest(string Id, string Call);

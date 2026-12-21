@@ -907,4 +907,21 @@ public sealed class PickInput<TRow>
         Input.Required();
         return this;
     }
+
+    /// <summary>
+    /// The values chosen at first, joined with <c>, </c> (a literal, a param, a query's field: an edit form's current
+    /// values), which the member may change. A value no row has is shown as it is.
+    /// </summary>
+    public PickInput<TRow> Initial<T>(Val<T> value)
+    {
+        Input.Initial(value);
+        return this;
+    }
+
+    /// <summary>Shares its line with the next half input.</summary>
+    public PickInput<TRow> Half()
+    {
+        Input.Half();
+        return this;
+    }
 }

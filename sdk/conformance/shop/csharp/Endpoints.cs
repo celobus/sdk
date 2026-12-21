@@ -78,7 +78,7 @@ public sealed class GetWatchers : Endpoint<GetWatchersRequest, WatchersView>
 {
     public override void Configure(EndpointOptions e) => e.Ui().ReadOnly();
 
-    public override Task<WatchersView> Handle(Ctx ctx, GetWatchersRequest req) => Task.FromResult(new WatchersView([]));
+    public override Task<WatchersView> Handle(Ctx ctx, GetWatchersRequest req) => Task.FromResult(new WatchersView([], ""));
 }
 
 public sealed class PreviewNote : Endpoint<PreviewNoteRequest, PreviewView>

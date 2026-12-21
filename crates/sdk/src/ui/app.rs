@@ -645,6 +645,25 @@ impl<R> PickRef<'_, R> {
         self.i.required = true;
         self
     }
+
+    /// A help line under the input.
+    pub fn help(self, t: impl Into<Txt>) -> Self {
+        self.i.help = Some(txt(t));
+        self
+    }
+
+    /// The values chosen at first, joined with `, ` (a literal, a param, a query's field: an edit form's current
+    /// values), which the member may change. A value no row has is shown as it is.
+    pub fn initial<T>(self, v: Val<T>) -> Self {
+        self.i.initial = Some(v.v);
+        self
+    }
+
+    /// Shares its line with the next half input.
+    pub fn half(self) -> Self {
+        self.i.width = Some(doc::InputWidth::Half);
+        self
+    }
 }
 
 impl<Req> FormB<Req> {

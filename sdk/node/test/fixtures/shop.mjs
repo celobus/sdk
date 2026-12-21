@@ -141,7 +141,7 @@ export const liveView = t.message('LiveView', {
   canStop: t.bool(),
 });
 export const getWatchersRequest = t.message('GetWatchersRequest', { order: t.text() });
-export const watchersView = t.message('WatchersView', { people: t.array(person) });
+export const watchersView = t.message('WatchersView', { people: t.array(person), assigned: t.text() });
 export const previewNoteRequest = t.message('PreviewNoteRequest', { order: t.text(), text: t.text() });
 export const previewView = t.message('PreviewView', { hint: t.text() });
 export const getJobRequest = t.message('GetJobRequest', { id: t.text(), call: t.text() });
@@ -244,7 +244,7 @@ export const getLive = endpoint({
   readOnly: true,
   handler: () => ({ notes: [], people: [], jobs: [], label: '', hint: '', canStop: false }),
 });
-export const getWatchers = endpoint({ input: getWatchersRequest, output: watchersView, readOnly: true, handler: () => ({ people: [] }) });
+export const getWatchers = endpoint({ input: getWatchersRequest, output: watchersView, readOnly: true, handler: () => ({ people: [], assigned: '' }) });
 export const previewNote = endpoint({ input: previewNoteRequest, output: previewView, readOnly: true, handler: () => ({ hint: '' }) });
 export const getJob = endpoint({ input: getJobRequest, output: jobView, readOnly: true, handler: () => ({ title: '' }) });
 export const addNote = endpoint({ input: addNoteRequest, output: addNoteResponse, idempotency: 'optional', handler: () => ({}) });
@@ -742,7 +742,10 @@ export const assignDialog = ui.dialog(ASSIGN, (o) => {
         .exclude(ui.lit([]))
         .empty('Nobody matches', 'Everyone is assigned')
         .placeholder('Find people')
-        .required();
+        .required()
+        .initial(directory.field(watchersView.f.assigned))
+        .help('Who works on the order')
+        .half();
       f.noteWhen('An agent works on the order at once.', ui.pickedAgents(assignRequest.f.people).gt(0n));
     },
     ui.text('assign.submit', 'Assign {first}').arg('first', ui.pickedFirst(assignRequest.f.people)),

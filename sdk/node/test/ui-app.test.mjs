@@ -565,7 +565,9 @@ test("forms: a pick input over a directory, notes under the inputs", () => {
             .section(face.f.role)
             .exclude(ui.lit(["u-1"]))
             .empty(ui.text("invite.none", "Nobody matches “{q}”.").arg("q", ui.pickedQuery(inviteRequest.f.people)), "Everyone is in")
-            .help("Who joins");
+            .help("Who joins")
+            .initial(people.field(channelView.f.title))
+            .half();
           f.phoneSubmit("Invite");
           f.noteWhen("Agents join at once.", ui.pickedAgents(inviteRequest.f.people).gt(0n));
           f.noteWhen("Two or more.", ui.pickedCount(inviteRequest.f.people).gt(1n));
@@ -582,6 +584,8 @@ test("forms: a pick input over a directory, notes under the inputs", () => {
       control: "pick",
       label: "People",
       help: "Who joins",
+      initial: { data: { query: "people", field: "title" } },
+      width: "half",
       pick: {
         query: "people", value: "id", label: "name", avatar: "avatar", agent: "agent", icon: "icon", engine: "engine", detail: "role",
         section: "role", exclude: { lit: ["u-1"] }, empty: { key: "invite.none", args: { q: { form: "people.query" } } },

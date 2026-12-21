@@ -303,6 +303,8 @@ public class AgentsTests
     [InlineData("group_full: the group has its eight live runs", 409, "group_full", "the group has its eight live runs")]
     [InlineData("forbidden: an agent run is started while the plugin handles a request", 403, "forbidden", "an agent run is started while the plugin handles a request")]
     [InlineData("store: the store is away", 503, "unavailable", "platform: store: the store is away")]
+    [InlineData("workspace_read_only: the workspace is read-only", 503, "unavailable", "workspace_read_only: the workspace is read-only")]
+    [InlineData("workspace_closed: the workspace is closed", 503, "unavailable", "workspace_closed: the workspace is closed")]
     public async Task RefusalsKeepThePlatformsCode(string error, int status, string code, string message)
     {
         var agents = Context(new FakeSyscalls(_ => new SyscallResult { Error = error })).Agents;

@@ -640,6 +640,9 @@ public sealed class Ctx
             };
             return new PluginError(db, code, error[(i + 2)..], d);
         }
+        // a workspace that is not paid for: the code starts the message, as in the other SDKs
+        if (error.StartsWith("workspace_read_only:", StringComparison.Ordinal) || error.StartsWith("workspace_closed:", StringComparison.Ordinal))
+            return PluginError.Unavailable(error);
         return PluginError.Unavailable($"platform: {error}");
     }
 

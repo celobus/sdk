@@ -503,7 +503,10 @@ public class UiAppTests
                         .Placeholder("Find people")
                         .Required();
                     f.PhoneSubmit("Start conversation");
-                    f.Pick(r => r.Text, "Also", channel, v => v.Faces, x => x.Id, x => x.Name);
+                    f.Pick(r => r.Text, "Also", channel, v => v.Faces, x => x.Id, x => x.Name)
+                        .Initial(channel.Field(v => v.Title))
+                        .Help("Empty: nobody else")
+                        .Half();
                     f.NoteWhen("Agents act only on messages that mention them.", Form.PickedAgents((StartChatRequest r) => r.To).Gt(0));
                 },
                 U.Text("start_with", "Start with {first}").Arg("first", Form.PickedFirst((StartChatRequest r) => r.To)),
@@ -516,7 +519,9 @@ public class UiAppTests
                  "engine":"engine","detail":"detail","section":"section","exclude":{"lit":["u-1"]},
                  "empty":{"key":"nobody","args":{"q":{"form":"to.query"}}},
                  "empty_done":"Everyone is here"}},
-              {"name":"text","control":"pick","label":"Also","pick":{"query":"channel","rows":"faces","value":"id","label":"name"}}]}]
+              {"name":"text","control":"pick","label":"Also","help":"Empty: nobody else",
+               "initial":{"data":{"query":"channel","field":"title"}},"width":"half",
+               "pick":{"query":"channel","rows":"faces","value":"id","label":"name"}}]}]
             """, o["sections"]);
         Same("""
             [{"text":"Agents act only on messages that mention them.","visible":{"gt":[{"form":"to.agents"},{"lit":"0"}]}}]

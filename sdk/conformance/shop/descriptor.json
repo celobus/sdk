@@ -1497,6 +1497,14 @@
           "optional": false,
           "repeated": true,
           "type": "message:Person"
+        },
+        {
+          "description": "",
+          "name": "assigned",
+          "number": 2,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
         }
       ],
       "kind": "message",
@@ -2131,6 +2139,13 @@
                 "inputs": [
                   {
                     "control": "pick",
+                    "help": "Who works on the order",
+                    "initial": {
+                      "data": {
+                        "field": "assigned",
+                        "query": "directory"
+                      }
+                    },
                     "label": "People",
                     "name": "people",
                     "pick": {
@@ -2149,7 +2164,8 @@
                       "value": "name"
                     },
                     "placeholder": "Find people",
-                    "required": true
+                    "required": true,
+                    "width": "half"
                   }
                 ]
               }

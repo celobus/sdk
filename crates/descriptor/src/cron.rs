@@ -31,6 +31,10 @@ const MONTHS: [&str; 12] = [
 ];
 const WEEKDAYS: [&str; 7] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
+/// How many years [`Cron::min_interval_secs`] reads: in 28 years of the Gregorian calendar between 1901 and 2099 every
+/// date of the year falls on every day of the week.
+const MIN_INTERVAL_YEARS: i32 = 28;
+
 /// How far ahead [`Cron::next_after`] looks: past it there is no occurrence (eight years cover every 29 February).
 const HORIZON_YEARS: i32 = 8;
 
@@ -158,6 +162,46 @@ impl Cron {
             return Some(c);
         }
         None
+    }
+
+    /// The shortest time between two consecutive occurrences, in seconds; `None` when it fires at most once in
+    /// [`MIN_INTERVAL_YEARS`] years. Every day that matches fires at the same minutes, so it is the smaller of the
+    /// shortest gap within a day and the gap from a day's last minute to the first of the next day that matches.
+    pub fn min_interval_secs(&self) -> Option<u64> {
+        let minutes: Vec<i64> = (0..24u32)
+            .filter(|h| bit(self.hours, *h))
+            .flat_map(|h| {
+                (0..60u32)
+                    .filter(|m| bit(self.minutes, *m))
+                    .map(move |m| i64::from(h * 60 + m))
+            })
+            .collect();
+        let (first, last) = (*minutes.first()?, *minutes.last()?);
+        let within = minutes.windows(2).map(|w| w[1] - w[0]).min();
+        // the closest two days that match, over a span in which every date falls on every weekday
+        let start = NaiveDate::from_ymd_opt(2001, 1, 1)?;
+        let end = NaiveDate::from_ymd_opt(2001 + MIN_INTERVAL_YEARS, 1, 1)?;
+        let mut previous: Option<NaiveDate> = None;
+        let mut days: Option<i64> = None;
+        for d in start.iter_days().take_while(|d| *d < end) {
+            if !bit(self.months, d.month()) || !self.day_matches(d) {
+                continue;
+            }
+            if let Some(p) = previous {
+                let gap = (d - p).num_days();
+                days = Some(days.map_or(gap, |g: i64| g.min(gap)));
+                if gap == 1 {
+                    break;
+                }
+            }
+            previous = Some(d);
+        }
+        let across = days.map(|n| n * 24 * 60 - last + first);
+        let shortest = match (within, across) {
+            (Some(a), Some(b)) => a.min(b),
+            (a, b) => a.or(b)?,
+        };
+        u64::try_from(shortest * 60).ok()
     }
 
     fn day_matches(&self, d: NaiveDate) -> bool {
@@ -424,6 +468,30 @@ mod tests {
         ] {
             assert!(Cron::parse(bad).is_err(), "{bad:?} parsed");
         }
+    }
+
+    #[test]
+    fn the_shortest_interval_between_occurrences() {
+        let secs = |s: &str| Cron::parse(s).unwrap().min_interval_secs();
+        assert_eq!(secs("* * * * *"), Some(60));
+        assert_eq!(secs("*/5 * * * *"), Some(300));
+        assert_eq!(secs("0 * * * *"), Some(3600));
+        // uneven minutes: 50 to the next hour's 0 is 10 minutes
+        assert_eq!(secs("0,50 * * * *"), Some(600));
+        assert_eq!(secs("0 9 * * *"), Some(86_400));
+        // within the day 11 hours apart, but 23:00 to the next day's 0:00 is one hour
+        assert_eq!(secs("0 0,12,23 * * *"), Some(3600));
+        // weekdays: Friday to Monday is longer, Monday to Tuesday is a day
+        assert_eq!(secs("0 9 * * 1-5"), Some(86_400));
+        assert_eq!(secs("0 9 * * 1"), Some(7 * 86_400));
+        // the 31st and the 1st of the next month are a day apart
+        assert_eq!(secs("0 0 1,31 * *"), Some(86_400));
+        assert_eq!(secs("0 0 1 * *"), Some(28 * 86_400));
+        assert_eq!(secs("0 0 1 1 *"), Some(365 * 86_400));
+        // 29 February: every four years
+        assert_eq!(secs("0 0 29 2 *"), Some(1461 * 86_400));
+        // the 13th or a Friday: a Friday the 12th and Saturday the 13th are a day apart
+        assert_eq!(secs("30 6 13 * 5"), Some(86_400));
     }
 
     #[test]

@@ -300,7 +300,10 @@ fn new_message() -> Overlay {
                             .arg("q", picked_query(StartRequest::to)),
                         "Everyone is here",
                     )
-                    .placeholder("Find people");
+                    .placeholder("Find people")
+                    .help("People and agents")
+                    .initial(lit("Sarah Bennett".to_string()))
+                    .half();
                 f.phone_submit("Start conversation");
                 f.note_when(
                     "Agents act only on messages that mention them.",
@@ -764,4 +767,8 @@ fn an_app_like_screen_describes_and_validates() {
         form["sections"][0]["inputs"][0]["pick"]["empty"]["args"]["q"],
         serde_json::json!({ "form": "to.query" })
     );
+    let to = &form["sections"][0]["inputs"][0];
+    assert_eq!(to["help"], "People and agents");
+    assert_eq!(to["initial"], serde_json::json!({ "lit": "Sarah Bennett" }));
+    assert_eq!(to["width"], "half");
 }

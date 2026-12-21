@@ -284,6 +284,8 @@ pub struct GetWatchersRequest {
 #[derive(Message, Clone, Debug, Default)]
 pub struct WatchersView {
     pub people: Vec<Person>,
+    // who is assigned now, the names joined with `, ` (the assign dialog's first choice)
+    pub assigned: String,
 }
 
 #[derive(Message, Clone, Debug, Default)]
@@ -1073,7 +1075,10 @@ fn assign_dialog() -> Overlay {
                 .exclude(lit(Vec::<String>::new()))
                 .empty("Nobody matches", "Everyone is assigned")
                 .placeholder("Find people")
-                .required();
+                .required()
+                .initial(people.field(WatchersView::assigned))
+                .help("Who works on the order")
+                .half();
                 f.note_when(
                     "An agent works on the order at once.",
                     picked_agents(AssignRequest::people).gt(0),

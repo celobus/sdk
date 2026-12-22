@@ -10,7 +10,7 @@ public sealed record Order(
     Guid Id, string Number, string Customer, string Email, decimal Total, string Currency, OrderStatus Status,
     DateTimeOffset PlacedAt, File? Invoice);
 
-[Message] public sealed record ListOrdersRequest(OrderStatus? Status, string Text, string PageToken, int PageSize);
+[Message] public sealed record ListOrdersRequest(OrderStatus? Status, string Text, string PageToken, int PageSize, string SortTotal);
 [Message] public sealed record ListOrdersResponse(IReadOnlyList<Order> Orders, string NextPageToken, long Total);
 [Message] public sealed record GetOrderRequest(Guid Id);
 [Message]

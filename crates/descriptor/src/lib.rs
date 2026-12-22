@@ -6,6 +6,7 @@
 
 pub mod access;
 pub mod agent_files;
+pub mod archive;
 pub mod cron;
 pub mod geo;
 pub mod history;
@@ -19,6 +20,7 @@ pub mod proto;
 pub mod ref_text;
 pub mod refresh;
 pub mod settings;
+pub mod source;
 pub mod ui;
 pub mod ui_check;
 mod validate;

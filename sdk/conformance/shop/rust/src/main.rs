@@ -43,6 +43,7 @@ pub struct ListOrdersRequest {
     pub text: String,
     pub page_token: String,
     pub page_size: i32,
+    pub sort_total: String,
 }
 
 #[derive(Message, Clone, Debug, Default)]
@@ -466,6 +467,7 @@ fn orders_screen() -> Screen {
                 .with_avatar(Order::customer)
                 .second_line(Order::email)
                 .money(Order::total, "Total", Order::currency)
+                .sortable(ListOrdersRequest::sort_total)
                 .status(
                     Order::status,
                     "Status",

@@ -37,6 +37,7 @@ export const listOrdersRequest = t.message('ListOrdersRequest', {
   text: t.text(),
   pageToken: t.text(),
   pageSize: t.int(),
+  sortTotal: t.text(),
 });
 export const listOrdersResponse = t.message('ListOrdersResponse', {
   orders: t.array(order),
@@ -339,6 +340,7 @@ export const ordersScreen = ui.screen(ORDERS_SCREEN, (s) => {
       .withAvatar(order.f.customer)
       .secondLine(order.f.email)
       .money(order.f.total, 'Total', order.f.currency)
+      .sortable('sortTotal')
       .status(order.f.status, 'Status', { placed: 'attention', paid: 'ok' })
       .relative(order.f.placedAt, 'Placed')
       .file(order.f.invoice, 'Invoice')

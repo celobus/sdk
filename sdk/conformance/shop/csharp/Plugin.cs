@@ -139,6 +139,7 @@ public static class ShopPlugin
                 .WithAvatar(o => o.Customer)
                 .SecondLine(o => o.Email)
                 .Money(o => o.Total, "Total", o => o.Currency)
+                .Sortable((ListOrdersRequest r) => r.SortTotal)
                 .Status(o => o.Status, "Status", (OrderStatus.Placed, Tone.Attention), (OrderStatus.Paid, Tone.Ok))
                 .Relative(o => o.PlacedAt, "Placed")
                 .File(o => o.Invoice, "Invoice")

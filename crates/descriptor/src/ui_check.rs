@@ -165,12 +165,71 @@ pub fn is_record(n: &Node) -> bool {
 
 /// Every problem of the descriptor's `topics` and `ui` (empty when valid or absent).
 pub fn validate_ui(d: &Descriptor) -> Vec<Error> {
-    let mut c = Check::new(d);
+    checked(Check::new(d))
+}
+
+/// [`validate_ui`] of a document that is already published. One that breaks a rule of the buttons in a table's rows
+/// alone is valid: it was accepted before the buttons ran anything, and the rest of its screens work.
+pub fn validate_published_ui(d: &Descriptor) -> Vec<Error> {
+    let errors = validate_ui(d);
+    if errors.is_empty() {
+        return errors;
+    }
+    let before = checked(Check {
+        buttons: false,
+        ..Check::new(d)
+    });
+    if before.is_empty() { before } else { errors }
+}
+
+fn checked(mut c: Check<'_>) -> Vec<Error> {
+    let d = c.d;
     c.topics();
     if let Some(ui) = &d.ui {
         c.document(ui);
     }
     c.errors
+}
+
+/// A button in the rows of a `viz` table: a column with `"f": "button"` and an `action`.
+pub struct VizButton<'a> {
+    /// Where the column is in the options: `cols[3]`, `narrow.cols[1]`.
+    pub path: String,
+    pub action: &'a str,
+    /// The button's words, when the column gives them (else each row does).
+    pub text: Option<&'a str>,
+}
+
+/// The buttons in the rows of a `table.grid` or a `table.list` that run an action of the frame, of the card's columns
+/// and of those it has on a phone (`narrow`). `open` is the card's own link, not an action.
+pub fn viz_buttons(v: &Viz) -> Vec<VizButton<'_>> {
+    if v.family != "table" || !matches!(v.kind.as_str(), "grid" | "list") {
+        return vec![];
+    }
+    let narrow = v.options.get("narrow").and_then(|n| n.get("cols"));
+    [("cols", v.options.get("cols")), ("narrow.cols", narrow)]
+        .into_iter()
+        .flat_map(|(at, cols)| {
+            let cols = cols.and_then(|c| c.as_array()).into_iter().flatten();
+            cols.enumerate().filter_map(move |(i, c)| {
+                let get = |k: &str| c.get(k).and_then(|x| x.as_str());
+                let action = get("action").filter(|a| *a != "open")?;
+                (get("f") == Some("button")).then(|| VizButton {
+                    path: format!("{at}[{i}]"),
+                    action,
+                    text: get("text"),
+                })
+            })
+        })
+        .collect()
+}
+
+/// The query whose rows a `viz` table draws: its last `rows` bind to `rows`.
+pub fn viz_rows_query(v: &Viz) -> Option<&str> {
+    match &v.bind.iter().rev().find(|b| b.to == "rows")?.from {
+        VizSource::Rows { query, .. } => Some(query),
+        _ => None,
+    }
 }
 
 /// Every node of the document: screens (header, layout, overlays), document overlays, home widgets.
@@ -456,6 +515,8 @@ const CHAT_FORM: &str = "$chat";
 
 struct Check<'a> {
     d: &'a Descriptor,
+    /// whether the buttons in a table's rows are checked (see [`validate_published_ui`])
+    buttons: bool,
     errors: Vec<Error>,
     nodes: usize,
     en: HashSet<&'a str>,
@@ -491,6 +552,7 @@ impl<'a> Check<'a> {
                 .unwrap_or_default();
         Self {
             d,
+            buttons: true,
             errors: vec![],
             nodes: 0,
             en,
@@ -2821,10 +2883,27 @@ impl<'a> Check<'a> {
         if let Some(t) = &v.open {
             self.target(t, &format!("{p}.open"), sc, ctx, screens, false);
         }
+        if self.buttons {
+            self.viz_buttons(v, p, sc, ctx);
+        }
         self.viz_map(v, p, sc);
         self.map_popups(v, p, sc, ctx);
         if let Some(t) = &v.time {
             self.viz_time(v, t, &format!("{p}.time"), sc);
+        }
+    }
+
+    /// The buttons in a table's rows: their actions are declared here and run with the row of the query the table draws.
+    fn viz_buttons(&mut self, v: &Viz, p: &str, sc: &Scope<'a>, ctx: &Ctx) {
+        let row = viz_rows_query(v).and_then(|query| {
+            let q = sc.queries.get(query)?;
+            let e = self.d.endpoints.iter().find(|e| e.name == q.endpoint)?;
+            let msg = self.repeated_message(&e.output, q.rows.as_deref()?)?;
+            Some(self.row_ctx(query, msg, sc, ctx))
+        });
+        let ctx = row.as_ref().unwrap_or(ctx);
+        for b in viz_buttons(v) {
+            self.use_action(b.action, &format!("{p}.options.{}", b.path), sc, ctx);
         }
     }
 

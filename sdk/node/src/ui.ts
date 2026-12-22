@@ -1632,12 +1632,17 @@ export class TableB<R> extends Node {
   }
 
   /**
-   * A column that sorts the list by the request's string field `by`: a click on its head passes `asc`, the next
-   * `desc`, the third leaves the field out. One column sorts at a time.
+   * The last column sorts the list by the request's string field `by`, whatever its format
+   * (`.moneyIn(..).sortable('sortTotal')`): a click on its head passes `asc`, the next `desc`, the third leaves the
+   * field out. One column sorts at a time. With a field and a title before `by` it is a text column of its own.
    */
-  sortable<T>(f: FieldRef<R, T>, title: Txt, by: string): this {
-    this.column(f, title);
-    this.columns[this.columns.length - 1].sort = snake(by);
+  sortable(by: string): this;
+  sortable<T>(f: FieldRef<R, T>, title: Txt, by: string): this;
+  sortable<T>(f: FieldRef<R, T> | string, title?: Txt, by?: string): this {
+    const request = typeof f === "string" ? f : by!;
+    if (typeof f !== "string") this.column(f, title!);
+    const last = this.columns.at(-1);
+    if (last) last.sort = snake(request);
     return this;
   }
 

@@ -342,6 +342,8 @@ test("the catalog's primitives", () => {
         .bool(item.f.done, "Done")
         .status(item.f.status, "Status", { in_progress: "attention" })
         .sortable(item.f.title, "Sorted", "sortBy")
+        .moneyIn(item.f.amount, "By amount", "USD")
+        .sortable("sortBy")
         .open(go)
         .rowButton(ui.menu([ui.menuItem("Delete", go).danger().icon("trash").when(ui.row(item.f.done).eq(false)).section("Danger")]))
         .toolbar([ui.filterBar([st.select(), q.search("Find").placeholder("…"), from.date("From").help("h"), q.choices("Any of").option("a", "A")])])
@@ -424,6 +426,7 @@ test("the catalog's primitives", () => {
     ["done", { bool: {} }, undefined, undefined],
     ["status", { status: { tones: { in_progress: "attention" } } }, undefined, undefined],
     ["title", undefined, undefined, "sort_by"],
+    ["amount", { money: { code: "USD" } }, "end", "sort_by"],
   ]);
   assert.equal(tbl.open, "go");
   assert.deepEqual(tbl.row_actions, [{

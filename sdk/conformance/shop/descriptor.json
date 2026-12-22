@@ -411,6 +411,14 @@
           "optional": false,
           "repeated": false,
           "type": "int32"
+        },
+        {
+          "description": "",
+          "name": "sort_total",
+          "number": 5,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
         }
       ],
       "kind": "message",
@@ -2390,6 +2398,7 @@
                           "currency": "currency"
                         }
                       },
+                      "sort": "sort_total",
                       "title": "Total"
                     },
                     {

@@ -49,7 +49,8 @@ pub fn validate(d: &Descriptor) -> Vec<Error> {
 
 /// Every problem of a descriptor that is already published (a dependency's, read to generate its client): the rules
 /// of [`validate`] but those only new versions must meet, which an earlier published version may not (a ref to
-/// another plugin's entity that keeps its id, `on_delete = keep`; a ref to a dependency's entity it does not read).
+/// another plugin's entity that keeps its id, `on_delete = keep`; a ref to a dependency's entity it does not read; the
+/// action of a button in a table's rows).
 pub fn validate_published(d: &Descriptor) -> Vec<Error> {
     validate_as(d, true)
 }
@@ -80,7 +81,11 @@ fn validate_as(d: &Descriptor, published: bool) -> Vec<Error> {
     v.cross_targets(d);
     v.endpoints(d, &types);
     v.errors.extend(crate::access::validate(d));
-    v.errors.extend(crate::ui_check::validate_ui(d));
+    v.errors.extend(if published {
+        crate::ui_check::validate_published_ui(d)
+    } else {
+        crate::ui_check::validate_ui(d)
+    });
     v.errors.extend(crate::ui_check::validate_texts(d));
     v.errors.extend(crate::i18n::validate(d));
     v.notifications(d);

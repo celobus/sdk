@@ -3350,3 +3350,57 @@ fn visible_is_checked_on_screens_entries_and_commands() {
     assert_eq!(paths, want);
     assert!(data.iter().all(|(c, _)| c == "E_UI_VISIBLE"), "{data:?}");
 }
+
+#[test]
+fn a_button_of_a_table_row_runs_an_action_of_the_screen_with_the_row() {
+    // the report's rows in a table with a button column, and an action that reads the row
+    let ui = |kind: &str, action: &str, field: &str| {
+        let mut ui = report_ui(json!({ "viz": {
+          "family": "table", "kind": kind,
+          "options": { "cols": [{ "label": "Channel", "key": "channel" },
+                                { "label": "", "key": "take", "f": "button", "action": action, "keep": true }] },
+          "bind": [{ "to": "rows", "from": { "rows": { "query": "sales",
+                     "map": { "channel": "channel", "take": "channel" }, "text": ["channel", "take"] } } }]
+        } }));
+        ui["screens"][2]["actions"] = json!([{ "name": "pick", "steps": [{ "set": {
+            "state": "channel", "value": { "row": field } } }] }]);
+        ui
+    };
+    for kind in ["grid", "list"] {
+        assert_eq!(report_errors(ui(kind, "pick", "channel")), vec![], "{kind}");
+    }
+    // a name nobody declared, a field the rows have not
+    let unknown = report_errors(ui("grid", "take", "channel"));
+    assert!(
+        unknown.iter().any(|(c, p)| c == "E_UI_ACTION_UNKNOWN"
+            && p == "ui.screens[report].layout.viz.options.cols[1].action"),
+        "{unknown:?}"
+    );
+    assert_ne!(report_errors(ui("grid", "pick", "nope")), vec![]);
+    // without an action the button is the card's link; so is `open`
+    let mut own = ui("grid", "open", "channel");
+    own["screens"][2]["actions"] = json!([]);
+    assert_eq!(report_errors(own.clone()), vec![]);
+    // on a phone the card may have columns of its own
+    own["screens"][2]["layout"]["viz"]["options"]["narrow"] =
+        json!({ "cols": [{ "key": "take", "f": "button", "action": "take" }] });
+    assert_eq!(
+        report_errors(own.clone()),
+        vec![(
+            "E_UI_ACTION_UNKNOWN".to_string(),
+            "ui.screens[report].layout.viz.options.narrow.cols[0].action".to_string()
+        )]
+    );
+    // a plugin published before this check keeps its screens
+    let published = |ui: Value| {
+        let d: Descriptor = serde_json::from_value(report(ui)).unwrap();
+        (
+            crate::ui_check::validate_published_ui(&d),
+            crate::validate_published(&d),
+        )
+    };
+    assert_eq!(published(own.clone()), (vec![], vec![]));
+    // what else is wrong with a published document still counts
+    own["screens"][2]["layout"]["viz"]["kind"] = json!("nope");
+    assert_ne!(published(own).0, vec![]);
+}

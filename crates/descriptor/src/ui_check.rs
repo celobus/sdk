@@ -5876,6 +5876,22 @@ impl<'a> Check<'a> {
         {
             self.row_field(&msg, &o.value, &format!("{p}.options_from.value"));
             self.row_field(&msg, &o.label, &format!("{p}.options_from.label"));
+            if let Some(a) = &o.avatar {
+                self.row_field(&msg, a, &format!("{p}.options_from.avatar"));
+            }
+        }
+        if let Some(a) = &i.avatar_from {
+            if i.control != Control::Member || i.options_from.is_some() || !i.options.is_empty() {
+                self.err(
+                    "E_UI_SHAPE",
+                    p,
+                    "avatar_from belongs to a member input that picks among the workspace's members",
+                );
+            }
+            if let Some(msg) = self.rows_message(&a.query, sc, &format!("{p}.avatar_from")) {
+                self.row_field(&msg, &a.value, &format!("{p}.avatar_from.value"));
+                self.row_field(&msg, &a.avatar, &format!("{p}.avatar_from.avatar"));
+            }
         }
         if let Some(a) = &i.aside
             && let Some(msg) = self.rows_message(&a.query, sc, &format!("{p}.aside"))

@@ -580,6 +580,22 @@
           "optional": false,
           "repeated": true,
           "type": "file"
+        },
+        {
+          "description": "",
+          "name": "approved_by",
+          "number": 4,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
+        },
+        {
+          "description": "",
+          "name": "hand_over_to",
+          "number": 5,
+          "optional": false,
+          "repeated": false,
+          "type": "string"
         }
       ],
       "kind": "message",
@@ -2079,6 +2095,27 @@
                     "max_size": 10485760,
                     "multiple": true,
                     "name": "scans"
+                  },
+                  {
+                    "avatar_from": {
+                      "avatar": "avatar",
+                      "query": "directory",
+                      "value": "id"
+                    },
+                    "control": "member",
+                    "label": "Approved by",
+                    "name": "approved_by"
+                  },
+                  {
+                    "control": "select",
+                    "label": "Hand over to",
+                    "name": "hand_over_to",
+                    "options_from": {
+                      "avatar": "avatar",
+                      "label": "name",
+                      "query": "directory",
+                      "value": "id"
+                    }
                   }
                 ]
               }
@@ -2092,6 +2129,21 @@
             "name": "id",
             "required": true,
             "type": "uuid"
+          }
+        ],
+        "queries": [
+          {
+            "args": [
+              {
+                "field": "order",
+                "value": {
+                  "lit": ""
+                }
+              }
+            ],
+            "endpoint": "GetWatchers",
+            "name": "directory",
+            "rows": "people"
           }
         ],
         "size": "medium",

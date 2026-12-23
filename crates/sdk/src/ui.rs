@@ -960,6 +960,7 @@ impl<T> ParamRef<T> {
             initial: None,
             options: vec![],
             options_from: None,
+            avatar_from: None,
             fields: vec![],
             min_items: None,
             max_items: None,
@@ -3807,6 +3808,7 @@ impl<Req> FormB<Req> {
             initial: None,
             options: vec![],
             options_from: None,
+            avatar_from: None,
             fields: vec![],
             min_items: None,
             max_items: None,
@@ -3873,7 +3875,8 @@ impl<Req> FormB<Req> {
         self.input(f, Control::Switch, label)
     }
 
-    /// A picker of a workspace member: the field gets the member's id.
+    /// A picker of a workspace member: the field gets the member's id. The members are drawn with their names and
+    /// their photos from the workspace directory ([`InputRef::avatar_from`] gives pictures of the plugin's own).
     pub fn member<T>(&mut self, f: Field<Req, T>, label: impl Into<Txt>) -> InputRef<'_> {
         self.input(f, Control::Member, label)
     }
@@ -3937,6 +3940,7 @@ impl<Req> FormB<Req> {
             query: q.name.clone(),
             value: value.name.into(),
             label: shown.name.into(),
+            avatar: None,
         });
         r
     }
@@ -4661,6 +4665,35 @@ impl InputRef<'_> {
         self.0.stepper = true;
         self
     }
+
+    /// After `select_from`: the row field with each option's picture (a URL, or a directory `avatar_url` as it is).
+    ///
+    /// # Panics
+    /// On an input that is not a `select_from`; a member picker takes [`InputRef::avatar_from`].
+    pub fn avatar<R, T>(self, f: Field<R, T>) -> Self {
+        let Some(o) = &mut self.0.options_from else {
+            panic!("avatar(..) belongs to select_from; a member picker takes avatar_from(..)");
+        };
+        o.avatar = Some(f.name.into());
+        self
+    }
+
+    /// On a `member` input: pictures of the plugin's own for the members, from a query's rows (`value` the member's
+    /// id, `picture` a URL or a media path). A member no row names, or with an empty picture, keeps their directory
+    /// photo.
+    pub fn avatar_from<Resp, R, V, P>(
+        self,
+        q: &Q<Resp, R>,
+        value: Field<R, V>,
+        picture: Field<R, P>,
+    ) -> Self {
+        self.0.avatar_from = Some(doc::AvatarFrom {
+            query: q.name.clone(),
+            value: value.name.into(),
+            avatar: picture.name.into(),
+        });
+        self
+    }
 }
 
 /// The inputs of one row of a `repeat`.
@@ -4686,6 +4719,7 @@ impl<T> RowForm<T> {
             initial: None,
             options: vec![],
             options_from: None,
+            avatar_from: None,
             fields: vec![],
             min_items: None,
             max_items: None,
@@ -4717,6 +4751,7 @@ impl<T> RowForm<T> {
             query: q.name.clone(),
             value: value.name.into(),
             label: shown.name.into(),
+            avatar: None,
         });
         self
     }

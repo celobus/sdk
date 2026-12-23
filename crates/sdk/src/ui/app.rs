@@ -687,6 +687,7 @@ impl<Req> FormB<Req> {
             initial: None,
             options: vec![],
             options_from: None,
+            avatar_from: None,
             fields: vec![],
             min_items: None,
             max_items: None,

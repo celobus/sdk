@@ -225,11 +225,14 @@ public static class ShopPlugin
     {
         var oid = o.Param(p => p.Id);
         o.Title("Cancel order");
+        var people = o.Query("directory", Query.Call(GetWatchers.Ref).Arg(r => r.Order, Ui.Lit("")).Rows(r => r.People));
         return o.Form(CancelOrder.Ref,
             f =>
             {
                 f.Textarea(r => r.Reason, "Why").Required();
                 f.Upload(r => r.Scans, "Scans");
+                f.Member(r => r.ApprovedBy, "Approved by").AvatarFrom(people, p => p.Id, p => p.Avatar);
+                f.SelectFrom(r => r.HandOverTo, "Hand over to", people, p => p.Id, p => p.Name).Avatar((Person p) => p.Avatar);
                 f.Cancel("Keep it");
                 f.Note("The customer gets an email.");
                 f.Alternate("Cancel quietly", c => c.CallForm(CancelOrder.Ref, x => x.Arg(r => r.Id, oid)).Close());

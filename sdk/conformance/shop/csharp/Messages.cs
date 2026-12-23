@@ -14,7 +14,7 @@ public sealed record Order(
 [Message] public sealed record ListOrdersResponse(IReadOnlyList<Order> Orders, string NextPageToken, long Total);
 [Message] public sealed record GetOrderRequest(Guid Id);
 [Message]
-public sealed record CancelOrderRequest(Guid Id, string Reason, [MaxSize("10 MiB"), Accept("image/*", "application/pdf")] List<File> Scans);
+public sealed record CancelOrderRequest(Guid Id, string Reason, [MaxSize("10 MiB"), Accept("image/*", "application/pdf")] List<File> Scans, string ApprovedBy, string HandOverTo);
 [Message] public sealed record ExportOrdersRequest(OrderStatus? Status);
 [Message] public sealed record ExportOrdersReply(File File);
 [Message] public sealed record CountOpenRequest;

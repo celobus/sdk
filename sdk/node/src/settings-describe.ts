@@ -294,7 +294,7 @@ function fieldErrors(f: DescriptorField & SettingsKeys, enums: { name: string; v
 }
 
 /** The keys a settings input may not carry. */
-const NOT_ON_SETTINGS = ["options_from", "pick", "fields", "aside", "initial"];
+const NOT_ON_SETTINGS = ["options_from", "avatar_from", "pick", "fields", "aside", "initial"];
 
 /**
  * The definition checks of settings: the options of a setting and the secret type belong to the settings message's

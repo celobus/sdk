@@ -506,6 +506,7 @@ public sealed class Chain
 public sealed class Input : IUiJson
 {
     private readonly UiObj _o = new();
+    private JsonObject? _optionsFrom;
     internal List<object> Options { get; }
     internal List<object> Fields { get; }
 
@@ -557,7 +558,27 @@ public sealed class Input : IUiJson
 
     internal Input OptionsFrom(string query, string value, string label)
     {
-        _o["options_from"] = new JsonObject { ["query"] = query, ["value"] = value, ["label"] = label };
+        _optionsFrom = new JsonObject { ["query"] = query, ["value"] = value, ["label"] = label };
+        _o["options_from"] = _optionsFrom;
+        return this;
+    }
+
+    /// <summary>After <c>SelectFrom</c>: the row field with each option's picture (a URL, or a directory <c>AvatarUrl</c> as it is).</summary>
+    public Input Avatar<TRow, T>(Expression<Func<TRow, T>> field)
+    {
+        if (_optionsFrom is null) throw new InvalidOperationException("Avatar(..) belongs to SelectFrom; a member picker takes AvatarFrom(..)");
+        _optionsFrom["avatar"] = FieldPath.Of(field);
+        return this;
+    }
+
+    /// <summary>
+    /// On a <c>Member</c> input: pictures of the plugin's own for the members, from a query's rows
+    /// (<paramref name="value"/> the member's id, <paramref name="picture"/> a URL or a media path). A member no row
+    /// names, or with an empty picture, keeps their directory photo.
+    /// </summary>
+    public Input AvatarFrom<TRes, TRow, TV, TP>(Q<TRes, TRow> rows, Expression<Func<TRow, TV>> value, Expression<Func<TRow, TP>> picture)
+    {
+        _o["avatar_from"] = new JsonObject { ["query"] = rows.Name, ["value"] = FieldPath.Of(value), ["avatar"] = FieldPath.Of(picture) };
         return this;
     }
 
@@ -727,7 +748,10 @@ public sealed class FormBuilder<TReq>
     /// <summary>A switch for a bool field.</summary>
     public Input Switch(Expression<Func<TReq, bool>> field, Txt label) => Add(field, "switch", label);
 
-    /// <summary>A picker of a workspace member: the field gets the member's id.</summary>
+    /// <summary>
+    /// A picker of a workspace member: the field gets the member's id. The members are drawn with their names and their
+    /// photos from the workspace directory (<c>.AvatarFrom(..)</c> gives pictures of the plugin's own).
+    /// </summary>
     public Input Member<T>(Expression<Func<TReq, T>> field, Txt label) => Add(field, "member", label);
 
     /// <summary>

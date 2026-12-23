@@ -227,7 +227,7 @@ internal static class SettingsDescribe
     private static readonly string[] SettingKeys =
         ["label", "default", "section", "placeholder", "multiline", "min", "max", "min_len", "max_len", "pattern", "format", "min_items", "max_items", "message"];
 
-    private static readonly string[] NotOnSettings = ["options_from", "pick", "fields", "aside", "initial"];
+    private static readonly string[] NotOnSettings = ["options_from", "avatar_from", "pick", "fields", "aside", "initial"];
 
     private static string Display(JsonObject f) => (bool?)f["repeated"] == true ? $"a list of {(string?)f["type"]}" : (string?)f["type"] ?? "";
 

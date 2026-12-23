@@ -107,6 +107,18 @@ fn codes(ui: Value) -> Vec<String> {
 }
 
 #[test]
+fn avatar_from_belongs_to_a_member_input() {
+    let mut ui = good_ui();
+    ui["screens"][1]["overlays"][0]["layout"]["form"]["sections"][0]["inputs"][0]["avatar_from"] =
+        json!({ "query": "nobody", "value": "id", "avatar": "photo" });
+    assert!(
+        errors(ui)
+            .iter()
+            .any(|(c, p)| c == "E_UI_SHAPE" && p.contains("inputs"))
+    );
+}
+
+#[test]
 fn a_whole_document_validates() {
     assert_eq!(errors(good_ui()), vec![]);
     let d: Descriptor = serde_json::from_value(shop(good_ui())).unwrap();

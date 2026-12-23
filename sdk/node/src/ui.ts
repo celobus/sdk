@@ -2971,6 +2971,23 @@ export class InputB extends Built {
     return this;
   }
 
+  /** After `selectFrom`: the row field with each option's picture (a URL, or a directory `avatarUrl` as it is). */
+  avatar<T>(f: FieldRef<any, T>): this {
+    const from = this.i.options_from as Record<string, unknown> | undefined;
+    if (!from) throw new Error("avatar(..) belongs to selectFrom; a member picker takes avatarFrom(..)");
+    from.avatar = f.name;
+    return this;
+  }
+
+  /**
+   * On a `member` input: pictures of the plugin's own for the members, from a query's rows (`value` the member's id,
+   * `picture` a URL or a media path). A member no row names, or with an empty picture, keeps their directory photo.
+   */
+  avatarFrom<R, V, P>(q: Q<any, R>, value: FieldRef<R, V>, picture: FieldRef<R, P>): this {
+    this.i.avatar_from = { query: q.name, value: value.name, avatar: picture.name };
+    return this;
+  }
+
   /** A literal option of a select, multi-select or radio cards. */
   option(v: unknown, label: Txt): this {
     const options = (this.i.options as unknown[] | undefined) ?? [];
@@ -3102,7 +3119,10 @@ export class FormB<Req> {
     return this.input(f, "switch", label);
   }
 
-  /** A picker of a workspace member: the field gets the member's id. */
+  /**
+   * A picker of a workspace member: the field gets the member's id. The members are drawn with their names and their
+   * photos from the workspace directory (`.avatarFrom(..)` gives pictures of the plugin's own).
+   */
   member<T>(f: FieldRef<Req, T>, label: Txt): InputB {
     return this.input(f, "member", label);
   }

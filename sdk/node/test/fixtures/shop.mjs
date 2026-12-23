@@ -39,6 +39,8 @@ export const cancelOrderRequest = t.message('CancelOrderRequest', {
   id: t.uuid(),
   reason: t.text(),
   scans: t.array(t.file({ maxSize: '10 MiB', accept: ['image/*', 'application/pdf'] })),
+  approvedBy: t.text(),
+  handOverTo: t.text(),
 });
 export const exportOrdersRequest = t.message('ExportOrdersRequest', { status: orderStatus.optional() });
 export const exportOrdersReply = t.message('ExportOrdersReply', { file: t.file() });
@@ -353,11 +355,14 @@ export const ordersScreen = ui.screen(ORDERS_SCREEN, (s) => {
 export const cancelDialog = ui.dialog(CANCEL, (o) => {
   const oid = o.param(cancelParams.f.id);
   o.title('Cancel order');
+  const directory = o.query('directory', ui.call(getWatchers, { order: ui.lit('') }).rows(watchersView.f.people));
   return o.form(
     cancelOrder,
     (f) => {
       f.textarea(cancelOrderRequest.f.reason, 'Why').required();
       f.upload(cancelOrderRequest.f.scans, 'Scans');
+      f.member(cancelOrderRequest.f.approvedBy, 'Approved by').avatarFrom(directory, person.f.id, person.f.avatar);
+      f.selectFrom(cancelOrderRequest.f.handOverTo, 'Hand over to', directory, person.f.id, person.f.name).avatar(person.f.avatar);
       f.cancel('Keep it');
       f.note('The customer gets an email.');
       f.alternate('Cancel quietly', (c) => c.callForm(cancelOrder, { id: oid }).close());

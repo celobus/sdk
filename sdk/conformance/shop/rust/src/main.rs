@@ -64,6 +64,8 @@ pub struct CancelOrderRequest {
     pub reason: String,
     #[field(max_size = "10 MiB", accept = ["image/*", "application/pdf"])]
     pub scans: Vec<File>,
+    pub approved_by: String,
+    pub hand_over_to: String,
 }
 
 #[derive(Message, Clone, Debug, Default)]
@@ -702,11 +704,27 @@ fn cancel_dialog() -> Overlay {
     Overlay::dialog(CANCEL, |o| {
         let oid = o.param(CancelParams::id);
         o.title("Cancel order");
+        let people = o.query(
+            "directory",
+            Query::call(get_watchers)
+                .arg(GetWatchersRequest::order, lit(String::new()))
+                .rows(WatchersView::people),
+        );
         o.form(
             cancel_order,
             |f| {
                 f.textarea(CancelOrderRequest::reason, "Why").required();
                 f.upload(CancelOrderRequest::scans, "Scans");
+                f.member(CancelOrderRequest::approved_by, "Approved by")
+                    .avatar_from(&people, Person::id, Person::avatar);
+                f.select_from(
+                    CancelOrderRequest::hand_over_to,
+                    "Hand over to",
+                    &people,
+                    Person::id,
+                    Person::name,
+                )
+                .avatar(Person::avatar);
                 f.cancel("Keep it");
                 f.note("The customer gets an email.");
                 f.alternate("Cancel quietly", |c| {

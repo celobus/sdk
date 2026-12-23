@@ -1956,6 +1956,9 @@ pub struct Input {
     /// Options read from a query's rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options_from: Option<OptionsFrom>,
+    /// `member`: pictures of the plugin's own for the members.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_from: Option<AvatarFrom>,
     /// The inputs of one row of a `repeat` (a repeated message field).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<Input>,
@@ -2049,6 +2052,19 @@ pub struct OptionsFrom {
     pub query: String,
     pub value: String,
     pub label: String,
+    /// The row field with the option's picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+}
+
+/// A `member` input's pictures from a query's rows: `value` is the member's id, `avatar` the picture. A member no row
+/// names keeps their photo from the workspace directory.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AvatarFrom {
+    pub query: String,
+    pub value: String,
+    pub avatar: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

@@ -1410,6 +1410,7 @@ fn form_errors(d: &Descriptor, m: &Message, form: &SettingsForm, out: &mut Vec<E
             }
             seen.push(&i.name);
             if i.options_from.is_some()
+                || i.avatar_from.is_some()
                 || i.pick.is_some()
                 || !i.fields.is_empty()
                 || i.aside.is_some()

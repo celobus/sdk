@@ -501,6 +501,8 @@ export const reportScreen = ui.screen(REPORT_SCREEN, (s) => {
     )
     .fallback(ui.table(top).col(product.f.name, 'Product'));
   return ui.stack([
+    // a filter whose options are a query's rows, each with its count
+    ui.filterBar([picked.select('Product').optionsFrom(top, product.f.name, product.f.name).count(product.f.units)]),
     ui.segmented(range, [
       ['7', ui.text('report.week', '7 days')],
       ['30', ui.text('report.month', '30 days')],
@@ -844,6 +846,14 @@ export default plugin({
         // who sees what (catalog 7): clerks have the activity in their navigation
         ui.entry(ACTIVITY_SCREEN, 'Activity').visible(ui.callerHasRole([clerk]).eq(true)),
       ]),
+      // a group for every row of a query: the same entries, their params from the row
+      ui
+        .navEach('Watchers', ui.call(getWatchers, { order: ui.lit('') }).rows(watchersView.f.people), person.f.name, [
+          ui.entry(REPORT_SCREEN, 'Sales', { product: ui.rowValue(person.f.id) }),
+          ui.entry(REPORT_SCREEN, 'Their week', { product: ui.rowValue(person.f.id), range: '7' }).visible(ui.callerHasRole([clerk]).eq(true)),
+        ])
+        .avatar(person.f.avatar)
+        .limit(3),
     ],
     landing: ORDERS_SCREEN,
     priority: 10,

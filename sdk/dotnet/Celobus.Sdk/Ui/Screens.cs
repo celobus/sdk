@@ -549,6 +549,26 @@ public sealed class Input : IUiJson
         return this;
     }
 
+    /// <summary>
+    /// A select's or multi-select's options from a query's rows, in place of literal ones: <paramref name="value"/> goes
+    /// into the param, <paramref name="shown"/> is what the person reads. In a filter bar a row with the value
+    /// <c>""</c> stands for "All"; without one the client offers "All" itself.
+    /// <c>p.Subject.Select("Subject").OptionsFrom(subjects, x => x.Key, x => x.Name).Count((Subject x) => x.Count)</c>.
+    /// </summary>
+    public Input OptionsFrom<TRes, TRow, TV, TL>(Q<TRes, TRow> rows, Expression<Func<TRow, TV>> value, Expression<Func<TRow, TL>> shown)
+    {
+        Options.Clear();
+        return OptionsFrom(rows.Name, FieldPath.Of(value), FieldPath.Of(shown));
+    }
+
+    /// <summary>After <c>OptionsFrom</c> in a filter bar: the row field with what each option holds, shown beside it.</summary>
+    public Input Count<TRow, T>(Expression<Func<TRow, T>> field)
+    {
+        if (_optionsFrom is null) throw new InvalidOperationException("Count(..) comes after OptionsFrom(..)");
+        _optionsFrom["count"] = FieldPath.Of(field);
+        return this;
+    }
+
     /// <summary>A literal option of a select.</summary>
     public Input Option<T>(T value, Txt label)
     {

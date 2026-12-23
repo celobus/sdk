@@ -882,6 +882,16 @@ impl<'a> Check<'a> {
             for (j, e) in g.entries.iter().enumerate() {
                 self.nav_entry(e, &format!("{p}.entries[{j}]"), &doc, &screens);
             }
+            if let Some(each) = &g.each {
+                if !g.entries.is_empty() {
+                    self.err(
+                        "E_UI_SHAPE",
+                        format!("{p}.entries"),
+                        "a group per row has its entries in `each`, none of its own",
+                    );
+                }
+                self.nav_each(each, &format!("{p}.each"), &doc, &screens);
+            }
         }
         for (i, w) in ui.home.iter().enumerate() {
             let p = format!(
@@ -1806,6 +1816,66 @@ impl<'a> Check<'a> {
                     format!("{rp}.add"),
                     format!("overlay {} is not a document overlay", a.overlay),
                 );
+            }
+        }
+    }
+
+    fn nav_each(
+        &mut self,
+        each: &'a NavEach,
+        p: &str,
+        doc: &Scope<'a>,
+        screens: &HashMap<&str, &'a Screen>,
+    ) {
+        if !(1..=20).contains(&each.limit) {
+            self.err(
+                "E_UI_LIMIT",
+                format!("{p}.limit"),
+                "a sidebar shows 1 to 20 groups before \"Show all\"",
+            );
+        }
+        if each.entries.is_empty() {
+            self.err("E_UI_SHAPE", p, "a group per row has at least one entry");
+        }
+        let Some(msg) = self.rows_message(&each.query, doc, p) else {
+            return;
+        };
+        for f in [Some(&each.label), each.avatar.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if self.path(&msg, f).is_none() {
+                self.err("E_UI_FIELD_UNKNOWN", p, format!("{msg} has no field {f}"));
+            }
+        }
+        let ctx = Ctx {
+            row: Some(msg),
+            ..Default::default()
+        };
+        for (i, e) in each.entries.iter().enumerate() {
+            let p = format!("{p}.entries[{i}]");
+            self.text(&e.title, &format!("{p}.title"));
+            self.visible(e.visible.as_ref(), &p);
+            if let Some(b) = &e.badge {
+                self.value(b, &format!("{p}.badge"), doc, &ctx);
+            }
+            if e.rows.is_some() || !e.children.is_empty() {
+                self.err(
+                    "E_UI_NAV_DEPTH",
+                    &p,
+                    "an entry of a group per row opens a screen: it has no rows or children",
+                );
+            }
+            match &e.screen {
+                Some(s) => {
+                    let t = Target {
+                        screen: Some(s.clone()),
+                        overlay: None,
+                        args: e.args.clone(),
+                    };
+                    self.target(&t, &p, doc, &ctx, screens, false);
+                }
+                None => self.err("E_UI_TARGET", &p, "an entry of a group per row opens a screen"),
             }
         }
     }
@@ -5879,6 +5949,18 @@ impl<'a> Check<'a> {
             if let Some(a) = &o.avatar {
                 self.row_field(&msg, a, &format!("{p}.options_from.avatar"));
             }
+            if let Some(c) = &o.count {
+                self.row_field(&msg, c, &format!("{p}.options_from.count"));
+            }
+        }
+        if i.options_from.as_ref().is_some_and(|o| o.count.is_some())
+            && !(param && matches!(i.control, Control::Select | Control::MultiSelect))
+        {
+            self.err(
+                "E_UI_SHAPE",
+                format!("{p}.options_from.count"),
+                "count belongs to a filter bar's select or multi-select",
+            );
         }
         if let Some(a) = &i.avatar_from {
             if i.control != Control::Member || i.options_from.is_some() || !i.options.is_empty() {

@@ -146,7 +146,8 @@ public sealed class Nav
 {
     internal UiObj Obj { get; } = new();
     internal List<JsonObject> Queries { get; } = [];
-    private readonly List<object> _entries;
+    private List<object> _entries;
+    private UiObj? _each;
 
     private Nav(Txt title)
     {
@@ -164,7 +165,44 @@ public sealed class Nav
         return this;
     }
 
-    /// <summary>One more entry of the group, in order.</summary>
+    /// <summary>
+    /// A group for every row of a query, headed by the row's <paramref name="label"/>, each with the same entries, whose
+    /// params come from the row:
+    /// <c>Nav.Each("Children", query, x => x.Name, r => [Entry.To(Screens.Day, "Today", p => p.Arg(x => x.Child,
+    /// r.Get(x => x.Id)))])</c>. Five groups show before "Show all" (<see cref="Limit"/>). <paramref name="title"/> names
+    /// the whole list where no row does.
+    /// </summary>
+    public static Nav Each<TReq, TRes, TRow, TL>(Txt title, QueryDef<TReq, TRes, TRow> query,
+        Expression<Func<TRow, TL>> label, Func<Row<TRow>, IEnumerable<Entry>> entries)
+    {
+        var nav = new Nav(title);
+        var field = FieldPath.Of(label);
+        var name = $"groups_{field}";
+        nav.Queries.Add(query.Build(name, 2000));
+        nav._each = new UiObj { ["query"] = name, ["label"] = field, ["limit"] = 5 };
+        nav._entries = nav._each.List("entries", true);
+        nav.Obj["each"] = nav._each;
+        foreach (var entry in entries(new Row<TRow>())) nav.Entry(entry);
+        return nav;
+    }
+
+    /// <summary>Groups per row: a row field with each group's face (a picture, else the label's initials).</summary>
+    public Nav Avatar<TRow, T>(Expression<Func<TRow, T>> picture)
+    {
+        if (_each is null) throw new InvalidOperationException("Avatar belongs to Nav.Each");
+        _each["avatar"] = FieldPath.Of(picture);
+        return this;
+    }
+
+    /// <summary>Groups per row: how many show before "Show all" (1 to 20).</summary>
+    public Nav Limit(int rows)
+    {
+        if (_each is null) throw new InvalidOperationException("Limit belongs to Nav.Each");
+        _each["limit"] = rows;
+        return this;
+    }
+
+    /// <summary>One more entry of the group, in order (of <see cref="Each{TReq,TRes,TRow,TL}"/>: of every row's group).</summary>
     public Nav Entry(Entry entry)
     {
         _entries.Add(entry.Obj);

@@ -687,6 +687,11 @@ fn report_screen() -> Screen {
             )
             .fallback(table(&top).col(Product::name, "Product"));
         stack([
+            // a filter whose options are a query's rows, each with its count
+            filter_bar([product
+                .choice("Product")
+                .options_from(&top, Product::name, Product::name)
+                .count(Product::units)]),
             segmented(
                 range,
                 [
@@ -1292,6 +1297,30 @@ fn plugin() -> Plugin {
                         Entry::to(ACTIVITY_SCREEN, "Activity", |p| p)
                             .visible(caller_has_role([CLERK]).eq(true)),
                     ),
+            )
+            // a group for every row of a query: the same entries, their params from the row
+            .nav(
+                Nav::each(
+                    "Watchers",
+                    Query::call(get_watchers)
+                        .arg(GetWatchersRequest::order, lit(String::new()))
+                        .rows(WatchersView::people),
+                    Person::name,
+                    |r| {
+                        vec![
+                            Entry::to(REPORT_SCREEN, "Sales", |p| {
+                                p.arg(ReportParams::product, r.get(Person::id))
+                            }),
+                            Entry::to(REPORT_SCREEN, "Their week", |p| {
+                                p.arg(ReportParams::product, r.get(Person::id))
+                                    .arg(ReportParams::range, "7")
+                            })
+                            .visible(caller_has_role([CLERK]).eq(true)),
+                        ]
+                    },
+                )
+                .avatar(Person::avatar)
+                .limit(3),
             )
             .landing(ORDERS_SCREEN)
             .priority(10)

@@ -2010,6 +2010,59 @@
         ],
         "icon": "shopping-bag",
         "title": "Orders"
+      },
+      {
+        "each": {
+          "avatar": "avatar",
+          "entries": [
+            {
+              "args": [
+                {
+                  "field": "product",
+                  "value": {
+                    "row": "id"
+                  }
+                }
+              ],
+              "screen": "report",
+              "title": "Sales"
+            },
+            {
+              "args": [
+                {
+                  "field": "product",
+                  "value": {
+                    "row": "id"
+                  }
+                },
+                {
+                  "field": "range",
+                  "value": {
+                    "lit": "7"
+                  }
+                }
+              ],
+              "screen": "report",
+              "title": "Their week",
+              "visible": {
+                "eq": [
+                  {
+                    "role": [
+                      "clerk"
+                    ]
+                  },
+                  {
+                    "lit": true
+                  }
+                ]
+              }
+            }
+          ],
+          "label": "name",
+          "limit": 3,
+          "query": "groups_name"
+        },
+        "title": "Watchers"
       }
     ],
     "overlays": [
@@ -2278,6 +2331,19 @@
           }
         ],
         "name": "badge_count"
+      },
+      {
+        "args": [
+          {
+            "field": "order",
+            "value": {
+              "lit": ""
+            }
+          }
+        ],
+        "endpoint": "GetWatchers",
+        "name": "groups_name",
+        "rows": "people"
       },
       {
         "endpoint": "Sales",
@@ -2934,6 +3000,23 @@
         "layout": {
           "stack": {
             "children": [
+              {
+                "filter_bar": {
+                  "inputs": [
+                    {
+                      "control": "select",
+                      "label": "Product",
+                      "name": "product",
+                      "options_from": {
+                        "count": "units",
+                        "label": "name",
+                        "query": "top",
+                        "value": "name"
+                      }
+                    }
+                  ]
+                }
+              },
               {
                 "segmented": {
                   "bind": {

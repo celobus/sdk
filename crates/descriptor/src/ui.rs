@@ -587,6 +587,26 @@ pub struct NavGroup {
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<NavEntry>,
+    /// A group for every row of a query, in place of this one: `entries` is then empty, so a client that does not
+    /// know the field draws nothing here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub each: Option<NavEach>,
+}
+
+/// One sidebar group per row of a document-level query: the row's `label` heads it and `entries`, the same for every
+/// row, take their args from the row.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct NavEach {
+    pub query: String,
+    pub label: String,
+    /// A row field: the group header's face (a picture, else the label's initials), in place of the group's icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    /// The rows shown before "Show all".
+    #[serde(default = "five")]
+    pub limit: u32,
+    pub entries: Vec<NavEntry>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -2055,6 +2075,9 @@ pub struct OptionsFrom {
     /// The row field with the option's picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
+    /// A filter bar's select or multi-select: the row field with what the option holds, shown beside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<String>,
 }
 
 /// A `member` input's pictures from a query's rows: `value` is the member's id, `avatar` the picture. A member no row

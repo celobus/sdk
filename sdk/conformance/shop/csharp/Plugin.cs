@@ -79,6 +79,14 @@ public static class ShopPlugin
                     .Alert())
                 // who sees what (catalog 7): clerks have the activity in their navigation
                 .Entry(Entry.To(Screens.Activity, "Activity").Visible(Ui.CallerHasRole(Clerk).Eq(true))))
+            // a group for every row of a query: the same entries, their params from the row
+            .Nav(Nav.Each("Watchers", Query.Call(GetWatchers.Ref).Arg(x => x.Order, Ui.Lit("")).Rows(x => x.People), x => x.Name,
+                    r => [
+                        Entry.To(Screens.Report, "Sales", p => p.Arg(x => x.Product, r.Get(x => x.Id))),
+                        Entry.To(Screens.Report, "Their week", p => p.Arg(x => x.Product, r.Get(x => x.Id)).Arg(x => x.Range, "7")).Visible(Ui.CallerHasRole(Clerk).Eq(true)),
+                    ])
+                .Avatar((Person x) => x.Avatar)
+                .Limit(3))
             .Landing(Screens.Orders)
             .Priority(10)
             .Command(Command.Navigate("find", "Find an order", Screens.Orders).Icon("search"))
@@ -216,6 +224,8 @@ public static class ShopPlugin
                 .Visible(product.Empty()))
             .Fallback(Ui.Table(top).Col(p => p.Name, "Product"));
         return Ui.Stack(
+            // a filter whose options are a query's rows, each with its count
+            Ui.FilterBar(product.Select("Product").OptionsFrom(top, x => x.Name, x => x.Name).Count((Product x) => x.Units)),
             Ui.Segmented(range, ("7", Ui.Text("report.week", "7 days")), ("30", Ui.Text("report.month", "30 days"))),
             charts);
     });

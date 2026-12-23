@@ -2988,6 +2988,26 @@ export class InputB extends Built {
     return this;
   }
 
+  /**
+   * A select's or multi-select's options from a query's rows, in place of literal ones: `value` goes into the param,
+   * `shown` is what the person reads. In a filter bar a row with the value `''` stands for "All"; without one the
+   * client offers "All" itself.
+   * `subject.select('Subject').optionsFrom(subjects, row.f.key, row.f.name).count(row.f.count)`.
+   */
+  optionsFrom<R, V, L>(q: Q<any, R>, value: FieldRef<R, V>, shown: FieldRef<R, L>): this {
+    delete this.i.options;
+    this.i.options_from = { query: q.name, value: value.name, label: shown.name };
+    return this;
+  }
+
+  /** After `optionsFrom` in a filter bar: the row field with what each option holds, shown beside it. */
+  count<R, T>(f: FieldRef<R, T>): this {
+    const from = this.i.options_from as Record<string, unknown> | undefined;
+    if (!from) throw new Error("count(..) comes after optionsFrom(..)");
+    from.count = f.name;
+    return this;
+  }
+
   /** A literal option of a select, multi-select or radio cards. */
   option(v: unknown, label: Txt): this {
     const options = (this.i.options as unknown[] | undefined) ?? [];
@@ -3418,6 +3438,20 @@ function entryRows<Req, Resp, R, L, P>(title: Txt, def: QueryDef<Req, Resp, R>, 
   return e;
 }
 
+/** A sidebar group for every row of a query, headed by the row's `label`, each with the same entries, whose params
+ * come from the row: `ui.navEach('Children', def, child.f.name, [ui.entry(DAY, 'Today', { child:
+ * ui.rowValue(child.f.id) })])`. Five groups show before "Show all" (`.limit`). `title` names the whole list where no
+ * row does. */
+function navEach<Req, Resp, R, L>(title: Txt, def: QueryDef<Req, Resp, R>, label: FieldRef<R, L>, entries: readonly EntryB[]): NavB {
+  const q = copyQuery(def.q);
+  q.name = `groups_${label.name}`;
+  for (const f of q.follow) f.min_interval_ms ??= 2000;
+  const nav = new NavB(title, undefined, entries);
+  nav.eachQuery = q;
+  nav.eachJson = { query: q.name, label: label.name, limit: 5 };
+  return nav;
+}
+
 /** A sidebar group: `ui.nav('Orders', 'shopping-bag', [ui.entry(..)])`. */
 export class NavB extends Built {
   private iconName?: string;
@@ -3439,14 +3473,32 @@ export class NavB extends Built {
     return this;
   }
 
-  /** One more entry of the group, in order. */
+  /** One more entry of the group, in order (of `ui.navEach`: of every row's group). */
   entry(e: EntryB): this {
     this.entries.push(e);
     return this;
   }
 
+  /** @internal */ eachQuery?: QueryJson;
+  /** @internal */ eachJson?: { query: string; label: string; avatar?: string; limit: number };
+
+  /** Groups per row (`ui.navEach`): a row field with each group's face, a picture or else the label's initials. */
+  avatar<R, T>(f: FieldRef<R, T>): this {
+    if (!this.eachJson) throw new Error("avatar belongs to ui.navEach");
+    this.eachJson.avatar = f.name;
+    return this;
+  }
+
+  /** Groups per row (`ui.navEach`): how many show before "Show all" (1 to 20). */
+  limit(n: number): this {
+    if (!this.eachJson) throw new Error("limit belongs to ui.navEach");
+    this.eachJson.limit = n;
+    return this;
+  }
+
   /** @internal */
   json(): unknown {
+    if (this.eachJson) return { title: txt(this.title), icon: this.iconName, each: { ...this.eachJson, entries: this.entries } };
     return { title: txt(this.title), icon: this.iconName, entries: some(this.entries) };
   }
 }
@@ -3591,7 +3643,10 @@ function define(options: UiOptions): UiDoc {
   const addQuery = (q: QueryJson) => {
     if (!queries.some((x) => x.name === q.name)) queries.push(q);
   };
-  for (const g of options.nav ?? []) for (const e of g.entries) if (e.badgeQuery) addQuery(e.badgeQuery);
+  for (const g of options.nav ?? []) {
+    if (g.eachQuery) addQuery(g.eachQuery);
+    for (const e of g.entries) if (e.badgeQuery) addQuery(e.badgeQuery);
+  }
   const home = (options.home ?? []).map((h) => {
     const { widget, queries: qs } = h.json();
     qs.forEach(addQuery);
@@ -6672,6 +6727,7 @@ export const ui = {
   nav,
   entry,
   entryRows,
+  navEach,
   /** Commands of the palette: `ui.command.navigate(id, title, SCREEN, args)`, `ui.command.open(..)`. */
   command,
   home,

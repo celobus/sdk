@@ -3733,6 +3733,38 @@ impl InputB {
         self
     }
 
+    /// A select's or multi-select's options from a query's rows, in place of literal ones: `value` goes into the param
+    /// or the field, `shown` is what the person reads. In a filter bar a row with the value `""` stands for "All";
+    /// without one the client offers "All" itself. `subject.choice("Subject").options_from(&subjects, Subject::key,
+    /// Subject::name).count(Subject::count)`.
+    pub fn options_from<Resp, R, V, L>(
+        mut self,
+        q: &Q<Resp, R>,
+        value: Field<R, V>,
+        shown: Field<R, L>,
+    ) -> Self {
+        self.0.options.clear();
+        self.0.options_from = Some(doc::OptionsFrom {
+            query: q.name.clone(),
+            value: value.name.into(),
+            label: shown.name.into(),
+            avatar: None,
+            count: None,
+        });
+        self
+    }
+
+    /// After [`InputB::options_from`] in a filter bar: the row field with what each option holds, shown beside it.
+    pub fn count<R, T>(mut self, f: Field<R, T>) -> Self {
+        let from = self
+            .0
+            .options_from
+            .as_mut()
+            .expect("count(..) comes after options_from(..)");
+        from.count = Some(f.name.into());
+        self
+    }
+
     /// A literal option of a select.
     pub fn option(mut self, value: impl Into<Json>, label: impl Into<Txt>) -> Self {
         self.0.options.push(doc::Opt {
@@ -3941,6 +3973,7 @@ impl<Req> FormB<Req> {
             value: value.name.into(),
             label: shown.name.into(),
             avatar: None,
+            count: None,
         });
         r
     }
@@ -3994,9 +4027,54 @@ impl Nav {
                 title: txt(title),
                 icon: None,
                 entries: vec![],
+                each: None,
             },
             vec![],
         )
+    }
+
+    /// A group for every row of a query, headed by the row's `label`, each with the same entries, whose params come
+    /// from the row (a child's "Today", "Timetable", "Grades"):
+    /// `Nav::each("Children", query.rows(..), Child::name, |r| vec![Entry::to(DAY, "Today", |p| p.arg(Params::child,
+    /// r.get(Child::id)))])`. Five groups show before "Show all" ([`Nav::limit`]). `title` names the whole list where
+    /// no row does.
+    pub fn each<Req, Resp, R, L>(
+        title: impl Into<Txt>,
+        q: QueryDef<Req, Resp, R>,
+        label: Field<R, L>,
+        entries: impl FnOnce(Row<R>) -> Vec<Entry>,
+    ) -> Self {
+        let mut q = q.q;
+        q.name = format!("groups_{}", label.name);
+        for f in &mut q.follow {
+            f.min_interval_ms.get_or_insert(2000);
+        }
+        let mut nav = Self::group(title);
+        nav.0.each = Some(doc::NavEach {
+            query: q.name.clone(),
+            label: label.name.into(),
+            avatar: None,
+            limit: 5,
+            entries: vec![],
+        });
+        nav.1.push(q);
+        entries(Row::new()).into_iter().fold(nav, Nav::entry)
+    }
+
+    /// Groups per row: a row field with each group's face (a picture, else the label's initials).
+    pub fn avatar<R, T>(mut self, f: Field<R, T>) -> Self {
+        if let Some(e) = &mut self.0.each {
+            e.avatar = Some(f.name.into());
+        }
+        self
+    }
+
+    /// Groups per row: how many show before "Show all" (1 to 20).
+    pub fn limit(mut self, n: u32) -> Self {
+        if let Some(e) = &mut self.0.each {
+            e.limit = n;
+        }
+        self
     }
 
     /// The group's icon, by its name.
@@ -4005,9 +4083,12 @@ impl Nav {
         self
     }
 
-    /// One more entry of the group, in order.
+    /// One more entry of the group, in order (of [`Nav::each`]: of every row's group).
     pub fn entry(mut self, e: Entry) -> Self {
-        self.0.entries.push(e.0);
+        match &mut self.0.each {
+            Some(each) => each.entries.push(e.0),
+            None => self.0.entries.push(e.0),
+        }
         self.1.extend(e.1);
         self
     }
@@ -4752,6 +4833,7 @@ impl<T> RowForm<T> {
             value: value.name.into(),
             label: shown.name.into(),
             avatar: None,
+            count: None,
         });
         self
     }

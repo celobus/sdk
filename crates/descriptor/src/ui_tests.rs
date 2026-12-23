@@ -3416,3 +3416,40 @@ fn a_button_of_a_table_row_runs_an_action_of_the_screen_with_the_row() {
     own["screens"][2]["layout"]["viz"]["kind"] = json!("nope");
     assert_ne!(published(own).0, vec![]);
 }
+
+#[test]
+fn a_group_per_row_is_checked() {
+    let mut ui = good_ui();
+    let query = ui["screens"][0]["queries"][0].clone();
+    ui["queries"] = json!([query]);
+    ui["queries"][0]["name"] = json!("groups");
+    // the screen's query may read its params; a document's has none
+    ui["queries"][0]["args"] = json!([]);
+    let screen = ui["nav"][0]["entries"][0]["screen"].clone();
+    ui["nav"].as_array_mut().unwrap().push(json!({ "title": "Rows", "each": {
+        "query": "groups", "label": "nope", "limit": 0,
+        "entries": [{ "title": "One", "screen": screen }, { "title": "Two" }] } }));
+    let found = errors(ui);
+    for (code, at) in [
+        ("E_UI_LIMIT", ".each.limit"),
+        ("E_UI_FIELD_UNKNOWN", ".each"),
+        ("E_UI_TARGET", ".each.entries[1]"),
+    ] {
+        assert!(
+            found.iter().any(|(c, p)| c == code && p.ends_with(at)),
+            "{code} at {at} in {found:?}"
+        );
+    }
+}
+
+#[test]
+fn an_option_count_belongs_to_a_filter() {
+    let mut ui = good_ui();
+    ui["screens"][1]["overlays"][0]["layout"]["form"]["sections"][0]["inputs"][0]["options_from"] =
+        json!({ "query": "nobody", "value": "id", "label": "name", "count": "n" });
+    assert!(
+        errors(ui)
+            .iter()
+            .any(|(c, p)| c == "E_UI_SHAPE" && p.ends_with("options_from.count"))
+    );
+}
